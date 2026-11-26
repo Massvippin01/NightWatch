@@ -1,0 +1,451 @@
+import { Octokit } from "@octokit/rest";
+import { ROLLOUT_STEPS } from "@nightwatch/shared";
+import { BrakeDecision, GateChecklist } from "./rules.js";
+import { BrakeEventData } from "./events.js";
+import { RolloutState } from "./state.js";
+
+export type GithubCommandName = "approve" | "kill" | "pause" | "resume" | "ship" | "abandon";
+
+export interface ParsedGithubAction {
+  source: "comment" | "reaction";
+  actionId: number;
+  username: string;
+  userType: string;
+  command: GithubCommandName | "unknown";
+  rawText: string;
+  createdAt: string;
+}
+
+export interface PermissionCheckResult {
+  allowed: boolean;
+  ignoreSilently: boolean;
+  permission?: string;
+  reason: string;
+}
+
+export interface GithubRepoRef {
+  owner: string;
+  repo: string;
+}
+
+export interface GithubStatusContext {
+  state: RolloutState;
+  data: BrakeEventData;
+  brakeDecision: BrakeDecision;
+  usersProtected: number;
+  estimatedErrorsPrevented: number;
+  acceleratorSummary: string;
+  errorHistoryControl: number[];
+  errorHistoryTreatment: number[];
+}
+
+const SPARK_CHARS = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+const ALLOWED_PERMISSIONS = new Set(["admin", "maintain", "write"]);
+
+/**
+ * Parse "owner/repo" into structured fields.
+ */
+export function parseGithubRepo(repoSlug: string): GithubRepoRef {
+  const parts = repoSlug.trim().split("/");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    throw new Error(`Invalid GITHUB_REPO '${repoSlug}'. Expected 'owner/repo'.`);
+  }
+  return { owner: parts[0], repo: parts[1] };
+}
+
+/**
+ * Render numeric series as an 8-level Unicode sparkline (▁▂▃▄▅▆▇█).
+ */
+export function toSparkline(values: number[], width = 8): string {
+  const slice = values.slice(-width);
+  while (slice.length < width) {
+    slice.unshift(0);
+  }
+  const max = Math.max(...slice);
+  if (max <= 0) {
+    return SPARK_CHARS[0].repeat(width);
+  }
+  return slice
+    .map((v) => {
+      const clamped = Math.max(0, v);
+      const idx = Math.min(
+        SPARK_CHARS.length - 1,
+        Math.floor((clamped / max) * (SPARK_CHARS.length - 1))
+      );
+      return SPARK_CHARS[idx];
+    })
+    .join("");
+}
+
+/**
+ * Extract slash command from the first non-empty line of a GitHub issue comment.
+ * Returns null if the comment is ordinary conversation (does not start with '/').
+ */
+export function parseSlashCommand(body: string): GithubCommandName | "unknown" | null {
+  const firstLine =
+    body
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l.length > 0) || "";
+
+  if (!firstLine.startsWith("/")) {
+    return null;
+  }
+
+  const token = firstLine.slice(1).split(/\s+/)[0].toLowerCase();
+  if (
+    token === "approve" ||
+    token === "kill" ||
+    token === "pause" ||
+    token === "resume" ||
+    token === "ship" ||
+    token === "abandon"
+  ) {
+    return token;
+  }
+  return "unknown";
+}
+
+function formatPct(num: number, denom: number): string {
+  if (denom <= 0) return "0.0%";
+  return `${((num / denom) * 100).toFixed(1)}%`;
+}
+
+function formatCount(n: number): string {
+  return n.toLocaleString("en-US");
+}
+
+function formatGateChecklist(gates?: GateChecklist): string {
+  if (!gates) return "";
+  const icon = (ok: boolean) => (ok ? "✅" : "⬜");
+  return ` · Gates: ${icon(gates.minExposed)} ≥50/var · ${icon(gates.minErrors)} ≥5 err · ${icon(gates.minRatio)} ≥1.5× · ${icon(gates.minConfidence)} ≥95% · ${gates.consecutiveChecks}/2`;
+}
+
+function describeStatusLabel(state: RolloutState, brakeDecision: BrakeDecision): string {
+  if (state.status === "waiting") return "WAITING APPROVAL (Step 1)";
+  if (state.status === "killed") return "KILLED (treatment 0%)";
+  if (state.status === "completed") return "COMPLETED";
+  if (state.status === "paused") return `PAUSED (${state.pauseReason || "manual"})`;
+  if (brakeDecision.type === "KILL_PROPOSED") return "HOLDING (KILL PROPOSED)";
+  return "HOLDING (healthy)";
+}
+
+/**
+ * Format the single status comment edited in place (PLAN.md 6.7 exact layout).
+ */
+export function formatStatusComment(ctx: GithubStatusContext): string {
+  const { state, data, brakeDecision, usersProtected, estimatedErrorsPrevented } = ctx;
+  const stepCfg = ROLLOUT_STEPS[state.currentStep] || ROLLOUT_STEPS[0];
+  const pctUsersSeeingNew = stepCfg.expectedTreatmentShare;
+  const statusLabel = describeStatusLabel(state, brakeDecision);
+
+  const oldSpark = toSparkline(ctx.errorHistoryControl);
+  const newSpark = toSparkline(ctx.errorHistoryTreatment);
+
+  const chanceWorse = brakeDecision.details?.chanceControlBeatsTreatmentOnError;
+  const chancePct = chanceWorse !== undefined ? `${Math.round(chanceWorse * 100)}%` : "0%";
+  const brakeHealth =
+    brakeDecision.type === "NONE"
+      ? `OK (chance new is worse on errors: ${chancePct})`
+      : `${brakeDecision.type}: ${brakeDecision.message}`;
+  const gateSummary = formatGateChecklist(brakeDecision.details?.gateChecklist);
+
+  const usersProtectedLine =
+    state.status === "killed" || brakeDecision.type === "KILL_PROPOSED"
+      ? `${formatCount(usersProtected)} (${formatPct(usersProtected, data.checkoutViews)} never saw the bug · ~${formatCount(estimatedErrorsPrevented)} errors prevented)`
+      : "—";
+
+  return [
+    `## 🌙 Nightwatch — \`${state.featureName}\``,
+    `**Step ${state.currentStep}/3** · ${pctUsersSeeingNew}% of users see the new version · status: ${statusLabel}`,
+    "",
+    "| | old | new |",
+    "|---|---|---|",
+    `| users | ${formatCount(data.control.exposed)} | ${formatCount(data.treatment.exposed)} |`,
+    `| hit an error | ${formatPct(data.control.errors, data.control.exposed)} | ${formatPct(data.treatment.errors, data.treatment.exposed)} |`,
+    `| completed checkout | ${formatPct(data.control.checkouts, data.control.exposed)} | ${formatPct(data.treatment.checkouts, data.treatment.exposed)} |`,
+    `errors  old ${oldSpark}  new ${newSpark}`,
+    "",
+    `Brake: ${brakeHealth}${gateSummary} · Next check in 30 s`,
+    `Accelerator: ${ctx.acceleratorSummary}`,
+    `Users protected so far: ${usersProtectedLine}`,
+  ].join("\n");
+}
+
+/**
+ * Format decision comments posted only when human action is required (PLAN.md 6.3 & 6.7).
+ */
+export function formatDecisionComment(
+  kind: "approve_step" | "kill_proposed" | "ship" | "resume",
+  opts: {
+    stepNumber?: number;
+    treatmentShare?: number;
+    controlErrorPct?: string;
+    treatmentErrorPct?: string;
+    confidencePct?: number;
+    pauseReason?: string;
+    cohortNote?: string;
+  } = {}
+): string {
+  if (kind === "kill_proposed") {
+    return [
+      "### 🛑 Kill proposed — new version is causing errors",
+      `New: ${opts.treatmentErrorPct || "0.0%"} of users hit an error · Old: ${opts.controlErrorPct || "0.0%"} · ${opts.confidencePct ?? 95}% sure the new version is worse (2 checks in a row)${opts.cohortNote ? ` · ${opts.cohortNote}` : ""}`,
+      "👎 to kill now · or reply `/pause`",
+    ].join("\n");
+  }
+  if (kind === "ship") {
+    return [
+      "### 🚀 Step 3 healthy — ready to ship 100% to treatment",
+      "All Flagsmith statistical and hold-time criteria are met.",
+      "👍 to ship (`complete/` on variant) · or reply `/ship` or `/pause`",
+    ].join("\n");
+  }
+  if (kind === "resume") {
+    return [
+      `### ⏸️ Rollout paused (${opts.pauseReason || "brake alarm"})`,
+      "Treatment remains paused for human review.",
+      "Reply `/resume` to continue at the current step · or `/kill` to stop treatment",
+    ].join("\n");
+  }
+  const stepNum = opts.stepNumber ?? 1;
+  const share = opts.treatmentShare ?? 5;
+  return `Ready to start at step ${stepNum} (${share}% of users see the new version). 👍 to approve.`;
+}
+
+export class GithubRolloutClient {
+  private readonly octokit: Octokit;
+  readonly owner: string;
+  readonly repo: string;
+  private botLoginPromise: Promise<string> | null = null;
+
+  constructor(options: { token: string; repoSlug: string; octokit?: Octokit }) {
+    const parsed = parseGithubRepo(options.repoSlug);
+    this.owner = parsed.owner;
+    this.repo = parsed.repo;
+    this.octokit = options.octokit ?? new Octokit({ auth: options.token });
+  }
+
+  async getBotLogin(): Promise<string> {
+    if (!this.botLoginPromise) {
+      this.botLoginPromise = this.octokit.rest.users
+        .getAuthenticated()
+        .then((res) => res.data.login)
+        .catch(() => "");
+    }
+    return this.botLoginPromise;
+  }
+
+  /**
+   * Enforce write-access safety rules (PLAN.md Section 2):
+   * - Ignore bots and the token's own user silently
+   * - Accept only admin / maintain / write collaborators
+   */
+  async checkPermission(username: string, userType?: string): Promise<PermissionCheckResult> {
+    if (!username || userType === "Bot" || username.endsWith("[bot]")) {
+      return {
+        allowed: false,
+        ignoreSilently: true,
+        reason: "Ignored bot user.",
+      };
+    }
+
+    const botLogin = await this.getBotLogin();
+    if (botLogin && username.toLowerCase() === botLogin.toLowerCase()) {
+      return {
+        allowed: false,
+        ignoreSilently: true,
+        reason: "Ignored Nightwatch's own bot account.",
+      };
+    }
+
+    try {
+      const res = await this.octokit.rest.repos.getCollaboratorPermissionLevel({
+        owner: this.owner,
+        repo: this.repo,
+        username,
+      });
+      const permission = res.data.permission;
+      if (ALLOWED_PERMISSIONS.has(permission)) {
+        return {
+          allowed: true,
+          ignoreSilently: false,
+          permission,
+          reason: `Accepted collaborator permission '${permission}'.`,
+        };
+      }
+      return {
+        allowed: false,
+        ignoreSilently: false,
+        permission,
+        reason: `Refused @${username}: '${permission}' permission is insufficient (admin/maintain/write required).`,
+      };
+    } catch {
+      return {
+        allowed: false,
+        ignoreSilently: false,
+        reason: `Refused @${username}: not a repository collaborator with write access.`,
+      };
+    }
+  }
+
+  async ensureNightwatchLabel(): Promise<void> {
+    try {
+      await this.octokit.rest.issues.getLabel({
+        owner: this.owner,
+        repo: this.repo,
+        name: "nightwatch",
+      });
+    } catch {
+      try {
+        await this.octokit.rest.issues.createLabel({
+          owner: this.owner,
+          repo: this.repo,
+          name: "nightwatch",
+          color: "6366f1",
+          description: "Nightwatch guarded rollout control plane",
+        });
+      } catch {
+        // Ignore label race/permission errors; issue creation still works
+      }
+    }
+  }
+
+  async createRolloutIssue(
+    featureName: string,
+    hypothesis: string
+  ): Promise<{ issueNumber: number; issueUrl: string }> {
+    await this.ensureNightwatchLabel();
+    const issue = await this.octokit.rest.issues.create({
+      owner: this.owner,
+      repo: this.repo,
+      title: `🌙 Nightwatch Rollout: ${featureName}`,
+      labels: ["nightwatch"],
+      body: [
+        `Guarded rollout initialized for feature flag \`${featureName}\`.`,
+        "",
+        `**Hypothesis:** ${hypothesis}`,
+        "",
+        "**Rollout Plan:** Step 1 (5% treatment) → Step 2 (25% treatment) → Step 3 (50% treatment) → Ship (100%).",
+        "",
+        "_Safety rule: Agents can pull the brake, never the accelerator. Only repository collaborators with `admin`, `maintain`, or `write` access can `/approve`, `/resume`, `/ship`, or `/abandon` via this issue._",
+      ].join("\n"),
+    });
+    return {
+      issueNumber: issue.data.number,
+      issueUrl: issue.data.html_url,
+    };
+  }
+
+  async postComment(issueNumber: number, body: string): Promise<number> {
+    const res = await this.octokit.rest.issues.createComment({
+      owner: this.owner,
+      repo: this.repo,
+      issue_number: issueNumber,
+      body,
+    });
+    return res.data.id;
+  }
+
+  async upsertStatusComment(
+    issueNumber: number,
+    statusCommentId: number | undefined,
+    lastBody: string | undefined,
+    newBody: string
+  ): Promise<{ commentId: number; updated: boolean }> {
+    if (statusCommentId && lastBody === newBody) {
+      return { commentId: statusCommentId, updated: false };
+    }
+    if (statusCommentId) {
+      await this.octokit.rest.issues.updateComment({
+        owner: this.owner,
+        repo: this.repo,
+        comment_id: statusCommentId,
+        body: newBody,
+      });
+      return { commentId: statusCommentId, updated: true };
+    }
+    const createdId = await this.postComment(issueNumber, newBody);
+    return { commentId: createdId, updated: true };
+  }
+
+  /**
+   * Poll unprocessed slash commands and reactions (reactions strictly on CURRENT decisionCommentId).
+   */
+  async pollPendingActions(options: {
+    issueNumber: number;
+    decisionCommentId?: number;
+    pendingDecision?: RolloutState["pendingDecision"];
+    since?: string;
+    processedCommentIds: number[];
+    processedReactionIds: number[];
+  }): Promise<ParsedGithubAction[]> {
+    const actions: ParsedGithubAction[] = [];
+    const seenComments = new Set(options.processedCommentIds);
+    const seenReactions = new Set(options.processedReactionIds);
+
+    const commentsRes = await this.octokit.rest.issues.listComments({
+      owner: this.owner,
+      repo: this.repo,
+      issue_number: options.issueNumber,
+      since: options.since,
+      per_page: 100,
+    });
+
+    for (const c of commentsRes.data) {
+      if (seenComments.has(c.id)) continue;
+      const cmd = parseSlashCommand(c.body || "");
+      if (!cmd) continue;
+      actions.push({
+        source: "comment",
+        actionId: c.id,
+        username: c.user?.login || "",
+        userType: c.user?.type || "User",
+        command: cmd,
+        rawText: c.body || "",
+        createdAt: c.created_at,
+      });
+    }
+
+    if (options.decisionCommentId) {
+      const reactionsRes = await this.octokit.rest.reactions.listForIssueComment({
+        owner: this.owner,
+        repo: this.repo,
+        comment_id: options.decisionCommentId,
+        per_page: 100,
+      });
+
+      for (const r of reactionsRes.data) {
+        if (seenReactions.has(r.id)) continue;
+        let mapped: GithubCommandName | null = null;
+        if (r.content === "+1") {
+          mapped = options.pendingDecision === "ship" ? "ship" : "approve";
+        } else if (r.content === "-1") {
+          mapped = "kill";
+        }
+        if (!mapped) continue;
+
+        actions.push({
+          source: "reaction",
+          actionId: r.id,
+          username: r.user?.login || "",
+          userType: r.user?.type || "User",
+          command: mapped,
+          rawText: r.content,
+          createdAt: r.created_at,
+        });
+      }
+    }
+
+    return actions.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+}
+
+export function createGithubClientFromEnv(): GithubRolloutClient | null {
+  const token = process.env.GITHUB_TOKEN?.trim();
+  const repoSlug = process.env.GITHUB_REPO?.trim();
+  if (!token || !repoSlug || token.includes("your_github_token")) {
+    return null;
+  }
+  return new GithubRolloutClient({ token, repoSlug });
+}

@@ -1,0 +1,162 @@
+// shortcut: one JSON file, fine for one rollout at a time; move to SQLite if running many
+import fs from "node:fs";
+import path from "node:path";
+
+export interface TimeseriesPoint {
+  timestamp: string;
+  controlRate: number;
+  treatmentRate: number;
+  step: number;
+  event?: string;
+}
+
+export interface TimelineEntry {
+  timestamp: string;
+  actor: string;
+  source: "cli" | "github" | "brake" | "accelerator" | "system";
+  action: string;
+  details?: string;
+}
+
+export interface RolloutState {
+  featureName: string;
+  featureId?: number;
+  mvOptionId?: number;
+  experimentId: number;
+  status: "waiting" | "running" | "paused" | "killed" | "completed";
+  currentStep: number;
+  rolloutPercentage: number;
+  startedAt: string;
+  stepStartedAt: string;
+  consecutiveKillBreaches: number;
+  pauseReason?: string;
+  lastBrakeCheck?: string;
+  lastBrakeAction?: string;
+  lastAcceleratorCheck?: string;
+  lastAcceleratorAction?: string;
+  issueNumber?: number;
+  issueUrl?: string;
+  statusCommentId?: number;
+  lastStatusBody?: string;
+  decisionCommentId?: number;
+  pendingDecision?: "approve_step" | "kill_proposed" | "ship" | "resume";
+  lastGithubPollAt?: string;
+  processedCommentIds?: number[];
+  processedReactionIds?: number[];
+  timeseries?: TimeseriesPoint[];
+  timeline?: TimelineEntry[];
+  // Measured metrics & Phase 3C timings / AI forensics
+  controlExposed?: number;
+  controlErrors?: number;
+  controlCheckouts?: number;
+  treatmentExposed?: number;
+  treatmentErrors?: number;
+  treatmentCheckouts?: number;
+  checkoutViews?: number;
+  usersProtected?: number;
+  protectedPercentage?: number;
+  estimatedErrorsPrevented?: number;
+  cohortBreakdown?: { guestErrors: number; authenticatedErrors: number };
+  gateChecklist?: {
+    minExposed: boolean;
+    minErrors: boolean;
+    minRatio: boolean;
+    minConfidence: boolean;
+    consecutiveChecks: number;
+  };
+  firstBreachAt?: string;
+  killProposedAt?: string;
+  killAppliedAt?: string;
+  killPropagationMs?: number;
+  timeToDetectMs?: number;
+  timeToKillMs?: number;
+  timeToDecisionMinutes?: number | null;
+  aiSuspectPosted?: boolean;
+  aiSuspectSummary?: string;
+  history?: RolloutState[];
+  updatedAt: string;
+}
+
+export class CorruptStateError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CorruptStateError";
+  }
+}
+
+export function getStateFilePath(): string {
+  const configured = process.env.STATE_FILE_PATH;
+  if (configured && configured.trim().length > 0) {
+    return path.resolve(configured.trim());
+  }
+  return path.resolve(process.cwd(), ".nightwatch-state.json");
+}
+
+export function loadState(): RolloutState | null {
+  const filePath = getStateFilePath();
+  if (!fs.existsSync(filePath)) {
+    return null;
+  }
+  try {
+    const raw = fs.readFileSync(filePath, "utf8");
+    return JSON.parse(raw) as RolloutState;
+  } catch (err: any) {
+    throw new CorruptStateError(
+      `Corrupt state file: '${filePath}' exists but failed to parse JSON (${err.message}). Halting to prevent rollout state loss.`
+    );
+  }
+}
+
+/**
+ * Atomic write using temporary file + rename to avoid partial state corruption on crash.
+ */
+export function saveState(state: RolloutState): void {
+  const filePath = getStateFilePath();
+  const dir = path.dirname(filePath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const tempPath = `${filePath}.${Date.now()}.${Math.floor(Math.random() * 10000)}.tmp`;
+
+  if (state.timeseries && state.timeseries.length > 500) {
+    state.timeseries = state.timeseries.slice(-500);
+  }
+  state.updatedAt = new Date().toISOString();
+  fs.writeFileSync(tempPath, JSON.stringify(state, null, 2), "utf8");
+  fs.renameSync(tempPath, filePath);
+}
+
+export function updateState(updates: Partial<RolloutState>): RolloutState {
+  const current = loadState();
+  if (!current) {
+    throw new Error("Cannot update state: no active rollout state found in state file");
+  }
+  const updated: RolloutState = {
+    ...current,
+    ...updates,
+    updatedAt: new Date().toISOString(),
+  };
+  saveState(updated);
+  return updated;
+}
+
+/**
+ * Archive a completed/killed rollout into state.history (capped at 20) when starting a new rollout.
+ */
+export function archiveAndStartNewRollout(newState: RolloutState): RolloutState {
+  const previous = loadState();
+  const prevHistory = previous?.history || [];
+  let nextHistory = [...prevHistory];
+
+  if (previous && (previous.status === "killed" || previous.status === "completed")) {
+    const { history: _ignored, lastStatusBody: _body, ...snapshot } = previous;
+    nextHistory = [snapshot as RolloutState, ...prevHistory].slice(0, 20);
+  }
+
+  const nextState: RolloutState = {
+    ...newState,
+    history: nextHistory,
+  };
+  saveState(nextState);
+  return nextState;
+}

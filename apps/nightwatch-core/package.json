@@ -1,0 +1,29 @@
+{
+  "name": "@nightwatch/core",
+  "version": "1.0.0",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "nightwatch": "./dist/cli.js"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "setup": "tsc && node dist/setup.js",
+    "dev": "node --experimental-strip-types src/index.ts"
+  },
+  "dependencies": {
+    "@nightwatch/flagsmith-client": "workspace:*",
+    "@nightwatch/shared": "workspace:*",
+    "@nightwatch/stats": "workspace:*",
+    "@octokit/rest": "^22.0.1",
+    "dotenv": "^16.4.7",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.1",
+    "@types/pg": "^8.11.11",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,167 @@
+import React from "react";
+import { getFlagsmith } from "@/lib/flagsmith";
+import { getOrCreateUserId } from "@/lib/identity";
+import { CheckoutSubmitButton } from "@/components/CheckoutSubmitButton";
+
+export const dynamic = "force-dynamic";
+
+export default async function CheckoutPage() {
+  const userId = getOrCreateUserId();
+
+  // Evaluate feature flag ONLY on checkout server side
+  const flagsmith = getFlagsmith();
+  const flag = await flagsmith.getExperimentFlag("new_checkout", userId);
+  const variant = "variant" in flag ? (flag.variant as string | undefined) : undefined;
+
+  // Record checkout_view event
+  await flagsmith.trackEvent("checkout_view", { identifier: userId });
+
+  const isTreatment = variant === "treatment";
+
+  return (
+    <div>
+      <div className="nw-steps">
+        <a href="/" style={{ color: "#64748b", textDecoration: "none" }}>
+          Catalog
+        </a>
+        <span>/</span>
+        <a href="/cart" style={{ color: "#64748b", textDecoration: "none" }}>
+          Cart
+        </a>
+        <span>/</span>
+        <strong>Checkout</strong>
+      </div>
+
+      {/* Live Experiment Variant Ribbon (markers preserved for simulator & live cutoff probe) */}
+      <div
+        className="nw-card"
+        style={{
+          marginBottom: "24px",
+          padding: "16px 22px",
+          backgroundColor: isTreatment ? "#eff6ff" : "#ffffff",
+          borderColor: isTreatment ? "#93c5fd" : "#e2e8f0",
+          display: "flex",
+          flexWrap: "wrap",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: "12px",
+        }}
+      >
+        <div>
+          <span
+            style={{
+              fontSize: "12px",
+              padding: "4px 10px",
+              borderRadius: "9999px",
+              backgroundColor: isTreatment ? "#1d4ed8" : "#0f172a",
+              color: "#ffffff",
+              fontWeight: 600,
+              display: "inline-block",
+              marginRight: "10px",
+            }}
+          >
+            {isTreatment ? "Treatment: New Checkout Flow" : "Control: Standard Checkout Flow"}
+          </span>
+          <span style={{ fontSize: "13px", color: "#334155" }}>
+            {isTreatment
+              ? "1-Click Express Checkout with Free Express Shipping & 10% Loyalty discount."
+              : "Classic verified checkout flow with standard shipping."}
+          </span>
+        </div>
+
+        <div style={{ fontSize: "12px", color: "#475569", fontFamily: "monospace" }}>
+          id: <strong>{userId}</strong> · variant: <strong>{variant || "control"}</strong>
+        </div>
+      </div>
+
+      <div className="nw-checkout-grid">
+        <div className="nw-card">
+          <h1 style={{ fontSize: "22px", marginTop: 0, marginBottom: "20px" }}>
+            {isTreatment ? "1-Click Express Checkout" : "Checkout Experience"}
+          </h1>
+
+          <form action="/api/checkout" method="POST">
+            <input type="hidden" name="userId" value={userId} />
+            <input type="hidden" name="variant" value={variant || ""} />
+
+            <div style={{ marginBottom: "16px" }}>
+              <label
+                htmlFor="shipping-address"
+                style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}
+              >
+                Shipping Address
+              </label>
+              <input
+                id="shipping-address"
+                type="text"
+                name="address"
+                defaultValue="123 Innovation Way, Tech City"
+                className="nw-input"
+              />
+            </div>
+
+            <div style={{ marginBottom: "22px" }}>
+              <label
+                htmlFor="payment-method"
+                style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}
+              >
+                Payment Method
+              </label>
+              <input
+                id="payment-method"
+                type="text"
+                name="payment"
+                defaultValue="Credit Card (Ending in 4242)"
+                className="nw-input"
+              />
+            </div>
+
+            <CheckoutSubmitButton isTreatment={isTreatment} />
+          </form>
+        </div>
+
+        <aside className="nw-card">
+          <h2 style={{ fontSize: "16px", marginTop: 0, marginBottom: "16px" }}>Order Summary</h2>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "14px", marginBottom: "10px" }}>
+            <span style={{ color: "#475569" }}>Mechanical Keyboard × 1</span>
+            <strong>$129.99</strong>
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "14px", marginBottom: "10px" }}>
+            <span style={{ color: "#475569" }}>Shipping</span>
+            <span>{isTreatment ? "Free Express" : "Standard ($0.00)"}</span>
+          </div>
+          {isTreatment && (
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                fontSize: "14px",
+                color: "#047857",
+                marginBottom: "10px",
+              }}
+            >
+              <span>Loyalty Discount (LOYALTY10)</span>
+              <strong>-$13.00</strong>
+            </div>
+          )}
+          <div
+            style={{
+              borderTop: "1px solid #e2e8f0",
+              marginTop: "14px",
+              paddingTop: "14px",
+              display: "flex",
+              justifyContent: "space-between",
+              fontSize: "17px",
+              fontWeight: 800,
+            }}
+          >
+            <span>Total</span>
+            <span style={{ color: isTreatment ? "#1d4ed8" : "#0f172a" }}>
+              {isTreatment ? "$116.99" : "$129.99"}
+            </span>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

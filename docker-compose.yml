@@ -1,0 +1,139 @@
+# Nightwatch Full Architecture docker-compose.yml
+# Uniting Flagsmith Official Stack + Nightwatch Guard Core + Demo Shop
+
+x-flagsmith-env: &flagsmith-env
+  DATABASE_URL: postgresql://postgres:password@postgres:5432/flagsmith
+  USE_POSTGRES_FOR_ANALYTICS: 'true'
+  ENVIRONMENT: production
+  DJANGO_ALLOWED_HOSTS: '*'
+  FLAGSMITH_DOMAIN: localhost:8000
+  DJANGO_SECRET_KEY: secret
+  WAREHOUSE_CREDENTIALS_SECRET: secret
+  TASK_RUN_METHOD: TASK_PROCESSOR
+  PROMETHEUS_ENABLED: 'true'
+  EXPERIMENTATION_ENABLED: 'true'
+
+volumes:
+  pgdata:
+
+services:
+  postgres:
+    image: postgres:15.5-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: flagsmith
+    container_name: flagsmith_postgres
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: [ 'CMD-SHELL', 'pg_isready -d flagsmith -U postgres' ]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+      start_period: 20s
+
+  migrate-db:
+    image: docker.flagsmith.com/flagsmith/flagsmith:latest
+    command:
+      - migrate
+    environment:
+      <<: *flagsmith-env
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  flagsmith:
+    image: docker.flagsmith.com/flagsmith/flagsmith:latest
+    restart: unless-stopped
+    command:
+      - serve
+    environment:
+      <<: *flagsmith-env
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate-db:
+        condition: service_completed_successfully
+
+  flagsmith-task-processor:
+    image: docker.flagsmith.com/flagsmith/flagsmith:latest
+    restart: unless-stopped
+    environment:
+      <<: *flagsmith-env
+    ports:
+      - "8001:8000"
+    depends_on:
+      migrate-db:
+        condition: service_completed_successfully
+    command: run-task-processor
+
+  demo-shop:
+    build:
+      context: .
+      dockerfile: apps/demo-shop/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - FLAGSMITH_API_URL=http://flagsmith:8000/api/v1/
+      - FLAGSMITH_SERVER_SIDE_KEY=${FLAGSMITH_SERVER_SIDE_KEY}
+      - OUTAGE_MODE=${OUTAGE_MODE:-false}
+    depends_on:
+      - flagsmith
+
+  nightwatch-core:
+    build:
+      context: .
+      dockerfile: apps/nightwatch-core/Dockerfile
+    restart: unless-stopped
+    expose:
+      - "4000"
+    volumes:
+      - ./.nightwatch-data:/data
+      - ./apps/demo-shop/src:/app/demo-shop-src:ro
+    environment:
+      - FLAGSMITH_API_URL=http://flagsmith:8000/api/v1/
+      - FLAGSMITH_CLIENT_KEY=${FLAGSMITH_CLIENT_KEY}
+      - FLAGSMITH_SERVER_SIDE_KEY=${FLAGSMITH_SERVER_SIDE_KEY}
+      - FLAGSMITH_USER_TOKEN=${FLAGSMITH_USER_TOKEN}
+      - FLAGSMITH_MASTER_API_KEY=${FLAGSMITH_MASTER_API_KEY}
+      - FLAGSMITH_PROJECT_ID=${FLAGSMITH_PROJECT_ID:-1}
+      - FLAGSMITH_FEATURE_ID=${FLAGSMITH_FEATURE_ID:-1}
+      - FLAGSMITH_MV_OPTION_ID=${FLAGSMITH_MV_OPTION_ID:-1}
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - GITHUB_REPO=${GITHUB_REPO:-}
+      - AUTO_KILL=${AUTO_KILL:-false}
+      - BRAKE_INTERVAL_SECONDS=${BRAKE_INTERVAL_SECONDS:-30}
+      - NIGHTWATCH_PORT=4000
+      - STATE_FILE_PATH=/data/state.json
+      - APP_SOURCE_DIR=/app/demo-shop-src
+      - AI_COMMAND=${AI_COMMAND:-}
+      - AI_BASE_URL=${AI_BASE_URL:-}
+      - AI_API_KEY=${AI_API_KEY:-}
+      - AI_MODEL=${AI_MODEL:-}
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=flagsmith
+      - POSTGRES_READONLY_USER=nightwatch_readonly
+      - POSTGRES_READONLY_PASSWORD=${POSTGRES_READONLY_PASSWORD:-nightwatch_readonly_secure_pass}
+    depends_on:
+      - flagsmith
+      - postgres
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: apps/dashboard/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      - NIGHTWATCH_CORE_URL=http://nightwatch-core:4000
+    depends_on:
+      - nightwatch-core

@@ -1,0 +1,515 @@
+import {
+  compare_to_control,
+  srm_p_value,
+  lgamma,
+  VariantStats,
+  Inference,
+} from "@nightwatch/stats";
+
+export interface VariantMetrics {
+  exposed: number;
+  errors: number;
+  checkouts: number;
+}
+
+export interface WindowMetrics {
+  windowStart: Date;
+  variant: string;
+  exposed: number;
+  errors: number;
+}
+
+export interface BrakeRulesInput {
+  control: VariantMetrics;
+  treatment: VariantMetrics;
+  checkoutViews: number;
+  windows: WindowMetrics[];
+  consecutiveKillBreaches: number;
+}
+
+export interface RulesConfig {
+  KILL_CONFIDENCE: number;
+  KILL_MIN_RATIO: number;
+  MIN_IDENTITIES_PER_VARIANT: number;
+  MIN_ERROR_IDENTITIES: number;
+  NOT_YOUR_FAULT_RATIO: number;
+  SRM_P_THRESHOLD: number;
+  ACCEL_MAX_WORSE_CHANCE: number;
+  HOLD_MINUTES: number;
+  AUTO_KILL: boolean;
+}
+
+export function getDefaultRulesConfig(): RulesConfig {
+  return {
+    KILL_CONFIDENCE: parseFloat(process.env.KILL_CONFIDENCE || "0.95"),
+    KILL_MIN_RATIO: parseFloat(process.env.KILL_MIN_RATIO || "1.5"),
+    MIN_IDENTITIES_PER_VARIANT: parseInt(process.env.MIN_IDENTITIES_PER_VARIANT || "50", 10),
+    MIN_ERROR_IDENTITIES: parseInt(process.env.MIN_ERROR_IDENTITIES || "5", 10),
+    NOT_YOUR_FAULT_RATIO: parseFloat(process.env.NOT_YOUR_FAULT_RATIO || "3.0"),
+    SRM_P_THRESHOLD: parseFloat(process.env.SRM_P_THRESHOLD || "0.001"),
+    ACCEL_MAX_WORSE_CHANCE: parseFloat(process.env.ACCEL_MAX_WORSE_CHANCE || "0.20"),
+    HOLD_MINUTES: parseFloat(process.env.HOLD_MINUTES || "3.0"),
+    AUTO_KILL: process.env.AUTO_KILL === "true",
+  };
+}
+
+export type BrakeDecisionType =
+  | "NONE"
+  | "KILL_PROPOSED"
+  | "KILL_TRIGGERED"
+  | "PAUSE_NOT_YOUR_FAULT"
+  | "PAUSE_SRM_ALARM"
+  | "PAUSE_CHECKOUT_DROP";
+
+export interface GateChecklist {
+  minExposed: boolean;
+  minErrors: boolean;
+  minRatio: boolean;
+  minConfidence: boolean;
+  consecutiveChecks: number;
+}
+
+export interface BrakeDecision {
+  type: BrakeDecisionType;
+  message: string;
+  consecutiveKillBreaches: number;
+  details?: {
+    srmPValue?: number | null;
+    controlErrorRate?: number;
+    treatmentErrorRate?: number;
+    errorRateRatio?: number;
+    chanceControlBeatsTreatmentOnError?: number;
+    chanceTreatmentWorseOnCheckout?: number;
+    latestControlWindowErrorRate?: number;
+    gateChecklist?: GateChecklist;
+  };
+}
+
+/**
+ * Closed-form Bayesian posterior P(p_treatment > p_control) under Beta(1, 1) priors
+ * when control has 0 observed errors (so stats.py relative-lift SE is undefined).
+ */
+export function betaZeroControlBeatsTreatment(
+  controlExposed: number,
+  treatmentExposed: number,
+  treatmentErrors: number
+): number {
+  if (controlExposed <= 0 || treatmentExposed <= 0 || treatmentErrors <= 0) {
+    return 0;
+  }
+  const at = treatmentErrors + 1;
+  const bt = Math.max(1, treatmentExposed - treatmentErrors + 1);
+  const k = controlExposed + 1;
+  const logProbCtrlBetterOrEqual =
+    lgamma(at + bt) - lgamma(bt) + lgamma(bt + k) - lgamma(at + bt + k);
+  const probCtrlBetterOrEqual = Math.min(1, Math.max(0, Math.exp(logProbCtrlBetterOrEqual)));
+  return 1 - probCtrlBetterOrEqual;
+}
+
+/**
+ * Pure evaluation function for Brake Rules (executed every 30 seconds).
+ */
+export function evaluateBrakeRules(
+  input: BrakeRulesInput,
+  config: RulesConfig = getDefaultRulesConfig()
+): BrakeDecision {
+  const { control, treatment, windows, consecutiveKillBreaches } = input;
+
+  const totalIdentities = control.exposed + treatment.exposed;
+
+  // 1. Traffic-split alarm (SRM Check)
+  // When total identities >= 100 and SRM p-value < 0.001 -> pause and warn
+  if (totalIdentities >= 100) {
+    const srmPVal = srm_p_value([control.exposed, treatment.exposed], [0.5, 0.5]);
+    if (srmPVal !== null && srmPVal < config.SRM_P_THRESHOLD) {
+      return {
+        type: "PAUSE_SRM_ALARM",
+        message: "Traffic-split alarm: total identities >= 100 and SRM p-value < 0.001. Results not trustworthy.",
+        consecutiveKillBreaches: 0,
+        details: { srmPValue: srmPVal },
+      };
+    }
+  }
+
+  // 2. "Not your fault" platform issue check
+  // If control's error rate in the latest 2 windows is >= 3x its own average since rollout started -> PAUSE
+  const recentCutoff = Date.now() - 90 * 1000;
+  const recentControlWindows = windows
+    .filter((w) => w.variant === "control" && w.windowStart.getTime() >= recentCutoff)
+    .sort((a, b) => b.windowStart.getTime() - a.windowStart.getTime());
+
+  // If recent windows exist (within 90s), use them; otherwise fallback to top 2 windows in dataset
+  const activeControlWindows = (
+    recentControlWindows.length > 0
+      ? recentControlWindows
+      : windows
+          .filter((w) => w.variant === "control")
+          .sort((a, b) => b.windowStart.getTime() - a.windowStart.getTime())
+  ).slice(0, 2);
+
+  const overallControlRate = control.exposed > 0 ? control.errors / control.exposed : 0;
+
+  if (activeControlWindows.length >= 1) {
+    const latestErrors = activeControlWindows.reduce((s, w) => s + w.errors, 0);
+    const latestExposed = activeControlWindows.reduce((s, w) => s + w.exposed, 0);
+    const latestRate = latestExposed > 0 ? latestErrors / latestExposed : 0;
+
+    const isSpike =
+      latestErrors >= 2 &&
+      (overallControlRate === 0 || latestRate >= config.NOT_YOUR_FAULT_RATIO * overallControlRate);
+
+    if (isSpike) {
+      return {
+        type: "PAUSE_NOT_YOUR_FAULT",
+        message: "errors rose in BOTH versions, looks like a platform problem",
+        consecutiveKillBreaches: 0,
+        details: {
+          controlErrorRate: overallControlRate,
+          latestControlWindowErrorRate: latestRate,
+        },
+      };
+    }
+  }
+
+  // 3. Kill rule on error
+  // Propose kill when ALL are true:
+  // - chance that control beats treatment on error >= 0.95 (ported stats)
+  // - treatment error rate >= 1.5 * control error rate
+  // - >= 50 exposed identities per variant
+  // - >= 5 error identities in treatment
+  // - same result on 2 consecutive checks
+  const ctrlErrorRate = control.exposed > 0 ? control.errors / control.exposed : 0;
+  const trtErrorRate = treatment.exposed > 0 ? treatment.errors / treatment.exposed : 0;
+
+  const hasMinExposed =
+    control.exposed >= config.MIN_IDENTITIES_PER_VARIANT &&
+    treatment.exposed >= config.MIN_IDENTITIES_PER_VARIANT;
+
+  const hasMinErrors = treatment.errors >= config.MIN_ERROR_IDENTITIES;
+
+  const ratio = ctrlErrorRate > 0 ? trtErrorRate / ctrlErrorRate : (trtErrorRate > 0 ? Infinity : 0);
+  const hasMinRatio = ratio >= config.KILL_MIN_RATIO;
+
+  let chanceControlBeatsTreatment = 0;
+  if (control.exposed >= 2 && treatment.exposed >= 2 && ctrlErrorRate > 0) {
+    const ctrlErrorStats: VariantStats = {
+      n: control.exposed,
+      sum: control.errors,
+      sum_squares: control.errors,
+    };
+    const trtErrorStats: VariantStats = {
+      n: treatment.exposed,
+      sum: treatment.errors,
+      sum_squares: treatment.errors,
+    };
+    const errorInf = compare_to_control(ctrlErrorStats, trtErrorStats);
+    if (errorInf !== null) {
+      chanceControlBeatsTreatment = errorInf.chance_to_win;
+    }
+  } else if (trtErrorRate > 0 && ctrlErrorRate === 0 && control.exposed >= 2) {
+    // Closed-form Beta(1, 1) posterior when control has 0 errors
+    chanceControlBeatsTreatment = betaZeroControlBeatsTreatment(
+      control.exposed,
+      treatment.exposed,
+      treatment.errors
+    );
+  }
+
+  const hasConfidence = chanceControlBeatsTreatment >= config.KILL_CONFIDENCE;
+
+  const killConditionMet = hasMinExposed && hasMinErrors && hasMinRatio && hasConfidence;
+  const pendingBreaches = killConditionMet ? consecutiveKillBreaches + 1 : 0;
+
+  const gateChecklist: GateChecklist = {
+    minExposed: hasMinExposed,
+    minErrors: hasMinErrors,
+    minRatio: hasMinRatio,
+    minConfidence: hasConfidence,
+    consecutiveChecks: pendingBreaches,
+  };
+
+  if (killConditionMet) {
+    const updatedBreaches = pendingBreaches;
+    if (updatedBreaches >= 2) {
+      return {
+        type: config.AUTO_KILL ? "KILL_TRIGGERED" : "KILL_PROPOSED",
+        message: config.AUTO_KILL
+          ? "KILL TRIGGERED: Treatment error rate breached threshold on 2 consecutive checks. Auto-kill executed."
+          : "KILL PROPOSED: Treatment error rate breached threshold on 2 consecutive checks. Proposing kill.",
+        consecutiveKillBreaches: updatedBreaches,
+        details: {
+          controlErrorRate: ctrlErrorRate,
+          treatmentErrorRate: trtErrorRate,
+          errorRateRatio: ratio,
+          chanceControlBeatsTreatmentOnError: chanceControlBeatsTreatment,
+          gateChecklist,
+        },
+      };
+    } else {
+      return {
+        type: "NONE",
+        message: "Kill condition met on 1st check. Awaiting confirmation on 2nd consecutive check.",
+        consecutiveKillBreaches: updatedBreaches,
+        details: {
+          controlErrorRate: ctrlErrorRate,
+          treatmentErrorRate: trtErrorRate,
+          errorRateRatio: ratio,
+          chanceControlBeatsTreatmentOnError: chanceControlBeatsTreatment,
+          gateChecklist,
+        },
+      };
+    }
+  }
+
+  // 4. Checkout drop check (only if error kill condition not breached and minimum identities reached)
+  // Chance treatment is worse on checkout >= 0.95 -> pause and ask (never auto-kill on checkout)
+  if (hasMinExposed && control.checkouts > 0) {
+    const ctrlCheckoutStats: VariantStats = {
+      n: control.exposed,
+      sum: control.checkouts,
+      sum_squares: control.checkouts, // binary event: x^2 = x
+    };
+    const trtCheckoutStats: VariantStats = {
+      n: treatment.exposed,
+      sum: treatment.checkouts,
+      sum_squares: treatment.checkouts,
+    };
+    const checkoutInf = compare_to_control(ctrlCheckoutStats, trtCheckoutStats);
+    if (checkoutInf !== null) {
+      const chanceTreatmentWorse = 1.0 - checkoutInf.chance_to_win;
+      if (chanceTreatmentWorse >= 0.95) {
+        return {
+          type: "PAUSE_CHECKOUT_DROP",
+          message: "Checkout drop: chance treatment is worse on checkout >= 0.95. Pausing for human review.",
+          consecutiveKillBreaches: 0,
+          details: { chanceTreatmentWorseOnCheckout: chanceTreatmentWorse, gateChecklist },
+        };
+      }
+    }
+  }
+
+  // Normal operation: reset breach counter
+  return {
+    type: "NONE",
+    message: "Metrics within acceptable boundaries.",
+    consecutiveKillBreaches: 0,
+    details: {
+      controlErrorRate: ctrlErrorRate,
+      treatmentErrorRate: trtErrorRate,
+      errorRateRatio: ratio,
+      chanceControlBeatsTreatmentOnError: chanceControlBeatsTreatment,
+      gateChecklist,
+    },
+  };
+}
+
+export interface AcceleratorRulesInput {
+  control: VariantMetrics;
+  treatment: VariantMetrics;
+  holdMinutesElapsed: number;
+  brakeDecision: BrakeDecision;
+}
+
+export interface AcceleratorDecision {
+  readyForApproval: boolean;
+  canAdvanceAutomatically: false; // NON-NEGOTIABLE SAFETY: Agent can NEVER advance without human approval
+  reason: string;
+  details?: {
+    pastCollectingData: boolean;
+    errorAcceptable: boolean;
+    checkoutAcceptable: boolean;
+    holdTimeElapsed: number;
+    holdTimeRequired: number;
+  };
+}
+
+/**
+ * Pure evaluation function for Accelerator Rules (executed every 5 minutes from official results).
+ */
+export function evaluateAcceleratorRules(
+  input: AcceleratorRulesInput,
+  config: RulesConfig = getDefaultRulesConfig()
+): AcceleratorDecision {
+  const { control, treatment, holdMinutesElapsed, brakeDecision } = input;
+
+  // 1. Must not have any active brake alarm
+  if (brakeDecision.type !== "NONE") {
+    return {
+      readyForApproval: false,
+      canAdvanceAutomatically: false,
+      reason: `Brake alarm active: ${brakeDecision.type} (${brakeDecision.message})`,
+    };
+  }
+
+  // 2. Past "collecting data": >= 50 identities per variant AND >= 5 conversions per variant
+  const pastCollectingData =
+    control.exposed >= 50 &&
+    treatment.exposed >= 50 &&
+    control.checkouts >= 5 &&
+    treatment.checkouts >= 5;
+
+  if (!pastCollectingData) {
+    return {
+      readyForApproval: false,
+      canAdvanceAutomatically: false,
+      reason: `Still collecting data (need >= 50 identities and >= 5 checkouts per variant). Current: control=${control.exposed}/${control.checkouts}, treatment=${treatment.exposed}/${treatment.checkouts}.`,
+      details: {
+        pastCollectingData: false,
+        errorAcceptable: false,
+        checkoutAcceptable: false,
+        holdTimeElapsed: holdMinutesElapsed,
+        holdTimeRequired: config.HOLD_MINUTES,
+      },
+    };
+  }
+
+  // 3. Chance treatment is worse on error < 0.20
+  let chanceWorseOnError = 0.0;
+  if (treatment.errors > 0 && control.errors > 0) {
+    const ctrlErrorStats: VariantStats = {
+      n: control.exposed,
+      sum: control.errors,
+      sum_squares: control.errors,
+    };
+    const trtErrorStats: VariantStats = {
+      n: treatment.exposed,
+      sum: treatment.errors,
+      sum_squares: treatment.errors,
+    };
+    const errorInf = compare_to_control(ctrlErrorStats, trtErrorStats);
+    chanceWorseOnError = errorInf ? errorInf.chance_to_win : 0;
+  } else if (treatment.errors > 0 && control.errors === 0) {
+    chanceWorseOnError = 1.0;
+  } else {
+    // treatment.errors <= control.errors and treatment.errors === 0
+    chanceWorseOnError = 0.0;
+  }
+
+  const errorAcceptable = chanceWorseOnError < config.ACCEL_MAX_WORSE_CHANCE;
+
+  if (!errorAcceptable) {
+    return {
+      readyForApproval: false,
+      canAdvanceAutomatically: false,
+      reason: `Treatment error risk too high: ${(chanceWorseOnError * 100).toFixed(1)}% chance worse (must be < ${(config.ACCEL_MAX_WORSE_CHANCE * 100).toFixed(1)}%).`,
+      details: {
+        pastCollectingData: true,
+        errorAcceptable: false,
+        checkoutAcceptable: false,
+        holdTimeElapsed: holdMinutesElapsed,
+        holdTimeRequired: config.HOLD_MINUTES,
+      },
+    };
+  }
+
+  // 4. Checkout is not significantly worse (chance worse < 0.95)
+  const ctrlCheckoutStats: VariantStats = {
+    n: control.exposed,
+    sum: control.checkouts,
+    sum_squares: control.checkouts,
+  };
+  const trtCheckoutStats: VariantStats = {
+    n: treatment.exposed,
+    sum: treatment.checkouts,
+    sum_squares: treatment.checkouts,
+  };
+  const checkoutInf = compare_to_control(ctrlCheckoutStats, trtCheckoutStats);
+  const chanceWorseOnCheckout = checkoutInf ? 1.0 - checkoutInf.chance_to_win : 0;
+  const checkoutAcceptable = chanceWorseOnCheckout < 0.95;
+
+  if (!checkoutAcceptable) {
+    return {
+      readyForApproval: false,
+      canAdvanceAutomatically: false,
+      reason: `Checkout performance degraded: ${(chanceWorseOnCheckout * 100).toFixed(1)}% chance worse.`,
+      details: {
+        pastCollectingData: true,
+        errorAcceptable: true,
+        checkoutAcceptable: false,
+        holdTimeElapsed: holdMinutesElapsed,
+        holdTimeRequired: config.HOLD_MINUTES,
+      },
+    };
+  }
+
+  // 5. Hold time at current step
+  const holdTimeSatisfied = holdMinutesElapsed >= config.HOLD_MINUTES;
+  if (!holdTimeSatisfied) {
+    return {
+      readyForApproval: false,
+      canAdvanceAutomatically: false,
+      reason: `Hold time requirement not met: ${holdMinutesElapsed.toFixed(1)}m elapsed < ${config.HOLD_MINUTES}m required.`,
+      details: {
+        pastCollectingData: true,
+        errorAcceptable: true,
+        checkoutAcceptable: true,
+        holdTimeElapsed: holdMinutesElapsed,
+        holdTimeRequired: config.HOLD_MINUTES,
+      },
+    };
+  }
+
+  // All conditions passed: ready for human approval!
+  return {
+    readyForApproval: true,
+    canAdvanceAutomatically: false, // CRITICAL: NEVER advance automatically
+    reason: "Step metrics healthy. Ready for human approval to advance.",
+    details: {
+      pastCollectingData: true,
+      errorAcceptable: true,
+      checkoutAcceptable: true,
+      holdTimeElapsed: holdMinutesElapsed,
+      holdTimeRequired: config.HOLD_MINUTES,
+    },
+  };
+}
+
+/**
+ * Compute Impact Metrics:
+ * - Users protected = distinct checkout_view identities since start that never got the treatment
+ *   while it was buggy / all distinct checkout_view identities since start.
+ */
+export function computeImpactMetrics(
+  checkoutViews: number,
+  treatmentExposed: number,
+  treatmentErrorRate: number = 0
+): { usersProtected: number; protectedPercentage: number; estimatedErrorsPrevented: number } {
+  if (checkoutViews <= 0) {
+    return { usersProtected: 0, protectedPercentage: 100, estimatedErrorsPrevented: 0 };
+  }
+  const usersProtected = Math.max(0, checkoutViews - treatmentExposed);
+  const protectedPercentage = (usersProtected / checkoutViews) * 100;
+  const estimatedErrorsPrevented = Math.max(
+    0,
+    Math.round(usersProtected * Math.max(0, treatmentErrorRate))
+  );
+  return {
+    usersProtected,
+    protectedPercentage: Math.round(protectedPercentage * 10) / 10,
+    estimatedErrorsPrevented,
+  };
+}
+
+/**
+ * Estimate minutes remaining until both variants clear the MIN_IDENTITIES_PER_VARIANT floor
+ * based on measured identities-per-minute traffic rate. Returns 0 when floors are met, or null if zero traffic yet.
+ */
+export function estimateTimeToDecisionMinutes(
+  controlExposed: number,
+  treatmentExposed: number,
+  elapsedMinutes: number,
+  minPerVariant = 50
+): number | null {
+  const ctrlNeeded = Math.max(0, minPerVariant - controlExposed);
+  const trtNeeded = Math.max(0, minPerVariant - treatmentExposed);
+  const maxNeeded = Math.max(ctrlNeeded, trtNeeded);
+  if (maxNeeded === 0) return 0;
+
+  const minExposed = Math.min(controlExposed, treatmentExposed);
+  if (minExposed <= 0 || elapsedMinutes <= 0) return null;
+
+  const perVariantPerMinute = minExposed / elapsedMinutes;
+  if (perVariantPerMinute <= 0) return null;
+
+  return Math.max(1, Math.ceil(maxNeeded / perVariantPerMinute));
+}

@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+node_modules/
+.next/
+dist/
+build/
+.env
+.env.*
+!.env.example
+.nightwatch-state.json
+.nightwatch-data/
+*.tmp
+*.log
+*.msi
+*.zip
+coverage/
+.DS_Store

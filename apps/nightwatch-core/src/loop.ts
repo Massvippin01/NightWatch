@@ -1,0 +1,899 @@
+import { FlagsmithApiClient, probeTreatmentStopped } from "@nightwatch/flagsmith-client";
+import { ROLLOUT_STEPS } from "@nightwatch/shared";
+import { loadState, updateState, saveState, RolloutState, CorruptStateError, TimelineEntry } from "./state.js";
+import { getBrakeEventsData, getRecentErrorSnippets, BrakeEventData } from "./events.js";
+import {
+  evaluateBrakeRules,
+  evaluateAcceleratorRules,
+  getDefaultRulesConfig,
+  BrakeDecision,
+  AcceleratorDecision,
+  computeImpactMetrics,
+  estimateTimeToDecisionMinutes,
+} from "./rules.js";
+import { generateSuspectExplanation } from "./ai.js";
+import { startReadOnlyApiServer } from "./api.js";
+import {
+  startExperiment,
+  patchRollout,
+  killExperiment,
+  pauseExperiment,
+  completeExperiment,
+  refreshExperimentResults,
+} from "./flagsmith.js";
+import {
+  GithubRolloutClient,
+  createGithubClientFromEnv,
+  formatStatusComment,
+  formatDecisionComment,
+} from "./github.js";
+
+export interface WatchLoopOptions {
+  runOnce?: boolean;
+  brakeIntervalMs?: number;
+  githubPollIntervalMs?: number;
+  acceleratorIntervalMs?: number;
+  githubClient?: GithubRolloutClient | null;
+}
+
+export interface FlagsmithActionHandlers {
+  startExperiment: typeof startExperiment;
+  patchRollout: typeof patchRollout;
+  killExperiment: typeof killExperiment;
+  pauseExperiment: typeof pauseExperiment;
+  completeExperiment: typeof completeExperiment;
+}
+
+const defaultFlagsmithHandlers: FlagsmithActionHandlers = {
+  startExperiment,
+  patchRollout,
+  killExperiment,
+  pauseExperiment,
+  completeExperiment,
+};
+
+function appendTimeline(state: RolloutState, entry: Omit<TimelineEntry, "timestamp">): TimelineEntry[] {
+  const list = [...(state.timeline || [])];
+  list.push({ ...entry, timestamp: new Date().toISOString() });
+  return list;
+}
+
+/**
+ * Poll GitHub comments & reactions (using `since` and persisted IDs) and apply human-only commands.
+ */
+export async function applyGithubActionsCycle(
+  initialState: RolloutState,
+  githubClient: GithubRolloutClient,
+  handlers: FlagsmithActionHandlers = defaultFlagsmithHandlers
+): Promise<RolloutState> {
+  if (!initialState.issueNumber) {
+    return initialState;
+  }
+
+  const issueNumber = initialState.issueNumber;
+  let state = { ...initialState };
+  const processedComments = new Set(state.processedCommentIds || []);
+  const processedReactions = new Set(state.processedReactionIds || []);
+  const envApiKey = process.env.FLAGSMITH_CLIENT_KEY || "";
+  const mvOptionId = state.mvOptionId ?? parseInt(process.env.FLAGSMITH_MV_OPTION_ID || "1", 10);
+
+  const actions = await githubClient.pollPendingActions({
+    issueNumber,
+    decisionCommentId: state.decisionCommentId,
+    pendingDecision: state.pendingDecision,
+    since: state.lastGithubPollAt,
+    processedCommentIds: Array.from(processedComments),
+    processedReactionIds: Array.from(processedReactions),
+  });
+
+  const pollNow = new Date(Date.now() - 2000).toISOString();
+
+  for (const action of actions) {
+    if (action.source === "comment" && processedComments.has(action.actionId)) continue;
+    if (action.source === "reaction" && processedReactions.has(action.actionId)) continue;
+
+    const perm = await githubClient.checkPermission(action.username, action.userType);
+
+    if (action.source === "comment") processedComments.add(action.actionId);
+    else processedReactions.add(action.actionId);
+
+    const persistIds = () => {
+      state.processedCommentIds = Array.from(processedComments);
+      state.processedReactionIds = Array.from(processedReactions);
+      saveState(state);
+    };
+
+    if (perm.ignoreSilently) {
+      persistIds();
+      continue;
+    }
+
+    if (!perm.allowed) {
+      await githubClient.postComment(state.issueNumber!, `⛔ ${perm.reason}`);
+      state.timeline = appendTimeline(state, {
+        actor: action.username,
+        source: "github",
+        action: `rejected:${action.command}`,
+        details: perm.reason,
+      });
+      persistIds();
+      continue;
+    }
+
+    const cmd = action.command;
+    if (cmd === "unknown") {
+      await githubClient.postComment(
+        state.issueNumber!,
+        `⚠️ Ignored @${action.username}: unrecognized command. Valid commands: \`/approve\`, \`/kill\`, \`/pause\`, \`/resume\`, \`/ship\`, \`/abandon\`.`
+      );
+      persistIds();
+      continue;
+    }
+
+    try {
+      if (cmd === "approve") {
+        if (state.status === "waiting") {
+          const step1 = ROLLOUT_STEPS[1];
+          await handlers.startExperiment(envApiKey, state.experimentId);
+          await handlers.patchRollout(envApiKey, state.experimentId, mvOptionId, step1.rolloutPercentage, 50.0);
+          state.status = "running";
+          state.currentStep = 1;
+          state.rolloutPercentage = step1.rolloutPercentage;
+          state.startedAt = new Date().toISOString();
+          state.stepStartedAt = state.startedAt;
+          state.pendingDecision = undefined;
+          state.decisionCommentId = undefined;
+          state.timeline = appendTimeline(state, {
+            actor: action.username,
+            source: "github",
+            action: "approve:step1",
+            details: `${action.source} (${perm.permission})`,
+          });
+          await githubClient.postComment(
+            state.issueNumber!,
+            `✅ Approved by @${action.username}. Starting Step 1/3 (${step1.expectedTreatmentShare}% of users see the new version).`
+          );
+        } else if (state.status === "running" && state.currentStep < 3) {
+          const nextStepNum = state.currentStep + 1;
+          const nextStep = ROLLOUT_STEPS[nextStepNum];
+          await handlers.patchRollout(
+            envApiKey,
+            state.experimentId,
+            mvOptionId,
+            nextStep.rolloutPercentage,
+            50.0
+          );
+          state.currentStep = nextStepNum;
+          state.rolloutPercentage = nextStep.rolloutPercentage;
+          state.stepStartedAt = new Date().toISOString();
+          state.pendingDecision = undefined;
+          state.decisionCommentId = undefined;
+          state.timeline = appendTimeline(state, {
+            actor: action.username,
+            source: "github",
+            action: `approve:step${nextStepNum}`,
+            details: `${action.source} (${perm.permission})`,
+          });
+          await githubClient.postComment(
+            state.issueNumber!,
+            `✅ Approved by @${action.username}. Moving to ${nextStep.expectedTreatmentShare}% of users seeing the new version (Step ${nextStepNum}/3).`
+          );
+        } else {
+          await githubClient.postComment(
+            state.issueNumber!,
+            `⚠️ Ignored @${action.username}: \`/approve\` is not valid at Step ${state.currentStep}/3 with status '${state.status}'.`
+          );
+        }
+      } else if (cmd === "kill") {
+        if (state.status === "running" || state.status === "paused" || state.status === "waiting") {
+          await handlers.killExperiment(envApiKey, state.experimentId, mvOptionId, state.rolloutPercentage || 100);
+          const nowKillIso = new Date().toISOString();
+          state.status = "killed";
+          state.killAppliedAt = nowKillIso;
+          if (state.killProposedAt) {
+            state.timeToKillMs = Math.max(0, new Date(nowKillIso).getTime() - new Date(state.killProposedAt).getTime());
+          }
+          state.pendingDecision = undefined;
+          state.decisionCommentId = undefined;
+          state.timeline = appendTimeline(state, {
+            actor: action.username,
+            source: "github",
+            action: "kill",
+            details: `${action.source} (${perm.permission})`,
+          });
+          await githubClient.postComment(
+            state.issueNumber!,
+            `🛑 Killed by @${action.username}. Treatment set to 0% (control gets 100%). Reply \`/abandon\` to end the experiment on control, or fix and start a new rollout.`
+          );
+          void triggerPostKillAiExplanation(state, githubClient);
+          void triggerPostKillPropagationProbe(state, githubClient);
+        } else {
+          await githubClient.postComment(
+            state.issueNumber!,
+            `⚠️ Ignored @${action.username}: rollout is already '${state.status}'.`
+          );
+        }
+      } else if (cmd === "pause") {
+        if (state.status === "running") {
+          await handlers.pauseExperiment(envApiKey, state.experimentId);
+          state.status = "paused";
+          state.pauseReason = "manual";
+          const decId = await githubClient.postComment(
+            state.issueNumber!,
+            formatDecisionComment("resume", { pauseReason: `paused by @${action.username}` })
+          );
+          state.decisionCommentId = decId;
+          state.pendingDecision = "resume";
+          state.timeline = appendTimeline(state, {
+            actor: action.username,
+            source: "github",
+            action: "pause",
+            details: `${action.source} (${perm.permission})`,
+          });
+          await githubClient.postComment(state.issueNumber!, `⏸️ Paused by @${action.username}.`);
+        } else {
+          await githubClient.postComment(
+            state.issueNumber!,
+            `⚠️ Ignored @${action.username}: cannot pause while status is '${state.status}'.`
+          );
+        }
+      } else if (cmd === "resume") {
+        if (state.status === "paused") {
+          await handlers.startExperiment(envApiKey, state.experimentId);
+          state.status = "running";
+          state.pauseReason = undefined;
+          state.pendingDecision = undefined;
+          state.decisionCommentId = undefined;
+          state.timeline = appendTimeline(state, {
+            actor: action.username,
+            source: "github",
+            action: "resume",
+            details: `${action.source} (${perm.permission})`,
+          });
+          await githubClient.postComment(
+            state.issueNumber!,
+            `▶️ Resumed by @${action.username} at Step ${state.currentStep}/3.`
+          );
+        } else {
+          await githubClient.postComment(
+            state.issueNumber!,
+            `⚠️ Ignored @${action.username}: rollout is not paused (status '${state.status}').`
+          );
+        }
+      } else if (cmd === "ship") {
+        if (state.status === "running" && state.currentStep >= 3) {
+          await handlers.completeExperiment(envApiKey, state.experimentId, "variant", mvOptionId);
+          state.status = "completed";
+          state.pendingDecision = undefined;
+          state.decisionCommentId = undefined;
+          state.timeline = appendTimeline(state, {
+            actor: action.username,
+            source: "github",
+            action: "ship",
+            details: `${action.source} (${perm.permission})`,
+          });
+          await githubClient.postComment(
+            state.issueNumber!,
+            `🚀 Shipped by @${action.username}! Experiment completed on variant (100% treatment).`
+          );
+        } else {
+          await githubClient.postComment(
+            state.issueNumber!,
+            `⚠️ Rejected @${action.username}: \`/ship\` requires running at Step 3/3 (currently Step ${state.currentStep}, status '${state.status}').`
+          );
+        }
+      } else if (cmd === "abandon") {
+        if (state.status !== "completed") {
+          await handlers.completeExperiment(envApiKey, state.experimentId, "control");
+          state.status = "completed";
+          state.pendingDecision = undefined;
+          state.decisionCommentId = undefined;
+          state.timeline = appendTimeline(state, {
+            actor: action.username,
+            source: "github",
+            action: "abandon",
+            details: `${action.source} (${perm.permission})`,
+          });
+          await githubClient.postComment(
+            state.issueNumber!,
+            `🧹 Abandoned by @${action.username}. Experiment completed on control.`
+          );
+        } else {
+          await githubClient.postComment(
+            state.issueNumber!,
+            `⚠️ Ignored @${action.username}: rollout is already completed.`
+          );
+        }
+      }
+    } catch (err: any) {
+      await githubClient.postComment(
+        state.issueNumber!,
+        `❌ Command \`/${cmd}\` by @${action.username} failed cleanly via Flagsmith CLI: ${err.message}`
+      );
+    }
+
+    persistIds();
+  }
+
+  state.lastGithubPollAt = pollNow;
+  state.processedCommentIds = Array.from(processedComments);
+  state.processedReactionIds = Array.from(processedReactions);
+  saveState(state);
+  return state;
+}
+
+async function triggerPostKillPropagationProbe(
+  state: RolloutState,
+  githubClient: GithubRolloutClient | null
+): Promise<void> {
+  const baseUrl = (process.env.DEMO_SHOP_URL || "http://127.0.0.1:3000").replace(/\/$/, "");
+  try {
+    const probe = await probeTreatmentStopped(`${baseUrl}/checkout`);
+    if (!probe || !probe.stopped) return;
+
+    const current = loadState();
+    const timeline = current
+      ? appendTimeline(current, {
+          actor: "nightwatch-probe",
+          source: "brake",
+          action: "kill_verified_live",
+          details: `Treatment stopped reaching live checkout in ${(probe.elapsedMs / 1000).toFixed(1)}s`,
+        })
+      : undefined;
+
+    updateState({
+      killPropagationMs: probe.elapsedMs,
+      ...(timeline ? { timeline } : {}),
+    });
+
+    if (githubClient && state.issueNumber) {
+      await githubClient.postComment(
+        state.issueNumber,
+        `⚡ Verified live: treatment stopped reaching users in \`${(probe.elapsedMs / 1000).toFixed(1)}s\`.`
+      );
+    }
+  } catch {
+    // Non-blocking: demo shop may be stopped in headless/unit test environments
+  }
+}
+
+async function triggerPostKillAiExplanation(
+  state: RolloutState,
+  githubClient: GithubRolloutClient | null
+): Promise<void> {
+  if (state.aiSuspectPosted) return;
+  try {
+    const envApiKey = process.env.FLAGSMITH_CLIENT_KEY || "";
+    const errors = await getRecentErrorSnippets(state.featureName, new Date(state.startedAt), envApiKey, 5);
+    const suspect = await generateSuspectExplanation({ featureName: state.featureName, errors });
+    if (suspect) {
+      updateState({ aiSuspectPosted: true, aiSuspectSummary: suspect });
+      if (githubClient && state.issueNumber) {
+        await githubClient.postComment(state.issueNumber, suspect);
+      }
+    } else {
+      updateState({ aiSuspectPosted: true });
+    }
+  } catch (err: any) {
+    console.error("[AI SUSPECT] Non-blocking explanation failed:", err.message);
+  }
+}
+
+async function syncGithubStatusComment(
+  state: RolloutState,
+  data: BrakeEventData,
+  brakeDecision: BrakeDecision,
+  githubClient: GithubRolloutClient | null
+): Promise<void> {
+  if (!githubClient || !state.issueNumber) return;
+
+  const trtErrRate = data.treatment.exposed > 0 ? data.treatment.errors / data.treatment.exposed : 0;
+  const impact = computeImpactMetrics(data.checkoutViews, data.treatment.exposed, trtErrRate);
+  const series = state.timeseries || [];
+  const errorHistoryControl = series.map((p) => p.controlRate * 100);
+  const errorHistoryTreatment = series.map((p) => p.treatmentRate * 100);
+
+  const accelText = state.lastAcceleratorCheck
+    ? `Flagsmith results as of ${state.lastAcceleratorCheck.slice(11, 16)} UTC`
+    : "Collecting initial window (official refresh every 5 min)";
+
+  const body = formatStatusComment({
+    state,
+    data,
+    brakeDecision,
+    usersProtected: impact.usersProtected,
+    estimatedErrorsPrevented: impact.estimatedErrorsPrevented,
+    acceleratorSummary: accelText,
+    errorHistoryControl,
+    errorHistoryTreatment,
+  });
+
+  const { commentId, updated } = await githubClient.upsertStatusComment(
+    state.issueNumber,
+    state.statusCommentId,
+    state.lastStatusBody,
+    body
+  );
+  if (updated) {
+    updateState({ statusCommentId: commentId, lastStatusBody: body });
+  }
+}
+
+/**
+ * Execute a single cycle of the 30-second Brake check.
+ */
+export async function executeBrakeCycle(
+  state: RolloutState,
+  githubClient: GithubRolloutClient | null = createGithubClientFromEnv()
+): Promise<BrakeDecision> {
+  const config = getDefaultRulesConfig();
+  const envApiKey = process.env.FLAGSMITH_CLIENT_KEY || "";
+  const mvOptionId = state.mvOptionId ?? parseInt(process.env.FLAGSMITH_MV_OPTION_ID || "1", 10);
+
+  const startedAt = new Date(state.startedAt);
+  const data = await getBrakeEventsData(state.featureName, startedAt, envApiKey);
+
+  const decision = evaluateBrakeRules(
+    {
+      control: data.control,
+      treatment: data.treatment,
+      checkoutViews: data.checkoutViews,
+      windows: data.windows,
+      consecutiveKillBreaches: state.consecutiveKillBreaches || 0,
+    },
+    config
+  );
+
+  const ctrlErrRate = data.control.exposed > 0 ? data.control.errors / data.control.exposed : 0;
+  const trtErrRate = data.treatment.exposed > 0 ? data.treatment.errors / data.treatment.exposed : 0;
+  const impact = computeImpactMetrics(data.checkoutViews, data.treatment.exposed, trtErrRate);
+  const cohortInfo =
+    data.treatmentCohort &&
+    (data.treatmentCohort.guestErrors > 0 || data.treatmentCohort.authenticatedErrors > 0)
+      ? ` | Cohort Errors: guest=${data.treatmentCohort.guestErrors}, auth=${data.treatmentCohort.authenticatedErrors}`
+      : "";
+
+  const ts = new Date().toISOString();
+  const elapsedMin = Math.max(0.01, (Date.now() - startedAt.getTime()) / 60000);
+  const etaMinutes = estimateTimeToDecisionMinutes(
+    data.control.exposed,
+    data.treatment.exposed,
+    elapsedMin,
+    config.MIN_IDENTITIES_PER_VARIANT
+  );
+
+  console.log(
+    `[${ts}] [BRAKE 30s] Feature: ${state.featureName} | Step: ${state.currentStep} (${state.rolloutPercentage}%) | Control: ${data.control.exposed} (err: ${data.control.errors}, chk: ${data.control.checkouts}) | Treatment: ${data.treatment.exposed} (err: ${data.treatment.errors}, chk: ${data.treatment.checkouts}) | Users Protected: ${impact.usersProtected} (${impact.protectedPercentage}%, est. ${impact.estimatedErrorsPrevented} errors prevented)${cohortInfo}`
+  );
+
+  const nextSeries = [
+    ...(state.timeseries || []),
+    {
+      timestamp: ts,
+      controlRate: ctrlErrRate,
+      treatmentRate: trtErrRate,
+      step: state.currentStep,
+      event: decision.type !== "NONE" ? decision.type : undefined,
+    },
+  ].slice(-500);
+
+  let firstBreachAt = state.firstBreachAt;
+  if (!firstBreachAt && decision.consecutiveKillBreaches === 1) {
+    firstBreachAt = ts;
+  }
+
+  let latestState = updateState({
+    timeseries: nextSeries,
+    controlExposed: data.control.exposed,
+    controlErrors: data.control.errors,
+    controlCheckouts: data.control.checkouts,
+    treatmentExposed: data.treatment.exposed,
+    treatmentErrors: data.treatment.errors,
+    treatmentCheckouts: data.treatment.checkouts,
+    checkoutViews: data.checkoutViews,
+    usersProtected: impact.usersProtected,
+    protectedPercentage: impact.protectedPercentage,
+    estimatedErrorsPrevented: impact.estimatedErrorsPrevented,
+    cohortBreakdown: data.treatmentCohort
+      ? {
+          guestErrors: data.treatmentCohort.guestErrors,
+          authenticatedErrors: data.treatmentCohort.authenticatedErrors,
+        }
+      : undefined,
+    gateChecklist: decision.details?.gateChecklist,
+    timeToDecisionMinutes: etaMinutes,
+    firstBreachAt,
+  });
+
+  if (decision.type === "KILL_TRIGGERED") {
+    console.log(`[${new Date().toISOString()}] [BRAKE] ${decision.message}`);
+    try {
+      await killExperiment(envApiKey, state.experimentId, mvOptionId, state.rolloutPercentage);
+      const killIso = new Date().toISOString();
+      const timeToDetectMs = firstBreachAt
+        ? Math.max(0, new Date(killIso).getTime() - new Date(firstBreachAt).getTime())
+        : undefined;
+      console.log(`[${killIso}] [BRAKE] Executed kill through Flagsmith CLI: treatment weight set to 0%.`);
+      latestState = updateState({
+        status: "killed",
+        consecutiveKillBreaches: decision.consecutiveKillBreaches,
+        lastBrakeCheck: killIso,
+        lastBrakeAction: "KILL_TRIGGERED",
+        killProposedAt: latestState.killProposedAt || killIso,
+        killAppliedAt: killIso,
+        timeToDetectMs,
+        timeToKillMs: 0,
+        pendingDecision: undefined,
+        timeline: appendTimeline(latestState, {
+          actor: "nightwatch-brake",
+          source: "brake",
+          action: "kill_triggered",
+          details: decision.message,
+        }),
+      });
+      if (githubClient && latestState.issueNumber) {
+        await githubClient.postComment(
+          latestState.issueNumber,
+          `🛑 Auto-killed by Nightwatch Brake (AUTO_KILL=true): treatment weight set to 0%. Reply \`/abandon\` to complete on control.`
+        );
+      }
+      void triggerPostKillAiExplanation(latestState, githubClient);
+      void triggerPostKillPropagationProbe(latestState, githubClient);
+    } catch (err: any) {
+      console.error(`[${new Date().toISOString()}] [BRAKE] Failed to execute kill through Flagsmith CLI:`, err.message);
+      latestState = updateState({
+        consecutiveKillBreaches: decision.consecutiveKillBreaches,
+        lastBrakeCheck: new Date().toISOString(),
+        lastBrakeAction: "KILL_TRIGGERED_FAILED",
+      });
+    }
+  } else if (decision.type === "KILL_PROPOSED") {
+    const proposedIso = new Date().toISOString();
+    console.log(`[${proposedIso}] [BRAKE] ${decision.message}`);
+    let decisionCommentId = latestState.decisionCommentId;
+    let pendingDecision = latestState.pendingDecision;
+    const killProposedAt = latestState.killProposedAt || proposedIso;
+    const timeToDetectMs =
+      latestState.timeToDetectMs ??
+      (firstBreachAt ? Math.max(0, new Date(killProposedAt).getTime() - new Date(firstBreachAt).getTime()) : undefined);
+
+    if (githubClient && latestState.issueNumber && latestState.pendingDecision !== "kill_proposed") {
+      const confPct = Math.round((decision.details?.chanceControlBeatsTreatmentOnError ?? 0.95) * 100);
+      const guestErrors = data.treatmentCohort?.guestErrors ?? 0;
+      const cohortNote =
+        guestErrors > 0 && data.treatment.errors > 0
+          ? `${Math.round((guestErrors / data.treatment.errors) * 100)}% of errors in \`guest\` cohort`
+          : undefined;
+      decisionCommentId = await githubClient.postComment(
+        latestState.issueNumber,
+        formatDecisionComment("kill_proposed", {
+          controlErrorPct: `${(ctrlErrRate * 100).toFixed(1)}%`,
+          treatmentErrorPct: `${(trtErrRate * 100).toFixed(1)}%`,
+          confidencePct: confPct,
+          cohortNote,
+        })
+      );
+      pendingDecision = "kill_proposed";
+    }
+
+    latestState = updateState({
+      consecutiveKillBreaches: decision.consecutiveKillBreaches,
+      lastBrakeCheck: proposedIso,
+      lastBrakeAction: "KILL_PROPOSED",
+      killProposedAt,
+      timeToDetectMs,
+      decisionCommentId,
+      pendingDecision,
+    });
+  } else if (
+    decision.type === "PAUSE_NOT_YOUR_FAULT" ||
+    decision.type === "PAUSE_SRM_ALARM" ||
+    decision.type === "PAUSE_CHECKOUT_DROP"
+  ) {
+    const labelMap = {
+      PAUSE_NOT_YOUR_FAULT: ["not your fault", "not_your_fault", "PAUSE_NOT_YOUR_FAULT"],
+      PAUSE_SRM_ALARM: ["SRM alarm", "srm_alarm", "PAUSE_SRM_ALARM"],
+      PAUSE_CHECKOUT_DROP: ["checkout drop", "checkout_drop", "PAUSE_CHECKOUT_DROP"],
+    } as const;
+    const [logLabel, pauseReason, actionKey] = labelMap[decision.type];
+
+    console.log(`[${new Date().toISOString()}] [BRAKE] PAUSE (${logLabel}): ${decision.message}`);
+    try {
+      await pauseExperiment(envApiKey, state.experimentId);
+      let decisionCommentId = latestState.decisionCommentId;
+      if (githubClient && latestState.issueNumber) {
+        decisionCommentId = await githubClient.postComment(
+          latestState.issueNumber,
+          formatDecisionComment("resume", { pauseReason: decision.message })
+        );
+      }
+      latestState = updateState({
+        status: "paused",
+        pauseReason,
+        consecutiveKillBreaches: 0,
+        lastBrakeCheck: new Date().toISOString(),
+        lastBrakeAction: actionKey,
+        decisionCommentId,
+        pendingDecision: "resume",
+        timeline: appendTimeline(latestState, {
+          actor: "nightwatch-brake",
+          source: "brake",
+          action: actionKey.toLowerCase(),
+          details: decision.message,
+        }),
+      });
+    } catch (err: any) {
+      console.error(`[${new Date().toISOString()}] [BRAKE] Failed to pause via Flagsmith CLI:`, err.message);
+      latestState = updateState({
+        consecutiveKillBreaches: 0,
+        lastBrakeCheck: new Date().toISOString(),
+        lastBrakeAction: `${actionKey}_FAILED`,
+      });
+    }
+  } else {
+    latestState = updateState({
+      consecutiveKillBreaches: decision.consecutiveKillBreaches,
+      lastBrakeCheck: new Date().toISOString(),
+    });
+  }
+
+  try {
+    await syncGithubStatusComment(latestState, data, decision, githubClient);
+  } catch (err: any) {
+    console.error(`[${new Date().toISOString()}] [GITHUB] Failed to update status comment:`, err.message);
+  }
+
+  return decision;
+}
+
+async function fetchOfficialFlagsmithMetrics(
+  envApiKey: string,
+  experimentId: number
+): Promise<{ control: { exposed: number; errors: number; checkouts: number }; treatment: { exposed: number; errors: number; checkouts: number }; asOf?: string } | null> {
+  const apiUrl = process.env.FLAGSMITH_API_URL || "http://localhost:8000/api/v1/";
+  const token = process.env.FLAGSMITH_MASTER_API_KEY || process.env.FLAGSMITH_USER_TOKEN;
+  if (!token) return null;
+
+  try {
+    await refreshExperimentResults(envApiKey, experimentId);
+  } catch {
+    // Rate limited (5 min cooldown) or transient error: continue reading cached official results
+  }
+
+  try {
+    const client = new FlagsmithApiClient({ apiUrl, token });
+    const res = await client.getResults(envApiKey, experimentId);
+    const metrics = res?.results?.payload?.metrics;
+    if (!Array.isArray(metrics) || metrics.length === 0) {
+      return null;
+    }
+
+    const errMetricId = parseInt(process.env.FLAGSMITH_METRIC_ERROR_ID || "1", 10);
+    const chkMetricId = parseInt(process.env.FLAGSMITH_METRIC_CHECKOUT_ID || "2", 10);
+    const errRow = metrics.find((m: any) => m.metric_id === errMetricId);
+    const chkRow = metrics.find((m: any) => m.metric_id === chkMetricId);
+    if (!errRow && !chkRow) return null;
+
+    const baseRow = errRow || chkRow;
+    const ctrlN = baseRow?.variants?.control?.n ?? 0;
+    const trtN = baseRow?.variants?.treatment?.n ?? 0;
+
+    return {
+      control: {
+        exposed: ctrlN,
+        errors: errRow?.variants?.control?.sum ?? 0,
+        checkouts: chkRow?.variants?.control?.sum ?? 0,
+      },
+      treatment: {
+        exposed: trtN,
+        errors: errRow?.variants?.treatment?.sum ?? 0,
+        checkouts: chkRow?.variants?.treatment?.sum ?? 0,
+      },
+      asOf: res?.results?.as_of,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Execute a single cycle of the 5-minute Accelerator check using official Flagsmith results.
+ */
+export async function executeAcceleratorCycle(
+  state: RolloutState,
+  brakeDecision: BrakeDecision,
+  githubClient: GithubRolloutClient | null = createGithubClientFromEnv()
+): Promise<AcceleratorDecision> {
+  const config = getDefaultRulesConfig();
+  const envApiKey = process.env.FLAGSMITH_CLIENT_KEY || "";
+  const startedAt = new Date(state.startedAt);
+
+  const official = await fetchOfficialFlagsmithMetrics(envApiKey, state.experimentId);
+  const metricsSource = official ?? (await getBrakeEventsData(state.featureName, startedAt, envApiKey));
+
+  const stepStartedAt = new Date(state.stepStartedAt || state.startedAt);
+  const holdMinutesElapsed = (Date.now() - stepStartedAt.getTime()) / (1000 * 60);
+
+  const decision = evaluateAcceleratorRules(
+    {
+      control: metricsSource.control,
+      treatment: metricsSource.treatment,
+      holdMinutesElapsed,
+      brakeDecision,
+    },
+    config
+  );
+
+  const checkTs = (official && official.asOf) || new Date().toISOString();
+
+  if (decision.readyForApproval) {
+    console.log(
+      `[ACCELERATOR] Step ${state.currentStep} is healthy! Hold time satisfied (${holdMinutesElapsed.toFixed(1)}m >= ${config.HOLD_MINUTES}m). Ready to advance to Step ${state.currentStep + 1}. Awaiting human approval.`
+    );
+
+    const targetDecision: RolloutState["pendingDecision"] =
+      state.currentStep >= 3 ? "ship" : "approve_step";
+    let decisionCommentId = state.decisionCommentId;
+    let pendingDecision = state.pendingDecision;
+
+    if (githubClient && state.issueNumber && state.pendingDecision !== targetDecision) {
+      if (targetDecision === "ship") {
+        decisionCommentId = await githubClient.postComment(
+          state.issueNumber,
+          formatDecisionComment("ship")
+        );
+      } else {
+        const nextStep = ROLLOUT_STEPS[state.currentStep + 1];
+        decisionCommentId = await githubClient.postComment(
+          state.issueNumber,
+          formatDecisionComment("approve_step", {
+            stepNumber: state.currentStep + 1,
+            treatmentShare: nextStep?.expectedTreatmentShare ?? 25,
+          })
+        );
+      }
+      pendingDecision = targetDecision;
+    }
+
+    updateState({
+      lastAcceleratorCheck: checkTs,
+      lastAcceleratorAction: "READY_FOR_APPROVAL",
+      decisionCommentId,
+      pendingDecision,
+    });
+  } else {
+    console.log(`[ACCELERATOR] Step ${state.currentStep}: ${decision.reason}`);
+    updateState({
+      lastAcceleratorCheck: checkTs,
+      lastAcceleratorAction: "NOT_READY",
+    });
+  }
+
+  return decision;
+}
+
+/**
+ * Main watch loop running the 30s GitHub poll, 30s brake check, and 5m accelerator check.
+ */
+export async function runWatchLoop(options: WatchLoopOptions = {}): Promise<void> {
+  const brakeIntervalMs = options.brakeIntervalMs ?? 30000;
+  const githubPollIntervalMs = options.githubPollIntervalMs ?? 30000;
+  const accelIntervalMs = options.acceleratorIntervalMs ?? 300000;
+  const githubClient =
+    options.githubClient !== undefined ? options.githubClient : createGithubClientFromEnv();
+
+  console.log(`=== NIGHTWATCH GUARD LOOP STARTED ===`);
+  console.log(
+    `Brake interval: ${brakeIntervalMs / 1000}s | GitHub poll: ${githubPollIntervalMs / 1000}s | Accelerator interval: ${accelIntervalMs / 1000}s`
+  );
+  if (githubClient) {
+    console.log(`GitHub Control Plane: ${githubClient.owner}/${githubClient.repo}`);
+  } else {
+    console.log(`GitHub Control Plane: disabled (GITHUB_TOKEN / GITHUB_REPO not set)`);
+  }
+
+  let lastBrakeTime = 0;
+  let lastGithubPollTime = 0;
+  let lastAccelTime = 0;
+  let lastLoggedIdleStatus: string | null = null;
+  let lastBrakeDecision: BrakeDecision = {
+    type: "NONE",
+    message: "Initial",
+    consecutiveKillBreaches: 0,
+  };
+
+  const apiServer = options.runOnce ? null : startReadOnlyApiServer();
+
+  try {
+    while (true) {
+      let state: RolloutState | null;
+      try {
+        state = loadState();
+      } catch (err: any) {
+        if (err instanceof CorruptStateError || err.name === "CorruptStateError") {
+          console.error(`[LOOP FATAL] ${err.message}`);
+          console.error("[LOOP FATAL] Halting watch loop to prevent rollout state loss.");
+          break;
+        }
+        throw err;
+      }
+
+      if (!state) {
+        if (lastLoggedIdleStatus !== "NO_STATE") {
+          console.log("[LOOP] No active rollout state found in state file. Waiting...");
+          lastLoggedIdleStatus = "NO_STATE";
+        }
+        if (options.runOnce) break;
+        await new Promise((r) => setTimeout(r, 5000));
+        continue;
+      }
+
+      const now = Date.now();
+
+      // 1. Poll GitHub every 30s (active for waiting, running, paused, killed — so /approve, /resume, /kill, /abandon all respond!)
+      if (
+        githubClient &&
+        state.issueNumber &&
+        state.status !== "completed" &&
+        now - lastGithubPollTime >= githubPollIntervalMs
+      ) {
+        try {
+          state = await applyGithubActionsCycle(state, githubClient);
+          lastGithubPollTime = Date.now();
+        } catch (err: any) {
+          console.error("[LOOP] Error during GitHub poll:", err.message);
+        }
+      }
+
+      if (state.status !== "running") {
+        if (lastLoggedIdleStatus !== state.status) {
+          console.log(`[LOOP] Rollout status is '${state.status}'. Watch loop idling.`);
+          lastLoggedIdleStatus = state.status;
+        }
+        if (options.runOnce) break;
+        await new Promise((r) => setTimeout(r, 5000));
+        continue;
+      }
+
+      lastLoggedIdleStatus = null;
+
+    // 2. Run 30s Brake cycle
+    if (now - lastBrakeTime >= brakeIntervalMs) {
+      try {
+        lastBrakeDecision = await executeBrakeCycle(state, githubClient);
+        lastBrakeTime = Date.now();
+      } catch (err: any) {
+        console.error("[LOOP] Error during brake cycle:", err.message);
+      }
+    }
+
+    // 3. Run 5m Accelerator cycle
+    if (now - lastAccelTime >= accelIntervalMs) {
+      try {
+        const refreshed = loadState();
+        if (refreshed && refreshed.status === "running") {
+          await executeAcceleratorCycle(refreshed, lastBrakeDecision, githubClient);
+        }
+        lastAccelTime = Date.now();
+      } catch (err: any) {
+        console.error("[LOOP] Error during accelerator cycle:", err.message);
+      }
+    }
+
+    if (options.runOnce) {
+      break;
+    }
+
+    await new Promise((r) => setTimeout(r, 2000));
+    }
+  } finally {
+    if (apiServer) {
+      apiServer.close();
+    }
+  }
+
+  if (options.runOnce) {
+    const { closeEventsDbPool } = await import("./events.js");
+    await closeEventsDbPool();
+  }
+}

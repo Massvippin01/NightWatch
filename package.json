@@ -1,0 +1,17 @@
+{
+  "name": "nightwatch",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "setup": "pnpm --filter @nightwatch/core run setup",
+    "nightwatch": "node apps/nightwatch-core/dist/cli.js",
+    "sim": "pnpm --filter simulator run sim",
+    "demo": "node --experimental-strip-types scripts/demo.ts",
+    "test": "pnpm --recursive run test",
+    "build": "pnpm --recursive run build"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  }
+}
