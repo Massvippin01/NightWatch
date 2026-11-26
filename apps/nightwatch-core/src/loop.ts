@@ -124,15 +124,49 @@ export async function applyGithubActionsCycle(
     if (cmd === "unknown") {
       await githubClient.postComment(
         state.issueNumber!,
-        `⚠️ Ignored @${action.username}: unrecognized command. Valid commands: \`/approve\`, \`/kill\`, \`/pause\`, \`/resume\`, \`/ship\`, \`/abandon\`.`
+        `⚠️ Ignored @${action.username}: unrecognized command. Valid commands: \`/approve\`, \`/approve-plan\`, \`/kill\`, \`/abort\`, \`/pause\`, \`/resume\`, \`/ship\`, \`/abandon\`.`
       );
       persistIds();
       continue;
     }
 
     try {
-      if (cmd === "approve") {
-        if (state.status === "waiting") {
+      if (cmd === "approve_plan") {
+        if (state.status === "waiting" && state.rolloutMode === "autopilot") {
+          const step1 = ROLLOUT_STEPS[1];
+          await handlers.startExperiment(envApiKey, state.experimentId);
+          await handlers.patchRollout(envApiKey, state.experimentId, mvOptionId, step1.rolloutPercentage, 50.0);
+          state.status = "running";
+          state.planApproved = true;
+          state.currentStep = 1;
+          state.rolloutPercentage = step1.rolloutPercentage;
+          state.startedAt = new Date().toISOString();
+          state.stepStartedAt = state.startedAt;
+          state.pendingDecision = undefined;
+          state.decisionCommentId = undefined;
+          state.timeline = appendTimeline(state, {
+            actor: action.username,
+            source: "github",
+            action: "approve_plan:step1",
+            details: `${action.source} (${perm.permission}, ship=${state.shipMode ?? "ask"})`,
+          });
+          await githubClient.postComment(
+            state.issueNumber!,
+            `🤖✅ Autopilot plan approved by @${action.username}. Starting **Step 1/3 (${step1.expectedTreatmentShare}% treatment)** · ship policy: \`${state.shipMode ?? "ask"}\`. Nightwatch will auto-advance on passing rules and auto-kill on brake breaches.`
+          );
+        } else {
+          await githubClient.postComment(
+            state.issueNumber!,
+            `⚠️ Ignored @${action.username}: \`/approve-plan\` applies only while awaiting plan approval in autopilot mode (status '${state.status}', mode '${state.rolloutMode ?? "guarded"}').`
+          );
+        }
+      } else if (cmd === "approve") {
+        if (state.status === "waiting" && state.rolloutMode === "autopilot" && !state.planApproved) {
+          await githubClient.postComment(
+            state.issueNumber!,
+            `⚠️ @${action.username}: Autopilot plan approval is required before Step 1. React 👍 on the plan comment or reply \`/approve-plan\`.`
+          );
+        } else if (state.status === "waiting") {
           const step1 = ROLLOUT_STEPS[1];
           await handlers.startExperiment(envApiKey, state.experimentId);
           await handlers.patchRollout(envApiKey, state.experimentId, mvOptionId, step1.rolloutPercentage, 50.0);
@@ -230,7 +264,12 @@ export async function applyGithubActionsCycle(
             action: "pause",
             details: `${action.source} (${perm.permission})`,
           });
-          await githubClient.postComment(state.issueNumber!, `⏸️ Paused by @${action.username}.`);
+          await githubClient.postComment(
+            state.issueNumber!,
+            state.rolloutMode === "autopilot"
+              ? `⏸️ Paused by @${action.username}. Autopilot auto-advancement halted until \`/resume\` (or \`/kill\` / \`/abort\`).`
+              : `⏸️ Paused by @${action.username}.`
+          );
         } else {
           await githubClient.postComment(
             state.issueNumber!,
@@ -302,6 +341,32 @@ export async function applyGithubActionsCycle(
           await githubClient.postComment(
             state.issueNumber!,
             `⚠️ Ignored @${action.username}: rollout is already completed.`
+          );
+        }
+      } else if (cmd === "abort") {
+        if (state.status !== "completed" && state.status !== "killed") {
+          if (state.status === "running" || state.status === "paused") {
+            await handlers.killExperiment(envApiKey, state.experimentId, mvOptionId, state.rolloutPercentage || 100);
+          }
+          const nowAbortIso = new Date().toISOString();
+          state.status = "killed";
+          state.killAppliedAt = nowAbortIso;
+          state.pendingDecision = undefined;
+          state.decisionCommentId = undefined;
+          state.timeline = appendTimeline(state, {
+            actor: action.username,
+            source: "github",
+            action: "abort",
+            details: `${action.source} (${perm.permission})`,
+          });
+          await githubClient.postComment(
+            state.issueNumber!,
+            `🛑 Aborted by @${action.username}. Treatment set to 0% and rollout halted.`
+          );
+        } else {
+          await githubClient.postComment(
+            state.issueNumber!,
+            `⚠️ Ignored @${action.username}: rollout is already '${state.status}'.`
           );
         }
       }
@@ -424,14 +489,20 @@ async function syncGithubStatusComment(
  */
 export async function executeBrakeCycle(
   state: RolloutState,
-  githubClient: GithubRolloutClient | null = createGithubClientFromEnv()
+  githubClient: GithubRolloutClient | null = createGithubClientFromEnv(),
+  options?: { handlers?: FlagsmithActionHandlers; eventData?: BrakeEventData }
 ): Promise<BrakeDecision> {
+  const actionHandlers = options?.handlers ?? defaultFlagsmithHandlers;
   const config = getDefaultRulesConfig();
+  const isAutopilot = state.rolloutMode === "autopilot" && Boolean(state.planApproved);
+  if (isAutopilot) {
+    config.AUTO_KILL = true;
+  }
   const envApiKey = process.env.FLAGSMITH_CLIENT_KEY || "";
   const mvOptionId = state.mvOptionId ?? parseInt(process.env.FLAGSMITH_MV_OPTION_ID || "1", 10);
 
   const startedAt = new Date(state.startedAt);
-  const data = await getBrakeEventsData(state.featureName, startedAt, envApiKey);
+  const data = options?.eventData ?? (await getBrakeEventsData(state.featureName, startedAt, envApiKey));
 
   const decision = evaluateBrakeRules(
     {
@@ -508,11 +579,12 @@ export async function executeBrakeCycle(
   if (decision.type === "KILL_TRIGGERED") {
     console.log(`[${new Date().toISOString()}] [BRAKE] ${decision.message}`);
     try {
-      await killExperiment(envApiKey, state.experimentId, mvOptionId, state.rolloutPercentage);
+      await actionHandlers.killExperiment(envApiKey, state.experimentId, mvOptionId, state.rolloutPercentage);
       const killIso = new Date().toISOString();
       const timeToDetectMs = firstBreachAt
         ? Math.max(0, new Date(killIso).getTime() - new Date(firstBreachAt).getTime())
         : undefined;
+      const confPct = Math.round((decision.details?.chanceControlBeatsTreatmentOnError ?? 0.95) * 100);
       console.log(`[${killIso}] [BRAKE] Executed kill through Flagsmith CLI: treatment weight set to 0%.`);
       latestState = updateState({
         status: "killed",
@@ -525,17 +597,20 @@ export async function executeBrakeCycle(
         timeToKillMs: 0,
         pendingDecision: undefined,
         timeline: appendTimeline(latestState, {
-          actor: "nightwatch-brake",
+          actor: isAutopilot ? "nightwatch-autopilot" : "nightwatch-brake",
           source: "brake",
-          action: "kill_triggered",
+          action: isAutopilot ? "auto_kill" : "kill_triggered",
           details: decision.message,
         }),
       });
       if (githubClient && latestState.issueNumber) {
-        await githubClient.postComment(
-          latestState.issueNumber,
-          `🛑 Auto-killed by Nightwatch Brake (AUTO_KILL=true): treatment weight set to 0%. Reply \`/abandon\` to complete on control.`
-        );
+        const msg = isAutopilot
+          ? [
+              `🛑 **Autopilot Auto-Killed** (treatment set to **0%**, control gets 100%)`,
+              `Evidence: Treatment errors ${(trtErrRate * 100).toFixed(1)}% (${data.treatment.errors}/${data.treatment.exposed}) vs Control ${(ctrlErrRate * 100).toFixed(1)}% (${data.control.errors}/${data.control.exposed}) · ${confPct}% confidence · 2/2 consecutive breaches · Users protected: ${impact.usersProtected.toLocaleString("en-US")} (${impact.protectedPercentage.toFixed(1)}%).`,
+            ].join("\n")
+          : `🛑 Auto-killed by Nightwatch Brake (AUTO_KILL=true): treatment weight set to 0%. Reply \`/abandon\` to complete on control.`;
+        await githubClient.postComment(latestState.issueNumber, msg);
       }
       void triggerPostKillAiExplanation(latestState, githubClient);
       void triggerPostKillPropagationProbe(latestState, githubClient);
@@ -702,17 +777,60 @@ async function fetchOfficialFlagsmithMetrics(
 export async function executeAcceleratorCycle(
   state: RolloutState,
   brakeDecision: BrakeDecision,
-  githubClient: GithubRolloutClient | null = createGithubClientFromEnv()
+  githubClient: GithubRolloutClient | null = createGithubClientFromEnv(),
+  options?: {
+    handlers?: FlagsmithActionHandlers;
+    officialMetrics?: {
+      control: { exposed: number; errors: number; checkouts: number };
+      treatment: { exposed: number; errors: number; checkouts: number };
+      asOf?: string;
+    } | null;
+    rawMetrics?: BrakeEventData;
+    nowMs?: number;
+  }
 ): Promise<AcceleratorDecision> {
+  if (state.status !== "running") {
+    return {
+      readyForApproval: false,
+      canAdvanceAutomatically: false,
+      reason: `Rollout status is '${state.status}'; accelerator halted.`,
+    };
+  }
+  if (state.rolloutMode === "autopilot" && !state.planApproved) {
+    return {
+      readyForApproval: false,
+      canAdvanceAutomatically: false,
+      reason: "Autopilot plan approval required before any step.",
+    };
+  }
+
+  const actionHandlers = options?.handlers ?? defaultFlagsmithHandlers;
   const config = getDefaultRulesConfig();
   const envApiKey = process.env.FLAGSMITH_CLIENT_KEY || "";
+  const mvOptionId = state.mvOptionId ?? parseInt(process.env.FLAGSMITH_MV_OPTION_ID || "1", 10);
   const startedAt = new Date(state.startedAt);
 
-  const official = await fetchOfficialFlagsmithMetrics(envApiKey, state.experimentId);
-  const metricsSource = official ?? (await getBrakeEventsData(state.featureName, startedAt, envApiKey));
+  const rawData =
+    options?.rawMetrics ?? (await getBrakeEventsData(state.featureName, startedAt, envApiKey));
+  const rawReady =
+    rawData.control.exposed >= config.MIN_IDENTITIES_PER_VARIANT &&
+    rawData.treatment.exposed >= config.MIN_IDENTITIES_PER_VARIANT;
+
+  const official =
+    options?.officialMetrics !== undefined
+      ? options.officialMetrics
+      : rawReady
+      ? await fetchOfficialFlagsmithMetrics(envApiKey, state.experimentId)
+      : null;
+
+  const officialPopulated =
+    official && (official.control.exposed > 0 || official.treatment.exposed > 0) ? official : null;
+  const metricsSource = officialPopulated ?? rawData;
+  const sourceLabel = officialPopulated ? "Flagsmith official results" : "Postgres verified telemetry";
 
   const stepStartedAt = new Date(state.stepStartedAt || state.startedAt);
-  const holdMinutesElapsed = (Date.now() - stepStartedAt.getTime()) / (1000 * 60);
+  const nowMs = options?.nowMs ?? Date.now();
+  const holdMinutesElapsed = (nowMs - stepStartedAt.getTime()) / (1000 * 60);
 
   const decision = evaluateAcceleratorRules(
     {
@@ -724,9 +842,75 @@ export async function executeAcceleratorCycle(
     config
   );
 
-  const checkTs = (official && official.asOf) || new Date().toISOString();
+  const checkTs = (officialPopulated && officialPopulated.asOf) || new Date(nowMs).toISOString();
 
   if (decision.readyForApproval) {
+    const evidenceStr = `Control ${metricsSource.control.exposed} (${metricsSource.control.errors} err, ${metricsSource.control.checkouts} chk) · Treatment ${metricsSource.treatment.exposed} (${metricsSource.treatment.errors} err, ${metricsSource.treatment.checkouts} chk) · Hold ${holdMinutesElapsed.toFixed(1)}m ≥ ${config.HOLD_MINUTES}m · No brake alarm (${sourceLabel})`;
+    const isAutopilot = state.rolloutMode === "autopilot" && Boolean(state.planApproved);
+
+    if (isAutopilot && state.currentStep < 3) {
+      const nextStepNum = state.currentStep + 1;
+      const nextStep = ROLLOUT_STEPS[nextStepNum];
+      await actionHandlers.patchRollout(
+        envApiKey,
+        state.experimentId,
+        mvOptionId,
+        nextStep.rolloutPercentage,
+        50.0
+      );
+      const stepIso = new Date(nowMs).toISOString();
+      updateState({
+        currentStep: nextStepNum,
+        rolloutPercentage: nextStep.rolloutPercentage,
+        stepStartedAt: stepIso,
+        pendingDecision: undefined,
+        decisionCommentId: undefined,
+        lastAcceleratorCheck: checkTs,
+        lastAcceleratorAction: `AUTO_ADVANCED_STEP_${nextStepNum}`,
+        timeline: appendTimeline(state, {
+          actor: "nightwatch-autopilot",
+          source: "accelerator",
+          action: `auto_advance:step${nextStepNum}`,
+          details: evidenceStr,
+        }),
+      });
+      console.log(
+        `[AUTOPILOT] Advanced Step ${state.currentStep} -> Step ${nextStepNum} (${nextStep.expectedTreatmentShare}% treatment). ${evidenceStr}`
+      );
+      if (githubClient && state.issueNumber) {
+        await githubClient.postComment(
+          state.issueNumber,
+          `🚀 **Autopilot Auto-Advanced** → **Step ${nextStepNum}/3 (${nextStep.expectedTreatmentShare}% of users see the new version)**\nEvidence: ${evidenceStr}`
+        );
+      }
+      return decision;
+    }
+
+    if (isAutopilot && state.currentStep >= 3 && state.shipMode === "auto") {
+      await actionHandlers.completeExperiment(envApiKey, state.experimentId, "variant", mvOptionId);
+      updateState({
+        status: "completed",
+        pendingDecision: undefined,
+        decisionCommentId: undefined,
+        lastAcceleratorCheck: checkTs,
+        lastAcceleratorAction: "AUTO_SHIPPED",
+        timeline: appendTimeline(state, {
+          actor: "nightwatch-autopilot",
+          source: "accelerator",
+          action: "auto_ship",
+          details: evidenceStr,
+        }),
+      });
+      console.log(`[AUTOPILOT] Auto-shipped 100% to treatment (ship: auto). ${evidenceStr}`);
+      if (githubClient && state.issueNumber) {
+        await githubClient.postComment(
+          state.issueNumber,
+          `🎉 **Autopilot Auto-Shipped** (100% to treatment via \`complete/\`; \`ship: auto\`)\nEvidence: ${evidenceStr}`
+        );
+      }
+      return decision;
+    }
+
     console.log(
       `[ACCELERATOR] Step ${state.currentStep} is healthy! Hold time satisfied (${holdMinutesElapsed.toFixed(1)}m >= ${config.HOLD_MINUTES}m). Ready to advance to Step ${state.currentStep + 1}. Awaiting human approval.`
     );
@@ -794,7 +978,7 @@ export async function runWatchLoop(options: WatchLoopOptions = {}): Promise<void
 
   let lastBrakeTime = 0;
   let lastGithubPollTime = 0;
-  let lastAccelTime = 0;
+  let lastAccelTime = Date.now();
   let lastLoggedIdleStatus: string | null = null;
   let lastBrakeDecision: BrakeDecision = {
     type: "NONE",
@@ -867,8 +1051,12 @@ export async function runWatchLoop(options: WatchLoopOptions = {}): Promise<void
       }
     }
 
-    // 3. Run 5m Accelerator cycle
-    if (now - lastAccelTime >= accelIntervalMs) {
+    // 3. Run Accelerator cycle (5m in guarded mode; matches brake cadence in autopilot so hold windows advance promptly)
+    const effectiveAccelIntervalMs =
+      state.rolloutMode === "autopilot" && !options.acceleratorIntervalMs
+        ? Math.min(accelIntervalMs, brakeIntervalMs)
+        : accelIntervalMs;
+    if (now - lastAccelTime >= effectiveAccelIntervalMs) {
       try {
         const refreshed = loadState();
         if (refreshed && refreshed.status === "running") {

@@ -23,6 +23,9 @@ export interface RolloutState {
   featureId?: number;
   mvOptionId?: number;
   experimentId: number;
+  rolloutMode?: "guarded" | "autopilot";
+  planApproved?: boolean;
+  shipMode?: "auto" | "ask";
   status: "waiting" | "running" | "paused" | "killed" | "completed";
   currentStep: number;
   rolloutPercentage: number;
@@ -39,7 +42,7 @@ export interface RolloutState {
   statusCommentId?: number;
   lastStatusBody?: string;
   decisionCommentId?: number;
-  pendingDecision?: "approve_step" | "kill_proposed" | "ship" | "resume";
+  pendingDecision?: "approve_step" | "approve_plan" | "kill_proposed" | "ship" | "resume";
   lastGithubPollAt?: string;
   processedCommentIds?: number[];
   processedReactionIds?: number[];

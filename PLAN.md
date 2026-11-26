@@ -218,6 +218,29 @@ Audit against `PLAN.md` Sections 0, 2, and 7:
 
 ---
 
+## Phase 5A Evidence (Autopilot Mode — Live Verification)
+- **Run 1 — Autopilot Normal (`5% → 25% → 50% → auto-ship`)**:
+  - Issue: `https://github.com/Massvippin01/Test/issues/7` (`ROLLOUT_MODE=autopilot`, `ship: auto`, `HOLD_MINUTES=0.5`, brake interval `30s`)
+  - Plan approved by single 👍 (`@Massvippin01`): `2026-11-26T18:20:29.112Z` (comment `7200344761`)
+  - Auto-advanced Step 1 → Step 2 (`25%`): `2026-11-26T18:22:37.102Z` (`Control 75 / Treatment 51`, `0` errors)
+  - Auto-advanced Step 2 → Step 3 (`50%`): `2026-11-26T18:23:09.926Z` (`Flagsmith official results`)
+  - Auto-shipped (`complete/` on `variant`, `100%` treatment): `2026-11-26T18:23:43.134Z` (zero clicks after plan 👍)
+- **Run 2 — Autopilot Bug (`auto-kill` with zero clicks after plan 👍)**:
+  - Issue: `https://github.com/Massvippin01/Test/issues/8` (`ROLLOUT_MODE=autopilot`, `ship: auto`, `HOLD_MINUTES=0.5`, brake interval `30s`)
+  - Plan approved by single 👍 (`@Massvippin01`): `2026-11-26T18:27:31.577Z` (comment `7200486060`)
+  - Bug traffic (`1400` users, `0.45` guest share): Treatment `32/70` errors (`45.7%`) vs Control `0/98` (`0.0%`), `100%` confidence, `2/2` checks
+  - Auto-killed (`🛑 Autopilot Auto-Killed`, comment `7200545847`): `2026-11-26T18:30:42.161Z`
+  - Measured metrics:
+    - Time to detect: **`32.0 s`** (`31987 ms`, `30s` brake interval)
+    - Time to kill (auto-kill on breach 2): **`0.0 s`** (`0 ms`)
+    - Seconds until kill reached users (`probeTreatmentStopped` + `0/20` checkout probe): **`0.047 s`** (`47 ms`; comment `7200546117`)
+    - Users protected: **`1,330`** (`95.0%` of `1,400` sessions never saw the bug; `~608` errors prevented)
+- **Unit & Safety Tests**: `38/38` passing (`apps/nightwatch-core/src/autopilot.test.ts` covers plan approval gating, rule-gated auto-advance, auto-kill on brake, `/pause` halting until `/resume`, `/abort`, and CLI `approve-plan` refusal).
+
+**PHASE 5A AUTOPILOT: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

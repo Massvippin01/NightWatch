@@ -9,6 +9,9 @@ export interface RolloutSummary {
   currentStep: number;
   rolloutPercentage: number;
   health: "healthy" | "kill_proposed" | "killed" | "paused" | "waiting" | "completed";
+  rolloutMode?: "guarded" | "autopilot";
+  planApproved?: boolean;
+  shipMode?: "auto" | "ask";
   usersProtected: number;
   protectedPercentage: number;
   estimatedErrorsPrevented: number;
@@ -32,6 +35,9 @@ export function toRolloutSummary(state: RolloutState, overrideId?: string): Roll
     id: overrideId ?? state.featureName,
     featureName: state.featureName,
     experimentId: state.experimentId,
+    rolloutMode: state.rolloutMode ?? "guarded",
+    planApproved: state.planApproved,
+    shipMode: state.shipMode ?? "ask",
     status: state.status,
     currentStep: state.currentStep,
     rolloutPercentage: state.rolloutPercentage,

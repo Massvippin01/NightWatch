@@ -298,7 +298,7 @@ describe("Non-Negotiable Safety Guard (No Non-GitHub Approve/Ramp/Ship Path)", (
     // Build and execute CLI directly for forbidden commands
     const distCli = path.join(repoRoot, "apps/nightwatch-core/dist/cli.js");
     if (fs.existsSync(distCli)) {
-      for (const badCmd of ["approve", "ship", "dev-approve", "dev-step"]) {
+      for (const badCmd of ["approve", "approve-plan", "ship", "dev-approve", "dev-step"]) {
         const res = spawnSync(process.execPath, [distCli, badCmd], { encoding: "utf8" });
         expect(res.status).toBe(1);
         expect(res.stderr).toContain("Approving and shipping are human-only. Use the GitHub issue.");

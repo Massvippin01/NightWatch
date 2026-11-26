@@ -4,7 +4,15 @@ import { BrakeDecision, GateChecklist } from "./rules.js";
 import { BrakeEventData } from "./events.js";
 import { RolloutState } from "./state.js";
 
-export type GithubCommandName = "approve" | "kill" | "pause" | "resume" | "ship" | "abandon";
+export type GithubCommandName =
+  | "approve"
+  | "approve_plan"
+  | "kill"
+  | "pause"
+  | "resume"
+  | "ship"
+  | "abandon"
+  | "abort";
 
 export interface ParsedGithubAction {
   source: "comment" | "reaction";
@@ -93,13 +101,17 @@ export function parseSlashCommand(body: string): GithubCommandName | "unknown" |
   }
 
   const token = firstLine.slice(1).split(/\s+/)[0].toLowerCase();
+  if (token === "approve-plan" || token === "approve_plan") {
+    return "approve_plan";
+  }
   if (
     token === "approve" ||
     token === "kill" ||
     token === "pause" ||
     token === "resume" ||
     token === "ship" ||
-    token === "abandon"
+    token === "abandon" ||
+    token === "abort"
   ) {
     return token;
   }
@@ -122,12 +134,16 @@ function formatGateChecklist(gates?: GateChecklist): string {
 }
 
 function describeStatusLabel(state: RolloutState, brakeDecision: BrakeDecision): string {
-  if (state.status === "waiting") return "WAITING APPROVAL (Step 1)";
+  if (state.status === "waiting") {
+    return state.rolloutMode === "autopilot"
+      ? "WAITING PLAN APPROVAL (Autopilot)"
+      : "WAITING APPROVAL (Step 1)";
+  }
   if (state.status === "killed") return "KILLED (treatment 0%)";
   if (state.status === "completed") return "COMPLETED";
   if (state.status === "paused") return `PAUSED (${state.pauseReason || "manual"})`;
   if (brakeDecision.type === "KILL_PROPOSED") return "HOLDING (KILL PROPOSED)";
-  return "HOLDING (healthy)";
+  return state.rolloutMode === "autopilot" ? "AUTOPILOT (healthy)" : "HOLDING (healthy)";
 }
 
 /**
@@ -155,9 +171,14 @@ export function formatStatusComment(ctx: GithubStatusContext): string {
       ? `${formatCount(usersProtected)} (${formatPct(usersProtected, data.checkoutViews)} never saw the bug · ~${formatCount(estimatedErrorsPrevented)} errors prevented)`
       : "—";
 
+  const modeBadge =
+    state.rolloutMode === "autopilot"
+      ? ` · mode: **AUTOPILOT** (ship: \`${state.shipMode ?? "ask"}\`${state.planApproved ? ", plan approved" : ", awaiting plan"})`
+      : "";
+
   return [
     `## 🌙 Nightwatch — \`${state.featureName}\``,
-    `**Step ${state.currentStep}/3** · ${pctUsersSeeingNew}% of users see the new version · status: ${statusLabel}`,
+    `**Step ${state.currentStep}/3** · ${pctUsersSeeingNew}% of users see the new version · status: ${statusLabel}${modeBadge}`,
     "",
     "| | old | new |",
     "|---|---|---|",
@@ -176,7 +197,7 @@ export function formatStatusComment(ctx: GithubStatusContext): string {
  * Format decision comments posted only when human action is required (PLAN.md 6.3 & 6.7).
  */
 export function formatDecisionComment(
-  kind: "approve_step" | "kill_proposed" | "ship" | "resume",
+  kind: "approve_step" | "approve_plan" | "kill_proposed" | "ship" | "resume",
   opts: {
     stepNumber?: number;
     treatmentShare?: number;
@@ -185,8 +206,32 @@ export function formatDecisionComment(
     confidencePct?: number;
     pauseReason?: string;
     cohortNote?: string;
+    holdMinutes?: number;
+    shipMode?: "auto" | "ask";
+    minExposed?: number;
+    minErrors?: number;
+    minRatio?: number;
+    killConfidencePct?: number;
   } = {}
 ): string {
+  if (kind === "approve_plan") {
+    const hold = opts.holdMinutes ?? 3;
+    const shipMode = opts.shipMode ?? "ask";
+    const minExp = opts.minExposed ?? 50;
+    const minErr = opts.minErrors ?? 5;
+    const minRatio = opts.minRatio ?? 1.5;
+    const killConf = opts.killConfidencePct ?? 95;
+    return [
+      "### 🤖 Autopilot Rollout Plan — One Approval Starts Full Guarded Ramp",
+      `- **Steps:** Step 1 (**5%** treatment / 10% enrolled) → Step 2 (**25%** / 50%) → Step 3 (**50%** / 100%)`,
+      `- **Hold time:** \`${hold} min\` per step (auto-advances when Flagsmith/telemetry rules pass & brake is clear)`,
+      `- **Kill rules:** \`>= ${minExp}\` exposed/variant, \`>= ${minErr}\` treatment errors, \`>= ${minRatio}×\` control error rate, \`>= ${killConf}%\` confidence on 2 consecutive 30s checks → **auto-kill to 0%**`,
+      `- **Final ship policy:** \`ship: ${shipMode}\` (${shipMode === "auto" ? "auto-ships 100% on Step 3 pass" : "asks human before 100% ship"})`,
+      `- **Human override anytime:** reply \`/pause\`, \`/kill\`, \`/resume\`, or \`/abort\``,
+      "",
+      "👍 to approve the full autopilot plan · or reply `/approve-plan`",
+    ].join("\n");
+  }
   if (kind === "kill_proposed") {
     return [
       "### 🛑 Kill proposed — new version is causing errors",
@@ -419,7 +464,13 @@ export class GithubRolloutClient {
         if (seenReactions.has(r.id)) continue;
         let mapped: GithubCommandName | null = null;
         if (r.content === "+1") {
-          mapped = options.pendingDecision === "ship" ? "ship" : "approve";
+          if (options.pendingDecision === "approve_plan") {
+            mapped = "approve_plan";
+          } else if (options.pendingDecision === "ship") {
+            mapped = "ship";
+          } else {
+            mapped = "approve";
+          }
         } else if (r.content === "-1") {
           mapped = "kill";
         }

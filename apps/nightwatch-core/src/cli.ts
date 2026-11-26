@@ -26,6 +26,7 @@ import {
 } from "./flagsmith.js";
 import { redactSensitiveText } from "./ai.js";
 import { createReadOnlyApiServer } from "./api.js";
+import { getDefaultRulesConfig } from "./rules.js";
 import {
   createGithubClientFromEnv,
   formatDecisionComment,
@@ -64,7 +65,11 @@ function parseFlagArg(args: string[], flag: string): string | undefined {
   return undefined;
 }
 
-async function cmdStart(featureName: string, hypothesis?: string) {
+async function cmdStart(
+  featureName: string,
+  hypothesis?: string,
+  options: { mode?: "guarded" | "autopilot"; ship?: "auto" | "ask" } = {}
+) {
   const existing = loadState();
   if (existing && (existing.status === "running" || existing.status === "paused" || existing.status === "waiting")) {
     console.error(
@@ -73,8 +78,18 @@ async function cmdStart(featureName: string, hypothesis?: string) {
     process.exit(1);
   }
 
-  console.log(`[nightwatch] Initializing guarded rollout for feature '${featureName}'...`);
+  const rolloutMode: "guarded" | "autopilot" =
+    options.mode === "autopilot" || (options.mode === undefined && process.env.ROLLOUT_MODE === "autopilot")
+      ? "autopilot"
+      : "guarded";
+  const shipMode: "auto" | "ask" =
+    options.ship === "auto" || (options.ship === undefined && process.env.AUTOPILOT_SHIP === "auto")
+      ? "auto"
+      : "ask";
+
+  console.log(`[nightwatch] Initializing ${rolloutMode} rollout for feature '${featureName}'...`);
   const { envApiKey, projectId } = getEnvConfig();
+  const rulesCfg = getDefaultRulesConfig();
   const hypText = hypothesis || `Treatment ${featureName} increases conversions without increasing errors`;
 
   // 0. Dynamically resolve feature & keyed multivariate option via Flagsmith CLI
@@ -112,6 +127,9 @@ async function cmdStart(featureName: string, hypothesis?: string) {
     featureId,
     mvOptionId,
     experimentId: exp.id,
+    rolloutMode,
+    planApproved: rolloutMode === "autopilot" ? false : undefined,
+    shipMode,
     status: "waiting",
     currentStep: 0,
     rolloutPercentage: 0,
@@ -148,10 +166,17 @@ async function cmdStart(featureName: string, hypothesis?: string) {
         checkoutViews: 0,
         windows: [],
       },
-      brakeDecision: { type: "NONE", message: "Awaiting Step 1 approval", consecutiveKillBreaches: 0 },
+      brakeDecision: {
+        type: "NONE",
+        message: rolloutMode === "autopilot" ? "Awaiting autopilot plan approval" : "Awaiting Step 1 approval",
+        consecutiveKillBreaches: 0,
+      },
       usersProtected: 0,
       estimatedErrorsPrevented: 0,
-      acceleratorSummary: "Waiting for Step 1 human approval",
+      acceleratorSummary:
+        rolloutMode === "autopilot"
+          ? `Autopilot awaiting human plan 👍 / /approve-plan (ship: ${shipMode})`
+          : "Waiting for Step 1 human approval",
       errorHistoryControl: [0],
       errorHistoryTreatment: [0],
     });
@@ -160,12 +185,25 @@ async function cmdStart(featureName: string, hypothesis?: string) {
     state.statusCommentId = statusRes.commentId;
     state.lastStatusBody = initialStatusBody;
 
-    const decId = await gh.postComment(
-      issue.issueNumber,
-      formatDecisionComment("approve_step", { stepNumber: 1, treatmentShare: 5 })
-    );
+    const decId =
+      rolloutMode === "autopilot"
+        ? await gh.postComment(
+            issue.issueNumber,
+            formatDecisionComment("approve_plan", {
+              holdMinutes: rulesCfg.HOLD_MINUTES,
+              shipMode,
+              minExposed: rulesCfg.MIN_IDENTITIES_PER_VARIANT,
+              minErrors: rulesCfg.MIN_ERROR_IDENTITIES,
+              minRatio: rulesCfg.KILL_MIN_RATIO,
+              killConfidencePct: Math.round(rulesCfg.KILL_CONFIDENCE * 100),
+            })
+          )
+        : await gh.postComment(
+            issue.issueNumber,
+            formatDecisionComment("approve_step", { stepNumber: 1, treatmentShare: 5 })
+          );
     state.decisionCommentId = decId;
-    state.pendingDecision = "approve_step";
+    state.pendingDecision = rolloutMode === "autopilot" ? "approve_plan" : "approve_step";
     state.lastGithubPollAt = nowIso;
 
     console.log(`[nightwatch] GitHub issue opened: ${issue.issueUrl}`);
@@ -400,7 +438,20 @@ async function main() {
     case "start": {
       const feature = args[1] && !args[1].startsWith("--") ? args[1] : FEATURE_NAME;
       const hypothesis = parseFlagArg(args, "--hypothesis");
-      await cmdStart(feature, hypothesis);
+      const modeArg = parseFlagArg(args, "--mode");
+      const shipArg = parseFlagArg(args, "--ship");
+      if (modeArg && modeArg !== "guarded" && modeArg !== "autopilot") {
+        console.error(`[nightwatch] Invalid --mode '${modeArg}'. Expected 'guarded' or 'autopilot'.`);
+        process.exit(1);
+      }
+      if (shipArg && shipArg !== "auto" && shipArg !== "ask") {
+        console.error(`[nightwatch] Invalid --ship '${shipArg}'. Expected 'auto' or 'ask'.`);
+        process.exit(1);
+      }
+      await cmdStart(feature, hypothesis, {
+        mode: modeArg as "guarded" | "autopilot" | undefined,
+        ship: shipArg as "auto" | "ask" | undefined,
+      });
       break;
     }
     case "pause":
@@ -429,7 +480,8 @@ async function main() {
       console.log(`Nightwatch Guarded Rollouts CLI
 Commands:
   init                                  Check Flagsmith + Postgres + GitHub and print SDK snippet
-  start <feature> [--hypothesis "..."]  Initialize guarded rollout and open GitHub issue
+  start <feature> [--mode guarded|autopilot] [--ship auto|ask] [--hypothesis "..."]
+                                        Initialize guarded rollout and open GitHub issue
   status [feature] [--json]             Show current rollout state
   pause [feature]                       Pause active rollout via Flagsmith CLI
   kill [feature]                        Emergency brake: set treatment weight to 0%
