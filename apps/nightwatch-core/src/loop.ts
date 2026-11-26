@@ -1,4 +1,4 @@
-import { FlagsmithApiClient, probeTreatmentStopped } from "@nightwatch/flagsmith-client";
+import { FlagsmithApiClient, findTreatmentProbeIdentities, probeTreatmentStopped } from "@nightwatch/flagsmith-client";
 import { ROLLOUT_STEPS } from "@nightwatch/shared";
 import { loadState, updateState, saveState, RolloutState, CorruptStateError, TimelineEntry } from "./state.js";
 import { getBrakeEventsData, getRecentErrorSnippets, BrakeEventData } from "./events.js";
@@ -220,12 +220,26 @@ export async function applyGithubActionsCycle(
         }
       } else if (cmd === "kill") {
         if (state.status === "running" || state.status === "paused" || state.status === "waiting") {
+          const shopBase = process.env.DEMO_SHOP_URL?.trim().replace(/\/$/, "");
+          const preKillIds = shopBase
+            ? await findTreatmentProbeIdentities(`${shopBase}/checkout`).catch(() => [])
+            : [];
           await handlers.killExperiment(envApiKey, state.experimentId, mvOptionId, state.rolloutPercentage || 100);
-          const nowKillIso = new Date().toISOString();
+          const patchReturnedAt = Date.now();
+          const probePromise =
+            shopBase && preKillIds.length > 0
+              ? probeTreatmentStopped(`${shopBase}/checkout`, {
+                  treatmentIds: preKillIds,
+                  startedAtMs: patchReturnedAt,
+                  pollIntervalMs: 100,
+                  timeoutMs: 8000,
+                })
+              : null;
+          const nowKillIso = new Date(patchReturnedAt).toISOString();
           state.status = "killed";
           state.killAppliedAt = nowKillIso;
           if (state.killProposedAt) {
-            state.timeToKillMs = Math.max(0, new Date(nowKillIso).getTime() - new Date(state.killProposedAt).getTime());
+            state.timeToKillMs = Math.max(0, patchReturnedAt - new Date(state.killProposedAt).getTime());
           }
           state.pendingDecision = undefined;
           state.decisionCommentId = undefined;
@@ -240,7 +254,9 @@ export async function applyGithubActionsCycle(
             `🛑 Killed by @${action.username}. Treatment set to 0% (control gets 100%). Reply \`/abandon\` to end the experiment on control, or fix and start a new rollout.`
           );
           void triggerPostKillAiExplanation(state, githubClient);
-          void triggerPostKillPropagationProbe(state, githubClient);
+          if (probePromise) {
+            void triggerPostKillPropagationProbe(state, githubClient, probePromise);
+          }
         } else {
           await githubClient.postComment(
             state.issueNumber!,
@@ -389,20 +405,21 @@ export async function applyGithubActionsCycle(
 
 async function triggerPostKillPropagationProbe(
   state: RolloutState,
-  githubClient: GithubRolloutClient | null
+  githubClient: GithubRolloutClient | null,
+  probePromise: Promise<{ stopped: boolean; elapsedMs: number } | null>
 ): Promise<void> {
-  const baseUrl = (process.env.DEMO_SHOP_URL || "http://127.0.0.1:3000").replace(/\/$/, "");
   try {
-    const probe = await probeTreatmentStopped(`${baseUrl}/checkout`);
+    const probe = await probePromise;
     if (!probe || !probe.stopped) return;
 
     const current = loadState();
+    const secs = (probe.elapsedMs / 1000).toFixed(2);
     const timeline = current
       ? appendTimeline(current, {
           actor: "nightwatch-probe",
           source: "brake",
           action: "kill_verified_live",
-          details: `Treatment stopped reaching live checkout in ${(probe.elapsedMs / 1000).toFixed(1)}s`,
+          details: `Treatment stopped reaching live checkout in ${secs}s`,
         })
       : undefined;
 
@@ -414,11 +431,11 @@ async function triggerPostKillPropagationProbe(
     if (githubClient && state.issueNumber) {
       await githubClient.postComment(
         state.issueNumber,
-        `⚡ Verified live: treatment stopped reaching users in \`${(probe.elapsedMs / 1000).toFixed(1)}s\`.`
+        `⚡ Verified live: treatment stopped reaching users in \`${secs}s\`.`
       );
     }
   } catch {
-    // Non-blocking: demo shop may be stopped in headless/unit test environments
+    // Non-blocking: demo shop may be unreachable in unit test environments
   }
 }
 
@@ -579,10 +596,24 @@ export async function executeBrakeCycle(
   if (decision.type === "KILL_TRIGGERED") {
     console.log(`[${new Date().toISOString()}] [BRAKE] ${decision.message}`);
     try {
+      const shopBase = process.env.DEMO_SHOP_URL?.trim().replace(/\/$/, "");
+      const preKillIds = shopBase
+        ? await findTreatmentProbeIdentities(`${shopBase}/checkout`).catch(() => [])
+        : [];
       await actionHandlers.killExperiment(envApiKey, state.experimentId, mvOptionId, state.rolloutPercentage);
-      const killIso = new Date().toISOString();
+      const patchReturnedAt = Date.now();
+      const probePromise =
+        shopBase && preKillIds.length > 0
+          ? probeTreatmentStopped(`${shopBase}/checkout`, {
+              treatmentIds: preKillIds,
+              startedAtMs: patchReturnedAt,
+              pollIntervalMs: 100,
+              timeoutMs: 8000,
+            })
+          : null;
+      const killIso = new Date(patchReturnedAt).toISOString();
       const timeToDetectMs = firstBreachAt
-        ? Math.max(0, new Date(killIso).getTime() - new Date(firstBreachAt).getTime())
+        ? Math.max(0, patchReturnedAt - new Date(firstBreachAt).getTime())
         : undefined;
       const confPct = Math.round((decision.details?.chanceControlBeatsTreatmentOnError ?? 0.95) * 100);
       console.log(`[${killIso}] [BRAKE] Executed kill through Flagsmith CLI: treatment weight set to 0%.`);
@@ -613,7 +644,9 @@ export async function executeBrakeCycle(
         await githubClient.postComment(latestState.issueNumber, msg);
       }
       void triggerPostKillAiExplanation(latestState, githubClient);
-      void triggerPostKillPropagationProbe(latestState, githubClient);
+      if (probePromise) {
+        void triggerPostKillPropagationProbe(latestState, githubClient, probePromise);
+      }
     } catch (err: any) {
       console.error(`[${new Date().toISOString()}] [BRAKE] Failed to execute kill through Flagsmith CLI:`, err.message);
       latestState = updateState({
@@ -962,7 +995,11 @@ export async function executeAcceleratorCycle(
 export async function runWatchLoop(options: WatchLoopOptions = {}): Promise<void> {
   const brakeIntervalMs = options.brakeIntervalMs ?? 30000;
   const githubPollIntervalMs = options.githubPollIntervalMs ?? 30000;
-  const accelIntervalMs = options.acceleratorIntervalMs ?? 300000;
+  const envAccelSec = process.env.ACCELERATOR_INTERVAL_SECONDS
+    ? parseInt(process.env.ACCELERATOR_INTERVAL_SECONDS, 10)
+    : 300;
+  const accelIntervalMs =
+    options.acceleratorIntervalMs ?? (Number.isFinite(envAccelSec) && envAccelSec > 0 ? envAccelSec * 1000 : 300000);
   const githubClient =
     options.githubClient !== undefined ? options.githubClient : createGithubClientFromEnv();
 

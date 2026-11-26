@@ -241,6 +241,28 @@ Audit against `PLAN.md` Sections 0, 2, and 7:
 
 ---
 
+## Phase 2C Evidence (Automated E2E Suite & 100ms Kill Propagation Probe)
+- **Runner**: `pnpm e2e` (`scripts/e2e.ts`), fresh `docker compose down -v` per run, `HOLD_MINUTES=0.5`, `BRAKE_INTERVAL_SECONDS=15`, `ACCELERATOR_INTERVAL_SECONDS=30`, using test-only `HUMAN_TEST_TOKEN` (`@Massvippin01`) as GitHub human collaborator and `@zappyzap01` bot control plane.
+- **Kill-Propagation Measurement**: Before `killExperiment()`, `findTreatmentProbeIdentities` locates up to 3 confirmed treatment-bucketed user identities; `startedAtMs = Date.now()` begins immediately when the kill PATCH returns; `probeTreatmentStopped` polls `/checkout` every `100ms` until none receive treatment (`0.85s`–`1.71s`, matching the `2s` SDK local-eval refresh). Unmeasurable states return `null` (never claiming `"0.0s"`).
+- **Product Safety Guard**: Added unit test in `apps/nightwatch-core/src/github.test.ts` verifying no product source file references `HUMAN_TEST_TOKEN` (`38/38` + `2/2` unit tests pass).
+
+| Scenario | Round | Result | Time to Detect | Time to Kill | Seconds Until Kill Reaches Users | Users Protected | Brake Interval | Hold Time | Issue |
+|---|---|---|---|---|---|---|---|---|---|
+| `guarded-normal` | 1/2 | PASS | — | — | — | `1329` | `15s` | `0.5m` | https://github.com/Massvippin01/Test/issues/23 |
+| `guarded-normal` | 2/2 | PASS | — | — | — | `1348` | `15s` | `0.5m` | https://github.com/Massvippin01/Test/issues/24 |
+| `guarded-bug` | 1/2 | PASS | `17.5s` | `17.5s` | `0.89s` | `127 (48.8%)` (~53 err saved) | `15s` | `0.5m` | https://github.com/Massvippin01/Test/issues/25 |
+| `guarded-bug` | 2/2 | PASS | `17.6s` | `13.6s` | `1.26s` | `126 (48.5%)` (~45 err saved) | `15s` | `0.5m` | https://github.com/Massvippin01/Test/issues/26 |
+| `autopilot-normal` | 1/2 | PASS | — | — | — | `1371` | `15s` | `0.5m` | https://github.com/Massvippin01/Test/issues/27 |
+| `autopilot-normal` | 2/2 | PASS | — | — | — | `1356` | `15s` | `0.5m` | https://github.com/Massvippin01/Test/issues/28 |
+| `autopilot-bug` | 1/2 | PASS | `18.5s` | `0.0s` (auto-kill) | `1.71s` | `1314 (93.9%)` (~611 err saved) | `15s` | `0.5m` | https://github.com/Massvippin01/Test/issues/29 |
+| `autopilot-bug` | 2/2 | PASS | `18.2s` | `0.0s` (auto-kill) | `0.85s` | `1235 (94.4%)` (~524 err saved) | `15s` | `0.5m` | https://github.com/Massvippin01/Test/issues/30 |
+| `outage` | 1/2 | PASS | — | paused (no kill) | — | `164` | `15s` | `0.5m` | https://github.com/Massvippin01/Test/issues/31 |
+| `outage` | 2/2 | PASS | — | paused (no kill) | — | `195` | `15s` | `0.5m` | https://github.com/Massvippin01/Test/issues/32 |
+
+**PHASE 2C: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

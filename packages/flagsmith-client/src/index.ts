@@ -64,46 +64,104 @@ export class FlagsmithApiClient {
 }
 
 /**
- * Read-only HTTP GET probe verifying when treatment stops rendering after a kill.
- * Returns null if the target app is unreachable.
+ * Read-only HTTP GET helper discovering up to `desiredCount` fresh identities
+ * currently receiving the treatment variant BEFORE a kill PATCH is issued.
+ */
+export async function findTreatmentProbeIdentities(
+  checkoutUrl: string,
+  treatmentMarker = "Treatment: New Checkout Flow",
+  maxAttempts = 150,
+  desiredCount = 3
+): Promise<string[]> {
+  const found: string[] = [];
+  const prefix = `nw-prekill-${Date.now()}`;
+  const batchSize = 15;
+
+  for (let offset = 0; offset < maxAttempts && found.length < desiredCount; offset += batchSize) {
+    const batch = Array.from({ length: Math.min(batchSize, maxAttempts - offset) }, (_, k) => `${prefix}-${offset + k}`);
+    const results = await Promise.all(
+      batch.map(async (id) => {
+        try {
+          const res = await fetch(checkoutUrl, {
+            method: "GET",
+            headers: { Cookie: `nightwatch_user_id=${id}` },
+            cache: "no-store",
+          });
+          if (!res.ok) return null;
+          const html = await res.text();
+          return html.includes(treatmentMarker) ? id : null;
+        } catch {
+          return null;
+        }
+      })
+    );
+    for (const hit of results) {
+      if (hit && found.length < desiredCount) {
+        found.push(hit);
+      }
+    }
+  }
+  return found;
+}
+
+export interface ProbeTreatmentStoppedOptions {
+  treatmentIds?: string[];
+  treatmentMarker?: string;
+  timeoutMs?: number;
+  pollIntervalMs?: number;
+  startedAtMs?: number;
+}
+
+/**
+ * Read-only HTTP GET probe verifying when treatment stops rendering after a kill PATCH returns.
+ * Requires confirmed pre-kill `treatmentIds`; returns null if target is unreachable or unmeasurable.
  */
 export async function probeTreatmentStopped(
   checkoutUrl: string,
-  treatmentMarker = "Treatment: New Checkout Flow",
-  timeoutMs = 6000
+  options: ProbeTreatmentStoppedOptions = {}
 ): Promise<{ stopped: boolean; elapsedMs: number } | null> {
-  const start = Date.now();
-  const probeIds = ["probe-guest-1", "probe-guest-2", "probe-user-3"];
+  const probeIds = options.treatmentIds ?? [];
+  if (probeIds.length === 0) {
+    return null;
+  }
 
-  while (Date.now() - start <= timeoutMs) {
+  const treatmentMarker = options.treatmentMarker ?? "Treatment: New Checkout Flow";
+  const timeoutMs = options.timeoutMs ?? 8000;
+  const pollIntervalMs = options.pollIntervalMs ?? 100;
+  const clockStart = options.startedAtMs ?? Date.now();
+
+  while (Date.now() - clockStart <= timeoutMs) {
     let sawTreatment = false;
     let reachable = false;
 
-    for (const id of probeIds) {
-      try {
-        const res = await fetch(checkoutUrl, {
-          method: "GET",
-          headers: { Cookie: `nightwatch_user_id=${id}` },
-          cache: "no-store",
-        });
-        if (res.ok) {
-          reachable = true;
+    const results = await Promise.all(
+      probeIds.map(async (id) => {
+        try {
+          const res = await fetch(checkoutUrl, {
+            method: "GET",
+            headers: { Cookie: `nightwatch_user_id=${id}` },
+            cache: "no-store",
+          });
+          if (!res.ok) return { ok: false, trt: false };
           const html = await res.text();
-          if (html.includes(treatmentMarker)) {
-            sawTreatment = true;
-          }
+          return { ok: true, trt: html.includes(treatmentMarker) };
+        } catch {
+          return { ok: false, trt: false };
         }
-      } catch {
-        // target unreachable
-      }
+      })
+    );
+
+    for (const r of results) {
+      if (r.ok) reachable = true;
+      if (r.trt) sawTreatment = true;
     }
 
     if (!reachable) return null;
     if (!sawTreatment) {
-      return { stopped: true, elapsedMs: Math.max(1, Date.now() - start) };
+      return { stopped: true, elapsedMs: Math.max(1, Date.now() - clockStart) };
     }
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, pollIntervalMs));
   }
 
-  return { stopped: false, elapsedMs: Date.now() - start };
+  return { stopped: false, elapsedMs: Date.now() - clockStart };
 }

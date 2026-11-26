@@ -132,19 +132,19 @@ export function evaluateBrakeRules(
   }
 
   // 2. "Not your fault" platform issue check
-  // If control's error rate in the latest 2 windows is >= 3x its own average since rollout started -> PAUSE
-  const recentCutoff = Date.now() - 90 * 1000;
-  const recentControlWindows = windows
-    .filter((w) => w.variant === "control" && w.windowStart.getTime() >= recentCutoff)
+  // If control's error rate in the latest 2 windows is >= 3x its own prior baseline -> PAUSE
+  const allControlWindows = windows
+    .filter((w) => w.variant === "control")
     .sort((a, b) => b.windowStart.getTime() - a.windowStart.getTime());
 
-  // If recent windows exist (within 90s), use them; otherwise fallback to top 2 windows in dataset
+  const recentCutoff = Date.now() - 90 * 1000;
+  const recentControlWindows = allControlWindows.filter(
+    (w) => w.windowStart.getTime() >= recentCutoff
+  );
+
+  // If recent windows exist (within 90s), use up to 2 newest; otherwise fallback to top 2 newest windows
   const activeControlWindows = (
-    recentControlWindows.length > 0
-      ? recentControlWindows
-      : windows
-          .filter((w) => w.variant === "control")
-          .sort((a, b) => b.windowStart.getTime() - a.windowStart.getTime())
+    recentControlWindows.length > 0 ? recentControlWindows : allControlWindows
   ).slice(0, 2);
 
   const overallControlRate = control.exposed > 0 ? control.errors / control.exposed : 0;
@@ -154,9 +154,38 @@ export function evaluateBrakeRules(
     const latestExposed = activeControlWindows.reduce((s, w) => s + w.exposed, 0);
     const latestRate = latestExposed > 0 ? latestErrors / latestExposed : 0;
 
-    const isSpike =
-      latestErrors >= 2 &&
-      (overallControlRate === 0 || latestRate >= config.NOT_YOUR_FAULT_RATIO * overallControlRate);
+    // Compare against older control windows (excluding the active windows directly, since per-window
+    // exposed sums can exceed distinct control.exposed when users span multiple windows).
+    const activeSet = new Set(activeControlWindows);
+    const olderControlWindows = allControlWindows.filter((w) => !activeSet.has(w));
+
+    let isSpike = false;
+
+    if (olderControlWindows.length > 0) {
+      const priorExposed = olderControlWindows.reduce((s, w) => s + w.exposed, 0);
+      const priorErrors = olderControlWindows.reduce((s, w) => s + w.errors, 0);
+      const priorRate = priorExposed > 0 ? priorErrors / priorExposed : 0;
+      isSpike =
+        latestErrors >= 2 &&
+        priorExposed > 0 &&
+        (priorRate === 0 || latestRate >= config.NOT_YOUR_FAULT_RATIO * priorRate);
+    } else if (activeControlWindows.length >= 2) {
+      // Only 2 windows exist so far: compare newest window against the earlier window(s)
+      const newest = activeControlWindows[0];
+      const newestRate = newest.exposed > 0 ? newest.errors / newest.exposed : 0;
+      const earlierWindows = activeControlWindows.slice(1);
+      const earlierExposed = earlierWindows.reduce((s, w) => s + w.exposed, 0);
+      const earlierErrors = earlierWindows.reduce((s, w) => s + w.errors, 0);
+      const earlierRate = earlierExposed > 0 ? earlierErrors / earlierExposed : overallControlRate;
+      isSpike =
+        newest.errors >= 2 &&
+        earlierExposed > 0 &&
+        (earlierRate === 0 || newestRate >= config.NOT_YOUR_FAULT_RATIO * earlierRate);
+    } else {
+      isSpike =
+        latestErrors >= 2 &&
+        (overallControlRate === 0 || latestRate >= config.NOT_YOUR_FAULT_RATIO * overallControlRate);
+    }
 
     if (isSpike) {
       return {

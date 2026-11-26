@@ -124,6 +124,42 @@ describe("Brake Decision Rules", () => {
     expect(decision.message).toContain("errors rose in BOTH versions");
   });
 
+  it("Not-your-fault catches sudden platform outage even within first 60s when spike is large fraction of control traffic", () => {
+    // Baseline 101 exposed with 0 errors in window -35s; then 80 exposed with 21 errors in window -5s
+    const windows = [
+      { windowStart: new Date(Date.now() - 5000), variant: "control", exposed: 80, errors: 21 },
+      { windowStart: new Date(Date.now() - 35000), variant: "control", exposed: 101, errors: 0 },
+    ];
+    const input: BrakeRulesInput = {
+      control: { exposed: 181, errors: 21, checkouts: 55 },
+      treatment: { exposed: 171, errors: 12, checkouts: 82 },
+      checkoutViews: 352,
+      windows,
+      consecutiveKillBreaches: 0,
+    };
+
+    const decision = evaluateBrakeRules(input, testConfig);
+    expect(decision.type).toBe("PAUSE_NOT_YOUR_FAULT");
+  });
+
+  it("Not-your-fault compares active windows against older windows even when window exposed sums exceed distinct exposed", () => {
+    const windows = [
+      { windowStart: new Date(Date.now() - 5000), variant: "control", exposed: 108, errors: 13 },
+      { windowStart: new Date(Date.now() - 35000), variant: "control", exposed: 94, errors: 3 },
+      { windowStart: new Date(Date.now() - 65000), variant: "control", exposed: 36, errors: 0 },
+    ];
+    const input: BrakeRulesInput = {
+      control: { exposed: 174, errors: 16, checkouts: 67 },
+      treatment: { exposed: 198, errors: 10, checkouts: 100 },
+      checkoutViews: 372,
+      windows,
+      consecutiveKillBreaches: 0,
+    };
+
+    const decision = evaluateBrakeRules(input, testConfig);
+    expect(decision.type).toBe("PAUSE_NOT_YOUR_FAULT");
+  });
+
   it("Traffic-split alarm (SRM) pauses when p-value < 0.001 with >= 100 identities", () => {
     // Extreme split imbalance: 150 control vs 30 treatment (expected 50/50)
     const input: BrakeRulesInput = {

@@ -313,4 +313,42 @@ describe("Non-Negotiable Safety Guard (No Non-GitHub Approve/Ramp/Ship Path)", (
       expect(parsed.checks.secretRedactionGuard.ok).toBe(true);
     }
   });
+
+  it("product code never references or reads HUMAN_TEST_TOKEN (test tooling only)", () => {
+    let repoRoot = process.cwd();
+    while (!fs.existsSync(path.join(repoRoot, "pnpm-workspace.yaml")) && path.dirname(repoRoot) !== repoRoot) {
+      repoRoot = path.dirname(repoRoot);
+    }
+
+    const walk = (dir: string): string[] => {
+      if (!fs.existsSync(dir)) return [];
+      const out: string[] = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (["node_modules", "dist", ".next"].includes(entry.name)) continue;
+          out.push(...walk(full));
+        } else if (/\.(ts|tsx|js|jsx)$/.test(entry.name) && !/\.test\.(ts|tsx)$/.test(entry.name)) {
+          out.push(full);
+        }
+      }
+      return out;
+    };
+
+    const productDirs = [
+      path.join(repoRoot, "apps/nightwatch-core/src"),
+      path.join(repoRoot, "apps/dashboard/src"),
+      path.join(repoRoot, "apps/demo-shop/src"),
+      path.join(repoRoot, "packages"),
+    ];
+
+    for (const dir of productDirs) {
+      for (const file of walk(dir)) {
+        const content = fs.readFileSync(file, "utf8");
+        expect(content, `Product file ${file} must never read HUMAN_TEST_TOKEN`).not.toContain(
+          "HUMAN_TEST_TOKEN"
+        );
+      }
+    }
+  });
 });

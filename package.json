@@ -7,6 +7,7 @@
     "nightwatch": "node apps/nightwatch-core/dist/cli.js",
     "sim": "pnpm --filter simulator run sim",
     "demo": "node --experimental-strip-types scripts/demo.ts",
+    "e2e": "node --experimental-strip-types scripts/e2e.ts",
     "test": "pnpm --recursive run test",
     "build": "pnpm --recursive run build"
   },

@@ -14,7 +14,11 @@ import {
   archiveAndStartNewRollout,
   RolloutState,
 } from "./state.js";
-import { FlagsmithApiClient, probeTreatmentStopped } from "@nightwatch/flagsmith-client";
+import {
+  FlagsmithApiClient,
+  findTreatmentProbeIdentities,
+  probeTreatmentStopped,
+} from "@nightwatch/flagsmith-client";
 import { getEventsDbPool, closeEventsDbPool } from "./events.js";
 import {
   pauseExperiment,
@@ -244,8 +248,13 @@ async function cmdKill(featureName?: string) {
     process.exit(1);
   }
   const { envApiKey, mvOptionId } = getEnvConfig();
+  const shopBase = process.env.DEMO_SHOP_URL?.trim().replace(/\/$/, "");
+  const preKillIds = shopBase
+    ? await findTreatmentProbeIdentities(`${shopBase}/checkout`).catch(() => [])
+    : [];
   await killExperiment(envApiKey, state.experimentId, state.mvOptionId ?? mvOptionId, state.rolloutPercentage || 100);
-  const nowKillIso = new Date().toISOString();
+  const patchReturnedAt = Date.now();
+  const nowKillIso = new Date(patchReturnedAt).toISOString();
   const timeline = [...(state.timeline || []), { timestamp: nowKillIso, actor: "cli", source: "cli" as const, action: "kill" }];
   updateState({ status: "killed", killAppliedAt: nowKillIso, pendingDecision: undefined, timeline });
 
@@ -258,13 +267,16 @@ async function cmdKill(featureName?: string) {
   }
   console.log(`[nightwatch] Killed rollout '${state.featureName}': treatment weight set to 0% via Flagsmith CLI.`);
 
-  if (process.env.DEMO_SHOP_URL) {
-    const probe = await probeTreatmentStopped(`${process.env.DEMO_SHOP_URL.replace(/\/$/, "")}/checkout`).catch(
-      () => null
-    );
+  if (shopBase && preKillIds.length > 0) {
+    const probe = await probeTreatmentStopped(`${shopBase}/checkout`, {
+      treatmentIds: preKillIds,
+      startedAtMs: patchReturnedAt,
+      pollIntervalMs: 100,
+      timeoutMs: 8000,
+    }).catch(() => null);
     if (probe?.stopped) {
       updateState({ killPropagationMs: probe.elapsedMs });
-      console.log(`[nightwatch] Verified live: treatment stopped reaching checkout in ${(probe.elapsedMs / 1000).toFixed(1)}s.`);
+      console.log(`[nightwatch] Verified live: treatment stopped reaching checkout in ${(probe.elapsedMs / 1000).toFixed(2)}s.`);
     }
   }
 }
