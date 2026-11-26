@@ -72,6 +72,9 @@ async function main() {
   console.log("=== NIGHTWATCH PRESENTER DEMO DRIVER (Seed: 42) ===");
 
   run("docker compose down -v");
+  if (fs.existsSync(STATE_PATH)) {
+    fs.rmSync(STATE_PATH, { force: true });
+  }
   run("docker compose up -d");
   run("pnpm run setup");
   run("docker compose up -d --force-recreate demo-shop nightwatch-core");

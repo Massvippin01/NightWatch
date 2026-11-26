@@ -110,6 +110,7 @@ services:
       - GITHUB_REPO=${GITHUB_REPO:-}
       - AUTO_KILL=${AUTO_KILL:-false}
       - BRAKE_INTERVAL_SECONDS=${BRAKE_INTERVAL_SECONDS:-30}
+      - DEMO_SHOP_URL=http://demo-shop:3000
       - NIGHTWATCH_PORT=4000
       - STATE_FILE_PATH=/data/state.json
       - APP_SOURCE_DIR=/app/demo-shop-src

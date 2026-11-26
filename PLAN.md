@@ -196,6 +196,28 @@ Audit against `PLAN.md` Sections 0, 2, and 7:
 
 ---
 
+## Phase 2B Evidence (Live GitHub Control Plane)
+- **Control Plane Issue**: `https://github.com/Massvippin01/Test/issues/5` (`zappyzap01` bot account; `@Massvippin01` admin approver)
+- **Timestamps**:
+  - Issue #5 opened (`0%` waiting): `2026-11-26T17:31:20Z`
+  - Step 1 (`10%` enrolled / `5%` treatment, `👍` reaction `485079431` by `@Massvippin01`): `2026-11-26T17:36:44.035Z`
+  - Mid-rollout `nightwatch-core` restart (`17:38:22Z`): resumed on status comment `7199161772`, `processedReactionIds` preserved, Step 1 not re-applied
+  - Step 2 (`50%` enrolled / `25%` treatment, `/approve` comment `7199518389` by `@Massvippin01`): `2026-11-26T17:43:41.409Z`
+  - Step 3 (`100%` enrolled / `50%` treatment, `/approve` comment `7199540476` by `@Massvippin01`): `2026-11-26T17:44:14.630Z`
+  - First breach (`sim --scenario bug --seed 44`): `2026-11-26T17:45:48.452Z`
+  - Kill proposed (`KILL_PROPOSED`, comment `7199617101`): `2026-11-26T17:46:19.889Z`
+  - Human `👎` reaction (`485089589` at `17:48:04Z`) → Kill applied (`killAppliedAt`, comment `7199686437`): `2026-11-26T17:48:29.437Z`
+- **Measured Metrics**:
+  - Time to detect (`firstBreachAt` → `killProposedAt`, `30s` brake interval): **`31.4 s`** (`31437 ms`)
+  - Time to kill (`killProposedAt` → `killAppliedAt`): **`129.5 s`** (`129548 ms`; `25.4 s` from `👎` reaction to 30s GitHub poll)
+  - Treatment cutoff after kill: **`0 / 20` checkout requests** served `Treatment: New Checkout Flow` post-kill (`<= 2.0 s` SDK local-eval refresh)
+  - Users protected: **`1,067`** (`87.1%` of `1,225` checkout views; **`~304`** errors prevented; Treatment `45/158`, Control `0/161`, `100%` guest cohort)
+  - Refusal check (`Read` collaborator `/approve`): **covered by unit tests** (`apps/nightwatch-core/src/github.test.ts`; no third GitHub account available)
+
+**PHASE 2B: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.
