@@ -8,7 +8,20 @@ import * as path from "node:path";
  */
 
 const SEED = 42;
-const STATE_PATH = process.env.STATE_FILE_PATH || path.resolve(process.cwd(), ".nightwatch-state.json");
+
+function resolveStatePath(): string {
+  if (process.env.STATE_FILE_PATH) return process.env.STATE_FILE_PATH;
+  const envFile = path.resolve(process.cwd(), ".env");
+  if (fs.existsSync(envFile)) {
+    const m = fs.readFileSync(envFile, "utf8").match(/^STATE_FILE_PATH=(.+)$/m);
+    if (m && m[1].trim()) {
+      return path.resolve(process.cwd(), m[1].trim());
+    }
+  }
+  return path.resolve(process.cwd(), ".nightwatch-state.json");
+}
+
+const STATE_PATH = resolveStatePath();
 
 function run(cmd: string) {
   console.log(`\n$ ${cmd}`);
@@ -61,6 +74,7 @@ async function main() {
   run("docker compose down -v");
   run("docker compose up -d");
   run("pnpm run setup");
+  run("docker compose up -d --force-recreate demo-shop nightwatch-core");
   run('node apps/nightwatch-core/dist/cli.js start new_checkout --hypothesis "New checkout increases conversion cleanly"');
 
   const initState = readState();
