@@ -128,12 +128,6 @@ export async function finalizeRolloutRelease(
     console.error("[REPORT] Failed to save release report file:", err.message);
   }
 
-  latest = updateState({
-    releaseReport: markdown,
-    releaseReportPath: savedPath,
-    releaseReportPosted: true,
-  });
-
   if (githubClient && latest.issueNumber) {
     try {
       await githubClient.postComment(latest.issueNumber, markdown);
@@ -146,6 +140,12 @@ export async function finalizeRolloutRelease(
       // Mock clients or restricted tokens may omit close permissions
     }
   }
+
+  latest = updateState({
+    releaseReport: markdown,
+    releaseReportPath: savedPath,
+    releaseReportPosted: true,
+  });
 
   if (githubClient && latest.queuedStarts && latest.queuedStarts.length > 0) {
     try {

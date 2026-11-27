@@ -287,7 +287,12 @@ async function verifyReleaseReportAndRestore(human: HumanTestActor, issueNum: nu
   if (!comments.some((c) => c.body.includes("## 📋 Nightwatch Release Report"))) {
     throw new Error(`Release report closing comment missing on issue #${issueNum}`);
   }
-  const issueState = await human.getIssueState(issueNum);
+  const closeDeadline = Date.now() + 20_000;
+  let issueState = await human.getIssueState(issueNum);
+  while (issueState !== "closed" && Date.now() < closeDeadline) {
+    await new Promise((r) => setTimeout(r, 1500));
+    issueState = await human.getIssueState(issueNum);
+  }
   if (issueState !== "closed") {
     throw new Error(`Expected issue #${issueNum} to be auto-closed after release report, got '${issueState}'`);
   }
