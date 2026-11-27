@@ -22,6 +22,9 @@ export async function POST(req: NextRequest) {
 
   const flagsmith = getFlagsmith();
 
+  const isGuest = userId.startsWith("guest-");
+  const cohort = isGuest ? "guest" : "authenticated";
+
   // 1. OUTAGE_MODE Check: simulates a platform-wide payment gateway outage (~35% failures across BOTH variants)
   if (process.env.OUTAGE_MODE === "true") {
     const outageRate = parseFloat(process.env.OUTAGE_ERROR_RATE || "0.35");
@@ -29,6 +32,7 @@ export async function POST(req: NextRequest) {
       const outageErr = new Error("Payment Gateway Timeout: 504 Gateway Unavailable");
       await flagsmith.trackEvent("error", {
         identifier: userId,
+        traits: { cohort, user_type: cohort },
         metadata: {
           message: outageErr.message,
           stack: outageErr.stack?.split("\n").slice(0, 3).join("\n"),
@@ -42,7 +46,6 @@ export async function POST(req: NextRequest) {
   // 2. PLANTED BUG (demo): treatment reads discount.discount_code without a null check;
   // discount is undefined for guest users, crashing checkout on the treatment branch.
   if (variant === "treatment") {
-    const isGuest = userId.startsWith("guest-");
     const bugActive = userId.includes("-bug-") || (process.env.PLANTED_BUG === "true" && isGuest);
     const discountConfig: { discount_code: string } | undefined = bugActive
       ? undefined
@@ -55,12 +58,13 @@ export async function POST(req: NextRequest) {
     } catch (err: any) {
       await flagsmith.trackEvent("error", {
         identifier: userId,
+        traits: { cohort, user_type: cohort },
         metadata: {
           message: err.message || "Cannot read properties of undefined (reading 'discount_code')",
           stack: err.stack
             ? err.stack.split("\n").slice(0, 3).join("\n")
             : "TypeError: Cannot read properties of undefined (reading 'discount_code')",
-          cohort: isGuest ? "guest" : "authenticated",
+          cohort,
           code: "ERR_DISCOUNT_UNDEFINED",
         },
       });

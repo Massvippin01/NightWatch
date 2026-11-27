@@ -310,7 +310,7 @@ describe("Non-Negotiable Safety Guard (No Non-GitHub Approve/Ramp/Ship Path)", (
       expect(parsed.ok).toBe(true);
       expect(parsed.checks.humanOnlyCliGuard.ok).toBe(true);
       expect(parsed.checks.readOnlyHttpApiGuard.ok).toBe(true);
-      expect(parsed.checks.secretRedactionGuard.ok).toBe(true);
+      expect(parsed.checks.noLlmGuard.ok).toBe(true);
     }
   });
 

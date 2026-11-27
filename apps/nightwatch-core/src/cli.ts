@@ -28,7 +28,6 @@ import {
   resolveFeatureAndTreatmentOption,
   getFlagsmithCliPath,
 } from "./flagsmith.js";
-import { redactSensitiveText } from "./ai.js";
 import { createReadOnlyApiServer } from "./api.js";
 import { getDefaultRulesConfig } from "./rules.js";
 import {
@@ -398,12 +397,7 @@ async function cmdVerifySafety(jsonFlag: boolean) {
   }
   const readOnlyApiOk = rejectedMethods.length === writeMethods.length;
 
-  const sampleSecret = "FLAGSMITH_MASTER_API_KEY=secret_xyz GITHUB_TOKEN=ghp_1234567890abcdef OPENAI_API_KEY=sk-proj-abc123";
-  const redacted = redactSensitiveText(sampleSecret);
-  const redactionOk =
-    !redacted.includes("secret_xyz") &&
-    !redacted.includes("ghp_1234567890abcdef") &&
-    !redacted.includes("sk-proj-abc123");
+  const noLlmOk = !fs.existsSync(path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "../src/ai.ts"));
 
   const flagsmithCliPath = getFlagsmithCliPath();
   const flagsmithCliAvailable =
@@ -411,13 +405,13 @@ async function cmdVerifySafety(jsonFlag: boolean) {
       ? spawnSync("flagsmith", ["--version"], { encoding: "utf8", timeout: 3000 }).status === 0
       : fs.existsSync(flagsmithCliPath);
 
-  const ok = humanOnlyOk && readOnlyApiOk && redactionOk;
+  const ok = humanOnlyOk && readOnlyApiOk && noLlmOk;
   const report = {
     ok,
     checks: {
       humanOnlyCliGuard: { ok: humanOnlyOk },
       readOnlyHttpApiGuard: { ok: readOnlyApiOk, rejectedMethods },
-      secretRedactionGuard: { ok: redactionOk },
+      noLlmGuard: { ok: noLlmOk },
       flagsmithCliBinary: { available: flagsmithCliAvailable, path: flagsmithCliPath },
     },
   };
@@ -428,7 +422,7 @@ async function cmdVerifySafety(jsonFlag: boolean) {
     console.log("Nightwatch Safety Boundary Verification:");
     console.log(`  ${humanOnlyOk ? "✅" : "❌"} Human-only CLI guard rejects non-human promotion commands`);
     console.log(`  ${readOnlyApiOk ? "✅" : "❌"} Dashboard HTTP API returns 405 for ${rejectedMethods.join(", ")}`);
-    console.log(`  ${redactionOk ? "✅" : "❌"} AI log redaction strips credentials before LLM call`);
+    console.log(`  ${noLlmOk ? "✅" : "❌"} No LLM in product (pure deterministic statistics & forensics)`);
     console.log(
       `  ${flagsmithCliAvailable ? "✅" : "⚠️"} Flagsmith CLI binary: ${flagsmithCliPath}`
     );
@@ -498,7 +492,7 @@ Commands:
   pause [feature]                       Pause active rollout via Flagsmith CLI
   kill [feature]                        Emergency brake: set treatment weight to 0%
   watch [--once] [--interval <s>]       Run the watch loop (GitHub 30s, Brake 30s, Accel 5m)
-  verify-safety [--json]                Verify read-only API, human-only CLI, and AI redaction guards
+  verify-safety [--json]                Verify read-only API, human-only CLI, and no-LLM guards
 `);
       break;
     default:

@@ -1,6 +1,7 @@
 // shortcut: one JSON file, fine for one rollout at a time; move to SQLite if running many
 import fs from "node:fs";
 import path from "node:path";
+import type { EvidenceReport } from "./evidence.js";
 
 export interface TimeseriesPoint {
   timestamp: string;
@@ -48,7 +49,7 @@ export interface RolloutState {
   processedReactionIds?: number[];
   timeseries?: TimeseriesPoint[];
   timeline?: TimelineEntry[];
-  // Measured metrics & Phase 3C timings / AI forensics
+  // Measured metrics & deterministic forensics
   controlExposed?: number;
   controlErrors?: number;
   controlCheckouts?: number;
@@ -74,8 +75,8 @@ export interface RolloutState {
   timeToDetectMs?: number;
   timeToKillMs?: number;
   timeToDecisionMinutes?: number | null;
-  aiSuspectPosted?: boolean;
-  aiSuspectSummary?: string;
+  evidencePosted?: boolean;
+  evidence?: EvidenceReport;
   history?: RolloutState[];
   updatedAt: string;
 }

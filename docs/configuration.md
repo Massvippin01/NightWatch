@@ -26,10 +26,8 @@ All Nightwatch configuration lives in `.env` (see `.env.example` for defaults).
 - `SRM_P_THRESHOLD`: Chi-squared p-value threshold for traffic split alarm (default `0.001`).
 - `ACCEL_MAX_WORSE_CHANCE`: Maximum allowed probability treatment has more errors before advancing (default `0.20`).
 
-## Dashboard & Optional AI Forensics
+## Dashboard & Deterministic Evidence
 - `NIGHTWATCH_PORT`: Core read-only HTTP API port (default `4000`).
 - `NIGHTWATCH_CORE_URL`: Internal URL used by `apps/dashboard` (`http://nightwatch-core:4000` in Docker, `http://127.0.0.1:4000` locally).
 - `STATE_FILE_PATH`: Atomic JSON state path (`/data/state.json` in Docker, `.nightwatch-state.json` locally).
-- `APP_SOURCE_DIR`: Root source directory scanned (`+-40` lines around flag references) for AI forensics.
-- `AI_COMMAND`: Optional shell command reading prompt on stdin (e.g., `gemini -p`).
-- `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL`: Optional OpenAI-compatible HTTP fallback (30s timeout).
+- `APP_SOURCE_DIR`: Optional local source directory used deterministically to map compiled bundle frames (e.g. `.next/server/...`) back to source `file:line` in the post-kill Evidence card.

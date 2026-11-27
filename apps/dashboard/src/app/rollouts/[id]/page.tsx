@@ -24,7 +24,7 @@ import {
 } from "@/components/ui/primitives";
 import { RolloutTelemetryChart, TimeseriesPoint } from "@/components/RolloutTelemetryChart";
 import { BrakeSafetyPanel, GateChecklist } from "@/components/BrakeSafetyPanel";
-import { SuspectForensicsCard } from "@/components/SuspectForensicsCard";
+import { EvidenceCard, EvidenceReportData } from "@/components/EvidenceCard";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 
 interface RolloutDetail {
@@ -51,7 +51,7 @@ interface RolloutDetail {
   timeToKillMs?: number;
   killPropagationMs?: number;
   timeToDecisionMinutes?: number | null;
-  aiSuspectSummary?: string;
+  evidence?: EvidenceReportData;
   issueUrl?: string;
   timeseries: TimeseriesPoint[];
   timeline: Array<{
@@ -474,7 +474,7 @@ export default function RolloutDetailPage({ params }: { params: { id: string } }
         </CardContent>
       </Card>
 
-      {/* Audit Trail & Suspect Forensics */}
+      {/* Audit Trail & Deterministic Evidence */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <Card>
           <CardHeader>
@@ -523,7 +523,7 @@ export default function RolloutDetailPage({ params }: { params: { id: string } }
           </CardContent>
         </Card>
 
-        <SuspectForensicsCard summary={rollout.aiSuspectSummary} />
+        <EvidenceCard evidence={rollout.evidence} />
       </div>
     </div>
   );

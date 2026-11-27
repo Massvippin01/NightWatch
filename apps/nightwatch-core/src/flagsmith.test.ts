@@ -32,17 +32,12 @@ describe("Flagsmith CLI Write Enforcement & Timeout Safety", () => {
     const clientSrc = fs.readFileSync(clientFile, "utf8");
     expect(clientSrc).not.toMatch(/["'](POST|PATCH|PUT|DELETE)["']/);
 
-    // 2. apps/nightwatch-core/src (excluding flagsmith.ts, ai.ts, and *.test.ts) must have no HTTP write/fetch calls;
-    // ai.ts may call AI_BASE_URL (OpenAI-compatible) but never Flagsmith endpoints.
+    // 2. apps/nightwatch-core/src (excluding flagsmith.ts and *.test.ts) must have no HTTP write/fetch calls
     const coreFiles = walkTsFiles(path.join(repoRoot, "apps/nightwatch-core/src"));
     for (const file of coreFiles) {
       const base = path.basename(file);
       if (base === "flagsmith.ts" || base.endsWith(".test.ts")) continue;
       const src = fs.readFileSync(file, "utf8");
-      if (base === "ai.ts") {
-        expect(src).not.toMatch(/FLAGSMITH_API_URL|\/api\/v1\/(environments|projects|organisations|experiments)/);
-        continue;
-      }
       expect(src, `${base} must not call fetch() directly`).not.toMatch(/\bfetch\s*\(/);
       expect(src, `${base} must not specify HTTP write methods`).not.toMatch(
         /method\s*:\s*["'](POST|PATCH|PUT|DELETE)["']/

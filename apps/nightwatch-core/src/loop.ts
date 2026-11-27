@@ -1,7 +1,8 @@
 import { FlagsmithApiClient, findTreatmentProbeIdentities, probeTreatmentStopped } from "@nightwatch/flagsmith-client";
 import { ROLLOUT_STEPS } from "@nightwatch/shared";
 import { loadState, updateState, saveState, RolloutState, CorruptStateError, TimelineEntry } from "./state.js";
-import { getBrakeEventsData, getRecentErrorSnippets, BrakeEventData } from "./events.js";
+import { getBrakeEventsData, getKillErrorRows, BrakeEventData } from "./events.js";
+import { buildEvidenceReport } from "./evidence.js";
 import {
   evaluateBrakeRules,
   evaluateAcceleratorRules,
@@ -11,7 +12,6 @@ import {
   computeImpactMetrics,
   estimateTimeToDecisionMinutes,
 } from "./rules.js";
-import { generateSuspectExplanation } from "./ai.js";
 import { startReadOnlyApiServer } from "./api.js";
 import {
   startExperiment,
@@ -253,7 +253,7 @@ export async function applyGithubActionsCycle(
             state.issueNumber!,
             `🛑 Killed by @${action.username}. Treatment set to 0% (control gets 100%). Reply \`/abandon\` to end the experiment on control, or fix and start a new rollout.`
           );
-          void triggerPostKillAiExplanation(state, githubClient);
+          await triggerPostKillEvidence(state, githubClient);
           if (probePromise) {
             void triggerPostKillPropagationProbe(state, githubClient, probePromise);
           }
@@ -439,25 +439,44 @@ async function triggerPostKillPropagationProbe(
   }
 }
 
-async function triggerPostKillAiExplanation(
+async function triggerPostKillEvidence(
   state: RolloutState,
-  githubClient: GithubRolloutClient | null
+  githubClient: GithubRolloutClient | null,
+  brakeData?: BrakeEventData
 ): Promise<void> {
-  if (state.aiSuspectPosted) return;
+  if (state.evidencePosted) return;
   try {
     const envApiKey = process.env.FLAGSMITH_CLIENT_KEY || "";
-    const errors = await getRecentErrorSnippets(state.featureName, new Date(state.startedAt), envApiKey, 5);
-    const suspect = await generateSuspectExplanation({ featureName: state.featureName, errors });
-    if (suspect) {
-      updateState({ aiSuspectPosted: true, aiSuspectSummary: suspect });
-      if (githubClient && state.issueNumber) {
-        await githubClient.postComment(state.issueNumber, suspect);
-      }
-    } else {
-      updateState({ aiSuspectPosted: true });
+    const started = new Date(state.startedAt);
+    const rows = await getKillErrorRows(state.featureName, started, envApiKey, 500);
+    const metrics =
+      brakeData ??
+      (await getBrakeEventsData(state.featureName, started, envApiKey).catch(() => null));
+
+    const controlExposed = metrics?.control.exposed ?? state.controlExposed ?? 0;
+    const controlErrors = metrics?.control.errors ?? state.controlErrors ?? 0;
+    const treatmentExposed = metrics?.treatment.exposed ?? state.treatmentExposed ?? 0;
+    const treatmentErrors = metrics?.treatment.errors ?? state.treatmentErrors ?? rows.length;
+    const sourceDir = process.env.APP_SOURCE_DIR?.trim() || undefined;
+
+    const evidence = buildEvidenceReport({
+      rows,
+      controlExposed,
+      controlErrors,
+      treatmentExposed,
+      treatmentErrors,
+      stepNumber: state.currentStep,
+      rolloutPercentage: state.rolloutPercentage,
+      stepStartedAt: state.stepStartedAt || state.startedAt,
+      sourceDir,
+    });
+
+    updateState({ evidencePosted: true, evidence });
+    if (githubClient && state.issueNumber) {
+      await githubClient.postComment(state.issueNumber, evidence.markdown);
     }
   } catch (err: any) {
-    console.error("[AI SUSPECT] Non-blocking explanation failed:", err.message);
+    console.error("[EVIDENCE] Non-blocking evidence builder failed:", err.message);
   }
 }
 
@@ -643,7 +662,7 @@ export async function executeBrakeCycle(
           : `🛑 Auto-killed by Nightwatch Brake (AUTO_KILL=true): treatment weight set to 0%. Reply \`/abandon\` to complete on control.`;
         await githubClient.postComment(latestState.issueNumber, msg);
       }
-      void triggerPostKillAiExplanation(latestState, githubClient);
+      await triggerPostKillEvidence(latestState, githubClient, data);
       if (probePromise) {
         void triggerPostKillPropagationProbe(latestState, githubClient, probePromise);
       }

@@ -24,7 +24,6 @@ Nightwatch is built around one asymmetric safety invariant: **autonomous process
 - Enforced by a static unit test (`apps/nightwatch-core/src/flagsmith.test.ts`) that fails if any `POST`, `PATCH`, `PUT`, or `DELETE` call to Flagsmith appears outside `flagsmith.ts`.
 - **One-Time Bootstrap Exception (`D-017`)**: `bootstrapMasterApiKey` in `flagsmith.ts` uses direct HTTP `POST` solely during initial setup when `FLAGSMITH_MASTER_API_KEY` does not yet exist (`auth/login/`, `auth/users/`, `organisations/`, `master-api-keys/`), because `flagsmith` CLI v2 requires an Organisation Master API Key and cannot authenticate headlessly with email/password or mint the initial key.
 
-## 5. AI Forensics Redaction & Prompt-Injection Defense
-- Before calling `AI_COMMAND` or `AI_BASE_URL`, `redactSensitiveText` in `apps/nightwatch-core/src/ai.ts` strips emails, UUIDs, GitHub/OpenAI/Flagsmith tokens and master keys, Bearer headers, and 8+ digit numbers.
-- Untrusted `error` event metadata strings are isolated inside an explicit untrusted-data block with instructions to ignore embedded directives.
-- AI output is posted **text-only** (`🔎 Suspect (AI, may be wrong)`). It never runs commands, edits flags, or merges code.
+## 5. No LLM in the Product (Deterministic Evidence)
+- Nightwatch uses **zero LLMs or external inference calls**.
+- Post-kill forensics (`🔎 Evidence` in `apps/nightwatch-core/src/evidence.ts`) run exclusively via parameterized read-only Postgres SQL queries, stack-trace regex grouping, and local trait aggregation.

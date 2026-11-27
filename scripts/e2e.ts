@@ -190,7 +190,7 @@ class HumanTestActor {
   }
 
   async closeIssue(issueNumber: number, note: string): Promise<void> {
-    await this.comment(issueNumber, note).catch(() => {});
+    await this.comment(issueNumber, note).catch(() => { });
     await this.githubFetch(
       `https://api.github.com/repos/${this.owner}/${this.repo}/issues/${issueNumber}`,
       {
@@ -198,7 +198,19 @@ class HumanTestActor {
         headers: this.headers,
         body: JSON.stringify({ state: "closed" }),
       }
-    ).catch(() => {});
+    ).catch(() => { });
+  }
+
+  async listComments(issueNumber: number): Promise<Array<{ id: number; body: string }>> {
+    const res = await this.githubFetch(
+      `https://api.github.com/repos/${this.owner}/${this.repo}/issues/${issueNumber}/comments?per_page=100`,
+      { headers: this.headers }
+    );
+    if (!res.ok) {
+      throw new Error(`Failed listing comments for issue #${issueNumber}: ${res.status}`);
+    }
+    const items: any[] = await res.json();
+    return items.map((c) => ({ id: c.id, body: String(c.body || "") }));
   }
 }
 
@@ -391,13 +403,33 @@ async function runScenario(
 
       runCmd("pnpm sim -- --users 1400 --rate 75 --scenario bug --guest-share 0.45 --seed 44");
       const killed = await waitForState(
-        "Autopilot Auto-Killed with propagation",
-        (s) => s.status === "killed" && s.killPropagationMs !== undefined,
+        "Autopilot Auto-Killed with propagation and Evidence card",
+        (s) =>
+          s.status === "killed" &&
+          s.killPropagationMs !== undefined &&
+          s.evidencePosted === true &&
+          Boolean(s.evidence),
         120_000
       );
       const trtRemaining = await verifyNoTreatmentServed(20);
       if (trtRemaining !== 0) {
         throw new Error(`Expected 0/20 post-kill treatment responses, saw ${trtRemaining}`);
+      }
+      const evidenceMd = String(killed.evidence?.markdown || "");
+      if (
+        !evidenceMd.includes("🔎 Evidence") ||
+        !evidenceMd.includes("discount_code") ||
+        !evidenceMd.includes("route.ts") ||
+        !evidenceMd.toLowerCase().includes("guest users")
+      ) {
+        throw new Error(`Evidence card missing expected fields:\n${evidenceMd}`);
+      }
+      const comments = await human.listComments(issueNum);
+      const evidenceComments = comments.filter((c) => c.body.includes("### 🔎 Evidence"));
+      if (evidenceComments.length !== 1) {
+        throw new Error(
+          `Expected exactly 1 '🔎 Evidence' comment on issue #${issueNum}, found ${evidenceComments.length}`
+        );
       }
 
       return {
@@ -492,15 +524,28 @@ async function main() {
   }
   console.log(`[e2e] Verified identities: bot=@${botData.login}, human_test=@${humanLogin}, repo=${repoSlug}`);
 
-  // Parse optional filter args: pnpm e2e --scenarios guarded-bug --rounds 1
-  const args = process.argv.slice(2);
+  // Parse optional filter args: pnpm e2e autopilot-bug OR pnpm e2e --scenarios guarded-bug --rounds 1
+  const args = process.argv.slice(2).filter((a) => a !== "--");
   const scIdx = args.indexOf("--scenarios");
+  const positionalScenarios = args.filter((a, idx) => {
+    if (a.startsWith("--")) return false;
+    const prev = args[idx - 1];
+    if (prev === "--scenarios" || prev === "--rounds") return false;
+    return ALL_SCENARIOS.includes(a as ScenarioName);
+  }) as ScenarioName[];
   const scenarios: ScenarioName[] =
     scIdx !== -1 && args[scIdx + 1]
       ? (args[scIdx + 1].split(",").map((s) => s.trim()) as ScenarioName[])
+      : positionalScenarios.length > 0
+      ? positionalScenarios
       : ALL_SCENARIOS;
   const rIdx = args.indexOf("--rounds");
-  const rounds = rIdx !== -1 && args[rIdx + 1] ? parseInt(args[rIdx + 1], 10) : 2;
+  const rounds =
+    rIdx !== -1 && args[rIdx + 1]
+      ? parseInt(args[rIdx + 1], 10)
+      : positionalScenarios.length > 0
+      ? 1
+      : 2;
 
   const origHold = env.HOLD_MINUTES || "3";
   const origBrake = env.BRAKE_INTERVAL_SECONDS || "30";

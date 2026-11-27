@@ -1,4 +1,5 @@
 import pg from "pg";
+import { extractCohortLabel } from "./evidence.js";
 
 const { Pool } = pg;
 
@@ -191,7 +192,7 @@ export async function getBrakeEventsData(
     error_count: number;
   }>(windowsQuery, [featureName, startedAt, environmentKey]);
 
-  // 6. Treatment cohort breakdown (guest vs authenticated) for root-cause forensics
+  // 6. Treatment cohort breakdown (from traits -> metadata -> identifier) for forensics
   const cohortQuery = `
     WITH trt_exposures AS (
       SELECT identifier, MIN(timestamp) as first_exposure_ts
@@ -203,18 +204,16 @@ export async function getBrakeEventsData(
         AND environment_key = $3
       GROUP BY identifier
     )
-    SELECT
-      CASE WHEN ev.identifier LIKE 'guest-%' THEN 'guest' ELSE 'authenticated' END as cohort,
-      COUNT(DISTINCT ev.identifier)::int as error_count
+    SELECT DISTINCT ON (ev.identifier) ev.identifier, ev.traits, ev.metadata
     FROM trt_exposures e
     JOIN experimentation_sdkexperimentationevent ev
       ON e.identifier = ev.identifier
     WHERE ev.event = 'error'
       AND ev.timestamp >= e.first_exposure_ts
       AND ev.environment_key = $3
-    GROUP BY cohort;
+    ORDER BY ev.identifier, ev.timestamp ASC;
   `;
-  const cohortRes = await pool.query<{ cohort: string; error_count: number }>(cohortQuery, [
+  const cohortRes = await pool.query<{ identifier: string; traits: any; metadata: any }>(cohortQuery, [
     featureName,
     startedAt,
     environmentKey,
@@ -238,9 +237,18 @@ export async function getBrakeEventsData(
     errors: r.error_count,
   }));
 
-  const guestErrors = cohortRes.rows.find((r) => r.cohort === "guest")?.error_count ?? 0;
-  const authenticatedErrors =
-    cohortRes.rows.find((r) => r.cohort === "authenticated")?.error_count ?? 0;
+  let guestErrors = 0;
+  let authenticatedErrors = 0;
+  for (const row of cohortRes.rows) {
+    const label = extractCohortLabel({
+      identifier: row.identifier,
+      timestamp: "",
+      traits: row.traits,
+      metadata: row.metadata,
+    });
+    if (label === "guest users") guestErrors++;
+    else authenticatedErrors++;
+  }
 
   return {
     control: {
@@ -263,23 +271,22 @@ export async function getBrakeEventsData(
   };
 }
 
-export interface ErrorEventSnippet {
+export interface KillErrorEventRow {
+  identifier: string;
   timestamp: string;
-  message: string;
-  stack: string;
-  code: string;
-  cohort: string;
+  traits: Record<string, unknown> | null;
+  metadata: Record<string, unknown>;
 }
 
 /**
- * Fetch up to 5 recent treatment error event metadata snippets for AI root-cause analysis.
+ * Fetch all post-exposure treatment error rows (traits + metadata) for deterministic post-kill Evidence grouping.
  */
-export async function getRecentErrorSnippets(
+export async function getKillErrorRows(
   featureName: string,
   startedAt: Date,
   environmentKey: string,
-  limit = 5
-): Promise<ErrorEventSnippet[]> {
+  limit = 500
+): Promise<KillErrorEventRow[]> {
   const pool = getEventsDbPool();
   const query = `
     WITH trt_exposures AS (
@@ -292,32 +299,38 @@ export async function getRecentErrorSnippets(
         AND environment_key = $3
       GROUP BY identifier
     )
-    SELECT ev.timestamp, ev.metadata
+    SELECT ev.identifier, ev.timestamp, ev.traits, ev.metadata
     FROM trt_exposures e
     JOIN experimentation_sdkexperimentationevent ev
       ON e.identifier = ev.identifier
     WHERE ev.event = 'error'
       AND ev.timestamp >= e.first_exposure_ts
       AND ev.environment_key = $3
-    ORDER BY ev.timestamp DESC
+    ORDER BY ev.timestamp ASC
     LIMIT $4;
   `;
 
-  const res = await pool.query<{ timestamp: Date; metadata: any }>(query, [
-    featureName,
-    startedAt,
-    environmentKey,
-    limit,
-  ]);
+  const res = await pool.query<{
+    identifier: string;
+    timestamp: Date;
+    traits: any;
+    metadata: any;
+  }>(query, [featureName, startedAt, environmentKey, limit]);
 
   return res.rows.map((r) => {
-    const meta = typeof r.metadata === "string" ? JSON.parse(r.metadata) : r.metadata || {};
+    const traits =
+      typeof r.traits === "string"
+        ? JSON.parse(r.traits)
+        : r.traits && typeof r.traits === "object"
+        ? r.traits
+        : null;
+    const metadata =
+      typeof r.metadata === "string" ? JSON.parse(r.metadata) : r.metadata || {};
     return {
+      identifier: String(r.identifier || ""),
       timestamp: new Date(r.timestamp).toISOString(),
-      message: String(meta.message || "Unknown error"),
-      stack: String(meta.stack || ""),
-      code: String(meta.code || ""),
-      cohort: String(meta.cohort || "unknown"),
+      traits,
+      metadata,
     };
   });
 }

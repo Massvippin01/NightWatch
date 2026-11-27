@@ -58,7 +58,7 @@ Flagsmith Task Processor   ──[5m official results/refresh]──────
 - [Using Nightwatch in Your App](docs/using-it-in-your-app.md)
 - [Configuration Reference](docs/configuration.md)
 - [Architecture & Design](docs/design.md)
-- [Security Model](docs/security.md) (scoped tokens, collaborator write check, read-only DB user, secret redaction, text-only AI, Flagsmith CLI write guard & bootstrap exception)
+- [Security Model](docs/security.md) (scoped tokens, collaborator write check, read-only DB user, no LLM in product, Flagsmith CLI write guard & bootstrap exception)
 - [Coding Agent Skill](skill/SKILL.md)
 
 ## Known Limits

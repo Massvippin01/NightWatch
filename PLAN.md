@@ -263,6 +263,23 @@ Audit against `PLAN.md` Sections 0, 2, and 7:
 
 ---
 
+## Phase 3C Evidence (Zero LLM + Deterministic `🔎 Evidence` Card)
+- **AI Removal**: Deleted `apps/nightwatch-core/src/ai.ts`, `apps/nightwatch-core/src/ai.test.ts`, and `apps/dashboard/src/components/SuspectForensicsCard.tsx`; removed `AI_COMMAND`/`AI_BASE_URL`/`AI_API_KEY`/`AI_MODEL` from `.env.example`, `docker-compose.yml`, `README.md`, `docs/configuration.md`, and `docs/security.md`. Enforced `noLlmGuard` in `verify-safety` and strict zero-`fetch` check outside `flagsmith.ts` in `flagsmith.test.ts`.
+- **Deterministic Evidence Card**: Added `apps/nightwatch-core/src/evidence.ts` (+ 4 unit tests in `evidence.test.ts`), `apps/dashboard/src/components/EvidenceCard.tsx`, and event `traits` emission (`cohort`, `user_type`) in `apps/demo-shop/src/app/api/checkout/route.ts`.
+- **Live Verification (`pnpm e2e autopilot-bug`)**:
+  - Issue: `https://github.com/Massvippin01/Test/issues/35` (`18.4s` detect, `0.0s` auto-kill, `1.12s` live cutoff, `1341` / `95.8%` users protected)
+  - Posted once (`1` Evidence comment on issue #35) and exposed at `GET /api/rollouts/new_checkout`:
+    - Top error: ``Cannot read properties of undefined (reading 'discount_code')`` — **26** (`100%`)
+    - Code location: `app/api/checkout/route.ts:56` (`26/26`, `100%`) — `const code = (discountConfig as any).discount_code;`
+    - Cohort breakdown (event traits): `100% of errors: guest users (26/26)`
+    - Error rate old vs new: Old (control) `0%` (`0/68`) vs New (treatment) `44.1%` (`26/59`)
+    - Onset: `+4.4s` after Step 1 started (`5%` treatment)
+- **Unit Tests**: `40/40` (`@nightwatch/core`) + `2/2` (`@nightwatch/stats`) passing.
+
+**PHASE 3C: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.
