@@ -3,95 +3,21 @@
 @tailwind utilities;
 
 :root {
+  color-scheme: light;
+}
+
+html.dark {
   color-scheme: dark;
 }
 
 body {
-  background-color: #06080d;
-  color: #f8fafc;
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-inter), "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   font-feature-settings: "tnum" on, "lnum" on, "cv02" on;
-  background-image:
-    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(56, 189, 248, 0.08), transparent),
-    linear-gradient(to right, rgba(148, 163, 184, 0.03) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.03) 1px, transparent 1px);
-  background-size: 100% 100%, 40px 40px, 40px 40px;
 }
 
 code,
-pre,
-.font-mono {
-  font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
-@keyframes nw-sweep {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(200%);
-  }
-}
-
-@keyframes nw-gate-trip {
-  0% {
-    transform: scale(0.97);
-    opacity: 0.7;
-  }
-  60% {
-    transform: scale(1.015);
-  }
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-}
-
-@keyframes nw-entry {
-  0% {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes nw-radar-spin {
-  0% {
-    transform: rotate(0deg);
-  }
-  100% {
-    transform: rotate(360deg);
-  }
-}
-
-.nw-shimmer-bar {
-  position: relative;
-  overflow: hidden;
-}
-
-.nw-shimmer-bar::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  width: 45%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.25), transparent);
-  animation: nw-sweep 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-.nw-gate-armed {
-  animation: nw-gate-trip 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.nw-timeline-item {
-  animation: nw-entry 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.nw-radar-ring {
-  transform-origin: center;
-  animation: nw-radar-spin 8s linear infinite;
+pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @media (prefers-reduced-motion: reduce) {

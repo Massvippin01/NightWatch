@@ -370,6 +370,20 @@ Audit against `PLAN.md` Sections 0, 2, and 7:
 
 ---
 
+## Phase 8A UX Evidence (5-Second Plain-English Dashboard & Terminology Redesign)
+- **Plain-English Vocabulary Across Stack (`github.ts`, `report.ts`, `evidence.ts`, `loop.ts`, `README.md`, Dashboard)**:
+  - Replaced internal experimentation jargon across user-facing copy: Treatment → `New version`, Control → `Current version`, Canary/rollout rail → `Rollout`, Killed → `Stopped`, 5-Gate Brake Logic → `Safety checks`; removed `"Trt"`, `"∞x relative risk"`, `"Kill Approval 0 ms"`, `"Bayesian Conf."`; rendered confidence plainly as `"99% sure"`.
+- **Dashboard Redesign (`apps/dashboard/src/`)**:
+  - **Typography & Theme**: Loaded `Inter` globally (`apps/dashboard/src/app/layout.tsx`, `globals.css`; monospace reserved strictly for code snippets), restrained palette to 3 semantic colors (Green healthy/shipped, Amber waiting for approval, Red stopped) + clean neutrals across full **Light AND Dark modes** (`ThemeToggle.tsx`).
+  - **Releases List (`/`, `apps/dashboard/src/app/page.tsx`)**: Clean cards with plain feature names (`New Checkout`, `Checkout v2`), single status pill (`Waiting for approval` / `Rolling out` / `Healthy` / `Stopped` / `Shipped`), single-sentence status summary, key number (`users protected` / `users reached`), direct `"Waiting for your approval → Approve in GitHub"` CTA linking to the exact decision comment, and empty state with `"Start your first guarded release"` button linking to `/setup`.
+  - **Release Detail (`/releases/[id]`, `ReleaseDetailView.tsx`, `/rollouts/[id]` alias)**: Status sentence + 3 big numbers (`Time to detect`, `Users protected`, `Human actions`), Story Timeline (`What happened`) as the centerpiece, Error-rate chart (`Current version vs New version`), plain Evidence card (`Cause: route.ts:56 · only guest users · 'discount_code undefined'`), and collapsed-by-default `"Show details"` drawer for `Safety checks`, version comparison, and full release report.
+- **Screenshots (`docs/`)**: Captured both Light and Dark mode screenshots of `/` and `/releases/[id]` for shipped & stopped releases (`docs/releases-list.png`, `docs/release-shipped.png`, `docs/release-stopped.png` + `-dark.png` variants).
+- **Verification**: `pnpm build`, `pnpm test` (`52/52` `@nightwatch/core` + `2/2` `@nightwatch/stats`), and `pnpm nightwatch verify-safety` all pass.
+
+**PHASE 8A UX: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

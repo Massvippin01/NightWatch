@@ -1,4 +1,5 @@
 import React from "react";
+import { PlainStatusLabel, SemanticTone } from "@/lib/plain";
 
 export function Card({
   children,
@@ -9,7 +10,7 @@ export function Card({
 }) {
   return (
     <section
-      className={`rounded-xl border border-slate-800/90 bg-[#0d111a]/95 shadow-[0_1px_0_0_rgba(148,163,184,0.06)_inset] ${className}`}
+      className={`rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-slate-800 dark:bg-[#101622] dark:shadow-none ${className}`}
     >
       {children}
     </section>
@@ -24,7 +25,9 @@ export function CardHeader({
   className?: string;
 }) {
   return (
-    <div className={`px-5 pt-4 pb-3 border-b border-slate-800/60 flex items-center justify-between gap-3 ${className}`}>
+    <div
+      className={`px-6 pt-5 pb-4 border-b border-zinc-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-3 ${className}`}
+    >
       {children}
     </div>
   );
@@ -38,7 +41,7 @@ export function CardTitle({
   className?: string;
 }) {
   return (
-    <h2 className={`text-sm font-semibold text-slate-100 tracking-tight ${className}`}>
+    <h2 className={`text-base font-semibold text-zinc-950 dark:text-white tracking-tight ${className}`}>
       {children}
     </h2>
   );
@@ -51,115 +54,91 @@ export function CardContent({
   children: React.ReactNode;
   className?: string;
 }) {
-  return <div className={`p-5 ${className}`}>{children}</div>;
+  return <div className={`p-6 ${className}`}>{children}</div>;
 }
 
-export type HealthKey = "healthy" | "kill_proposed" | "killed" | "paused" | "waiting" | "completed";
-
-export function HealthBadge({ health }: { health: HealthKey }) {
-  const config: Record<HealthKey, { style: string; dot: string; label: string }> = {
-    healthy: {
-      style: "bg-emerald-500/12 text-emerald-300 border-emerald-500/30",
-      dot: "bg-emerald-400",
-      label: "Healthy",
+export function StatusPill({
+  label,
+  tone,
+}: {
+  label: PlainStatusLabel;
+  tone: SemanticTone;
+}) {
+  const styles: Record<SemanticTone, { badge: string; dot: string }> = {
+    green: {
+      badge:
+        "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/35",
+      dot: "bg-emerald-600 dark:bg-emerald-400",
     },
-    kill_proposed: {
-      style: "bg-rose-500/20 text-rose-200 border-rose-500/50 animate-pulse",
-      dot: "bg-rose-400",
-      label: "Kill Proposed",
+    amber: {
+      badge:
+        "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/35",
+      dot: "bg-amber-500 dark:bg-amber-400",
     },
-    killed: {
-      style: "bg-rose-500/15 text-rose-300 border-rose-500/35",
-      dot: "bg-rose-500",
-      label: "Killed (0% Trt)",
-    },
-    paused: {
-      style: "bg-amber-500/15 text-amber-200 border-amber-500/35",
-      dot: "bg-amber-400",
-      label: "Paused",
-    },
-    waiting: {
-      style: "bg-slate-800 text-slate-200 border-slate-700",
-      dot: "bg-sky-400",
-      label: "Awaiting 👍",
-    },
-    completed: {
-      style: "bg-sky-500/15 text-sky-200 border-sky-500/30",
-      dot: "bg-sky-400",
-      label: "Completed",
+    red: {
+      badge:
+        "bg-red-50 text-red-800 border-red-200 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/35",
+      dot: "bg-red-600 dark:bg-red-400",
     },
   };
 
-  const c = config[health];
+  const s = styles[tone];
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border whitespace-nowrap ${c.style}`}
+      className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs sm:text-sm font-semibold border whitespace-nowrap ${s.badge}`}
     >
-      <span className={`h-1.5 w-1.5 rounded-full ${c.dot}`} />
-      {c.label}
+      <span className={`h-2 w-2 rounded-full ${s.dot}`} />
+      {label}
     </span>
   );
 }
 
-const CANARY_STEPS = [
-  { step: 0, pct: "0%", name: "Hold" },
-  { step: 1, pct: "5%", name: "Step 1" },
-  { step: 2, pct: "25%", name: "Step 2" },
-  { step: 3, pct: "50%", name: "Step 3" },
+const ROLLOUT_STAGES = [
+  { step: 0, label: "0%" },
+  { step: 1, label: "5%" },
+  { step: 2, label: "25%" },
+  { step: 3, label: "50%" },
+  { step: 4, label: "100%" },
 ];
 
-export function StepProgressRail({
+export function RolloutRail({
   currentStep,
-  health,
-  compact = false,
+  status,
 }: {
   currentStep: number;
-  health: HealthKey;
-  compact?: boolean;
+  status: string;
 }) {
-  const isKilled = health === "killed" || health === "kill_proposed";
+  const isStopped = status === "killed";
+  const isShipped = status === "completed";
+  const effectiveStep = isShipped ? 4 : currentStep;
+
   return (
-    <div className={`flex items-center ${compact ? "gap-1.5" : "gap-2"}`}>
-      {CANARY_STEPS.map((s, idx) => {
-        const reached = currentStep >= s.step && s.step > 0;
-        const active = currentStep === s.step;
-        let barColor = "bg-slate-800 border-slate-700 text-slate-400";
-        if (active && isKilled) {
-          barColor = "bg-rose-500/20 border-rose-500/50 text-rose-200";
-        } else if (active && health === "paused") {
-          barColor = "bg-amber-500/20 border-amber-500/50 text-amber-200";
-        } else if (active) {
-          barColor = "bg-sky-500/20 border-sky-400/60 text-sky-200";
-        } else if (reached) {
-          barColor = "bg-emerald-500/15 border-emerald-500/40 text-emerald-300";
+    <div className="flex items-center gap-1.5 flex-wrap" aria-label="Rollout stage">
+      <span className="text-xs font-medium text-zinc-500 dark:text-slate-400 mr-1">Rollout</span>
+      {ROLLOUT_STAGES.map((stage, idx) => {
+        const active = effectiveStep === stage.step;
+        const passed = effectiveStep > stage.step;
+
+        let pill =
+          "bg-zinc-100 text-zinc-500 border-zinc-200 dark:bg-slate-800/70 dark:text-slate-400 dark:border-slate-700";
+        if (active && isStopped) {
+          pill =
+            "bg-red-50 text-red-700 border-red-300 dark:bg-red-500/20 dark:text-red-300 dark:border-red-500/50";
+        } else if (active && status === "waiting") {
+          pill =
+            "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/50";
+        } else if (active || passed) {
+          pill =
+            "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/40";
         }
 
         return (
-          <React.Fragment key={s.step}>
-            <div
-              className={`relative rounded-md border font-mono text-xs font-semibold tabular-nums transition-all duration-300 flex items-center gap-1.5 ${barColor} ${
-                compact ? "px-2 py-0.5" : "px-2.5 py-1"
-              } ${active ? "shadow-[0_0_12px_rgba(56,189,248,0.18)]" : ""}`}
-              title={`${s.name} (${s.pct} treatment)`}
-            >
-              {active && health === "healthy" && (
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              )}
-              {active && isKilled && (
-                <span className="h-1.5 w-1.5 rounded-full bg-rose-400 animate-ping" />
-              )}
-              {s.pct}
-            </div>
-            {idx < CANARY_STEPS.length - 1 && (
-              <div
-                className={`h-[2px] transition-colors duration-500 ${compact ? "w-2" : "w-4"} ${
-                  currentStep > s.step
-                    ? isKilled
-                      ? "bg-rose-500/50"
-                      : "bg-emerald-500/60"
-                    : "bg-slate-800"
-                }`}
-              />
+          <React.Fragment key={stage.step}>
+            <span className={`px-2 py-0.5 rounded-md border text-xs font-semibold tabular-nums ${pill}`}>
+              {stage.label}
+            </span>
+            {idx < ROLLOUT_STAGES.length - 1 && (
+              <span className="text-zinc-300 dark:text-slate-700 text-xs">→</span>
             )}
           </React.Fragment>
         );

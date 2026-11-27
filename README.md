@@ -47,9 +47,9 @@ pnpm e2e                                                   # runs guarded, autop
 
 1. **PR merged** → GitHub Action detects `getExperimentFlag("<flag>")` (or `get_experiment_flag("<flag>")` / label `nightwatch:<flag>`) and opens a `nightwatch-start` issue (no public webhook URL needed).
 2. **Issue picked up** → Nightwatch Core resolves or creates the Flagsmith flag, sets `🌙 Guarded by Nightwatch · step 0/3 · healthy`, and posts the Autopilot plan.
-3. **One `👍` from a human collaborator** → Rollout begins on autopilot (`5% → 25% → 50%` treatment split; `10% → 50% → 100%` enrolled).
+3. **One `👍` from a human collaborator** → Rollout begins on autopilot (`5% → 25% → 50%` seeing the new version; `10% → 50% → 100%` rollout).
 4. **Fast brake vs careful accelerator** → By default every `30s`, Nightwatch checks raw Flagsmith Postgres events for regressions or platform outages; every `5m` (configurable hold & accelerator interval), Flagsmith official results gate forward promotion.
-5. **Auto-kill or ship** → If treatment errors breach 5 statistical gates on 2 consecutive checks, Nightwatch cuts treatment back to `0%` (`18.2s–18.5s` detect and `0.85s–1.71s` live user cutoff verified at `15s` brake interval / `0.5m` hold time), probes `/checkout` every `100ms`, and posts a deterministic **`🔎 Evidence`** card. Otherwise it ships cleanly at `100%`.
+5. **Auto-stop or ship** → If errors in the new version breach 5 safety checks on 2 consecutive runs, Nightwatch stops the new version back to `0%` (`18.2s–18.5s` detect and `0.85s–1.71s` live user cutoff verified at `15s` brake interval / `0.5m` hold time), probes `/checkout` every `100ms`, and posts a deterministic **`🔎 Evidence`** card. Otherwise it ships cleanly to `100%` of users.
 6. **Release report closes the issue** → Nightwatch posts the closing report on GitHub, archives `reports/<flag>-<YYYY-MM-DD-HHMM>-issue<N>.md`, restores the original Flagsmith flag description, and closes the issue.
 
 ---
@@ -115,9 +115,9 @@ Copy [examples/github-action/nightwatch.yml](examples/github-action/nightwatch.y
 | Behavior | `mode: guarded` (default) | `mode: autopilot` |
 |---|---|---|
 | **Human approvals required** | `👍` / `/approve` at every step (`1 → 2 → 3 → ship`) | **One `👍` / `/approve-plan`** at Step 0 |
-| **Step advancement (`5% → 25% → 50%`)** | Proposes when hold time & Flagsmith stats pass; waits for human | Auto-advances when hold time & Flagsmith stats pass & brake is clear |
-| **5-gate regression breach (`2/2` checks)** | Proposes kill (`👎` or `/kill` kills, `/pause` pauses) | **Auto-kills immediately to `0%`** and posts `🔎 Evidence` |
-| **Platform outage / SRM / checkout drop** | Pauses treatment & alerts humans | Pauses treatment & stops auto-advancing until `/resume` |
+| **Step advancement (`5% → 25% → 50%`)** | Proposes when hold time & safety checks pass; waits for human | Auto-advances when hold time & safety checks pass |
+| **5 safety checks breached (`2/2` runs)** | Proposes stop (`👎` or `/kill` stops, `/pause` pauses) | **Stops automatically to `0%`** and posts `🔎 Evidence` |
+| **Platform outage / SRM / checkout drop** | Pauses new version & alerts humans | Pauses new version & stops auto-advancing until `/resume` |
 | **Final 100% ship** | Waits for human `👍` / `/ship` | Configurable (`ship: ask` or `ship: auto`) |
 
 ---
@@ -154,8 +154,17 @@ Measured live against self-hosted Flagsmith Docker containers (from [PLAN.md](PL
 ### Flagsmith UI — Live Guarded Flag Description
 ![Flagsmith Flag Guarded by Nightwatch](docs/flagsmith-guarded.png)
 
-### Dashboard — Auto-Kill & Speedometer
-![Nightwatch Dashboard During Kill](docs/dashboard-kill.png)
+### Releases Overview (`/` — Light & Dark Mode)
+![Nightwatch Releases Overview](docs/releases-list.png)
+
+### Release Detail — Stopped Automatically (`/releases/[id]`)
+![Nightwatch Stopped Release Story Timeline](docs/release-stopped.png)
+
+### Release Detail — Shipped Cleanly (`/releases/[id]`)
+![Nightwatch Shipped Release Story Timeline](docs/release-shipped.png)
+
+### Dashboard — Auto-Stop & Telemetry
+![Nightwatch Dashboard During Stop](docs/dashboard-kill.png)
 
 ### Deterministic `🔎 Evidence` Card (Zero AI)
 ![Nightwatch Deterministic Evidence Card](docs/evidence-card.png)

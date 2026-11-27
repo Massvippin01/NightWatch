@@ -117,7 +117,7 @@ describe("GitHub Bot Formatting & Parsing (Section 6.6 & 6.7)", () => {
     expect(body).toContain("## 🌙 Nightwatch — `new_checkout`");
     expect(body).toContain("**Step 2/3** · 25% of users see the new version · status: HOLDING (healthy)");
     expect(body).toContain("| users | 1,204 | 1,187 |");
-    expect(body).toContain("errors  old ");
+    expect(body).toContain("errors  current ");
     expect(body).toContain("Brake: OK (chance new is worse on errors: 31%)");
     expect(body).toContain("Users protected so far: —");
 
@@ -135,8 +135,8 @@ describe("GitHub Bot Formatting & Parsing (Section 6.6 & 6.7)", () => {
       confidencePct: 99,
       cohortNote: "100% of errors in `guest` cohort",
     });
-    expect(decisionBody).toContain("### 🛑 Kill proposed — new version is causing errors");
-    expect(decisionBody).toContain("👎 to kill now");
+    expect(decisionBody).toContain("### 🛑 Stop proposed — new version is causing errors");
+    expect(decisionBody).toContain("👎 to stop now");
   });
 });
 

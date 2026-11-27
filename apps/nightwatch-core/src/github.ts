@@ -130,7 +130,7 @@ function formatCount(n: number): string {
 function formatGateChecklist(gates?: GateChecklist): string {
   if (!gates) return "";
   const icon = (ok: boolean) => (ok ? "✅" : "⬜");
-  return ` · Gates: ${icon(gates.minExposed)} ≥50/var · ${icon(gates.minErrors)} ≥5 err · ${icon(gates.minRatio)} ≥1.5× · ${icon(gates.minConfidence)} ≥95% · ${gates.consecutiveChecks}/2`;
+  return ` · Safety checks: ${icon(gates.minExposed)} ≥50/version · ${icon(gates.minErrors)} ≥5 err · ${icon(gates.minRatio)} ≥1.5× · ${icon(gates.minConfidence)} ≥95% sure · ${gates.consecutiveChecks}/2`;
 }
 
 function describeStatusLabel(state: RolloutState, brakeDecision: BrakeDecision): string {
@@ -139,10 +139,10 @@ function describeStatusLabel(state: RolloutState, brakeDecision: BrakeDecision):
       ? "WAITING PLAN APPROVAL (Autopilot)"
       : "WAITING APPROVAL (Step 1)";
   }
-  if (state.status === "killed") return "KILLED (treatment 0%)";
-  if (state.status === "completed") return "COMPLETED";
+  if (state.status === "killed") return "STOPPED (new version 0%)";
+  if (state.status === "completed") return "SHIPPED";
   if (state.status === "paused") return `PAUSED (${state.pauseReason || "manual"})`;
-  if (brakeDecision.type === "KILL_PROPOSED") return "HOLDING (KILL PROPOSED)";
+  if (brakeDecision.type === "KILL_PROPOSED") return "HOLDING (STOP PROPOSED)";
   return state.rolloutMode === "autopilot" ? "AUTOPILOT (healthy)" : "HOLDING (healthy)";
 }
 
@@ -180,12 +180,12 @@ export function formatStatusComment(ctx: GithubStatusContext): string {
     `## 🌙 Nightwatch — \`${state.featureName}\``,
     `**Step ${state.currentStep}/3** · ${pctUsersSeeingNew}% of users see the new version · status: ${statusLabel}${modeBadge}`,
     "",
-    "| | old | new |",
+    "| | Current version | New version |",
     "|---|---|---|",
     `| users | ${formatCount(data.control.exposed)} | ${formatCount(data.treatment.exposed)} |`,
     `| hit an error | ${formatPct(data.control.errors, data.control.exposed)} | ${formatPct(data.treatment.errors, data.treatment.exposed)} |`,
     `| completed checkout | ${formatPct(data.control.checkouts, data.control.exposed)} | ${formatPct(data.treatment.checkouts, data.treatment.exposed)} |`,
-    `errors  old ${oldSpark}  new ${newSpark}`,
+    `errors  current ${oldSpark}  new ${newSpark}`,
     "",
     `Brake: ${brakeHealth}${gateSummary} · Next check in 30 s`,
     `Accelerator: ${ctx.acceleratorSummary}`,
@@ -222,10 +222,10 @@ export function formatDecisionComment(
     const minRatio = opts.minRatio ?? 1.5;
     const killConf = opts.killConfidencePct ?? 95;
     return [
-      "### 🤖 Autopilot Rollout Plan — One Approval Starts Full Guarded Ramp",
-      `- **Steps:** Step 1 (**5%** treatment / 10% enrolled) → Step 2 (**25%** / 50%) → Step 3 (**50%** / 100%)`,
-      `- **Hold time:** \`${hold} min\` per step (auto-advances when Flagsmith/telemetry rules pass & brake is clear)`,
-      `- **Kill rules:** \`>= ${minExp}\` exposed/variant, \`>= ${minErr}\` treatment errors, \`>= ${minRatio}×\` control error rate, \`>= ${killConf}%\` confidence on 2 consecutive 30s checks → **auto-kill to 0%**`,
+      "### 🤖 Autopilot Rollout Plan — One Approval Starts Full Guarded Rollout",
+      `- **Steps:** Step 1 (**5%** new version / 10% rollout) → Step 2 (**25%** / 50%) → Step 3 (**50%** / 100%)`,
+      `- **Hold time:** \`${hold} min\` per step (auto-advances when Flagsmith/telemetry safety checks pass)`,
+      `- **Safety rules:** \`>= ${minExp}\` exposed/version, \`>= ${minErr}\` new-version errors, \`>= ${minRatio}×\` current error rate, \`>= ${killConf}%\` sure on 2 consecutive checks → **auto-stop to 0%**`,
       `- **Final ship policy:** \`ship: ${shipMode}\` (${shipMode === "auto" ? "auto-ships 100% on Step 3 pass" : "asks human before 100% ship"})`,
       `- **Human override anytime:** reply \`/pause\`, \`/kill\`, \`/resume\`, or \`/abort\``,
       "",
@@ -234,23 +234,23 @@ export function formatDecisionComment(
   }
   if (kind === "kill_proposed") {
     return [
-      "### 🛑 Kill proposed — new version is causing errors",
-      `New: ${opts.treatmentErrorPct || "0.0%"} of users hit an error · Old: ${opts.controlErrorPct || "0.0%"} · ${opts.confidencePct ?? 95}% sure the new version is worse (2 checks in a row)${opts.cohortNote ? ` · ${opts.cohortNote}` : ""}`,
-      "👎 to kill now · or reply `/pause`",
+      "### 🛑 Stop proposed — new version is causing errors",
+      `New version: ${opts.treatmentErrorPct || "0.0%"} of users hit an error · Current version: ${opts.controlErrorPct || "0.0%"} · ${opts.confidencePct ?? 95}% sure the new version is worse (2 checks in a row)${opts.cohortNote ? ` · ${opts.cohortNote}` : ""}`,
+      "👎 to stop now · or reply `/pause`",
     ].join("\n");
   }
   if (kind === "ship") {
     return [
-      "### 🚀 Step 3 healthy — ready to ship 100% to treatment",
+      "### 🚀 Step 3 healthy — ready to ship to 100% of users",
       "All Flagsmith statistical and hold-time criteria are met.",
-      "👍 to ship (`complete/` on variant) · or reply `/ship` or `/pause`",
+      "👍 to ship (`complete/` on new version) · or reply `/ship` or `/pause`",
     ].join("\n");
   }
   if (kind === "resume") {
     return [
-      `### ⏸️ Rollout paused (${opts.pauseReason || "brake alarm"})`,
-      "Treatment remains paused for human review.",
-      "Reply `/resume` to continue at the current step · or `/kill` to stop treatment",
+      `### ⏸️ Rollout paused (${opts.pauseReason || "safety check"})`,
+      "New version remains paused for human review.",
+      "Reply `/resume` to continue at the current step · or `/kill` to stop new version",
     ].join("\n");
   }
   const stepNum = opts.stepNumber ?? 1;
@@ -376,7 +376,7 @@ export class GithubRolloutClient {
         "",
         `**Hypothesis:** ${hypothesis}`,
         "",
-        "**Rollout Plan:** Step 1 (5% treatment) → Step 2 (25% treatment) → Step 3 (50% treatment) → Ship (100%).",
+        "**Rollout Plan:** Step 1 (5% new version) → Step 2 (25% new version) → Step 3 (50% new version) → Ship (100%).",
         "",
         "_Safety rule: Agents can pull the brake, never the accelerator. Only repository collaborators with `admin`, `maintain`, or `write` access can `/approve`, `/resume`, `/ship`, or `/abandon` via this issue._",
       ].join("\n"),

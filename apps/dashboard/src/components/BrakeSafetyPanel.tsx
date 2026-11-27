@@ -1,6 +1,5 @@
 import React from "react";
-import { CheckCircle2, Circle, ShieldAlert } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "./ui/primitives";
+import { CheckCircle2, Circle } from "lucide-react";
 
 export interface GateChecklist {
   minExposed: boolean;
@@ -12,110 +11,74 @@ export interface GateChecklist {
 
 export function BrakeSafetyPanel({
   gates,
-  cohortBreakdown,
+  confidencePct,
 }: {
   gates?: GateChecklist;
-  cohortBreakdown: { guestErrors: number; authenticatedErrors: number };
+  confidencePct?: number | null;
 }) {
+  const confText =
+    confidencePct !== undefined && confidencePct !== null
+      ? `${confidencePct}% sure (needs ≥ 95% sure)`
+      : "Needs ≥ 95% sure";
+
   const rows = [
     {
-      label: "Sample Floor",
-      rule: "≥ 50 / variant",
+      label: "Enough users tested",
+      rule: "At least 50 users on each version",
       ok: gates?.minExposed ?? false,
     },
     {
-      label: "Error Floor",
-      rule: "≥ 5 trt errors",
+      label: "Enough errors seen",
+      rule: "At least 5 users hit an error in the new version",
       ok: gates?.minErrors ?? false,
     },
     {
-      label: "Error Ratio",
-      rule: "≥ 1.5× control",
+      label: "Clear error increase",
+      rule: "New version error rate ≥ 1.5× current version",
       ok: gates?.minRatio ?? false,
     },
     {
-      label: "Bayesian Conf.",
-      rule: "≥ 95% beta prob",
+      label: "Statistical confidence",
+      rule: confText,
       ok: gates?.minConfidence ?? false,
     },
     {
-      label: "Persistence",
-      rule: `${gates?.consecutiveChecks ?? 0}/2 checks`,
+      label: "Confirmed twice in a row",
+      rule: `${gates?.consecutiveChecks ?? 0} of 2 consecutive checks`,
       ok: (gates?.consecutiveChecks ?? 0) >= 2,
     },
   ];
 
-  const trippedCount = rows.filter((r) => r.ok).length;
-  const totalCohortErr = cohortBreakdown.guestErrors + cohortBreakdown.authenticatedErrors;
-  const guestSharePct =
-    totalCohortErr > 0 ? Math.round((cohortBreakdown.guestErrors / totalCohortErr) * 100) : 0;
-
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <ShieldAlert className="h-4 w-4 text-rose-400" />
-          5-Gate Brake Logic
-        </CardTitle>
-        <span
-          className={`font-mono text-xs px-2 py-0.5 rounded border ${
-            trippedCount === 5
-              ? "bg-rose-500/15 border-rose-500/40 text-rose-300"
-              : "bg-slate-900 border-slate-700 text-slate-300"
-          }`}
-        >
-          {trippedCount}/5 armed
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">Safety checks</h3>
+        <span className="text-xs text-zinc-500 dark:text-slate-400">
+          All 5 must trip before stopping automatically
         </span>
-      </CardHeader>
-      <CardContent className="space-y-3">
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         {rows.map((item) => (
           <div
             key={item.label}
-            className={`flex items-center justify-between px-3 py-2.5 rounded-lg border transition-all duration-300 ${
+            className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border ${
               item.ok
-                ? "nw-gate-armed bg-rose-950/25 border-rose-500/35 shadow-[0_0_16px_rgba(244,63,94,0.08)]"
-                : "bg-slate-950/70 border-slate-800/90"
+                ? "bg-red-50/70 border-red-200 dark:bg-red-500/10 dark:border-red-500/30"
+                : "bg-zinc-50 border-zinc-200 dark:bg-slate-900/60 dark:border-slate-800"
             }`}
           >
             <div>
-              <div className="text-sm font-medium text-slate-100">{item.label}</div>
-              <div className="text-xs font-mono text-slate-400">{item.rule}</div>
+              <div className="text-sm font-medium text-zinc-900 dark:text-slate-100">{item.label}</div>
+              <div className="text-xs text-zinc-600 dark:text-slate-400">{item.rule}</div>
             </div>
             {item.ok ? (
-              <CheckCircle2 className="h-5 w-5 text-rose-400 shrink-0" />
+              <CheckCircle2 className="h-4 w-4 text-red-600 dark:text-red-400 shrink-0" />
             ) : (
-              <Circle className="h-5 w-5 text-slate-700 shrink-0" />
+              <Circle className="h-4 w-4 text-zinc-300 dark:text-slate-600 shrink-0" />
             )}
           </div>
         ))}
-
-        {totalCohortErr > 0 && (
-          <div className="pt-3 border-t border-slate-800/80 space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-400 font-medium">Error Cohort Split</span>
-              <span className="font-mono text-amber-300 font-semibold">
-                {guestSharePct}% guest ({cohortBreakdown.guestErrors}/{totalCohortErr})
-              </span>
-            </div>
-            <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden flex">
-              <div
-                className="h-full bg-rose-500 transition-all duration-700 ease-out"
-                style={{ width: `${guestSharePct}%` }}
-                title={`Guest errors: ${cohortBreakdown.guestErrors}`}
-              />
-              <div
-                className="h-full bg-sky-500/70 transition-all duration-700 ease-out"
-                style={{ width: `${100 - guestSharePct}%` }}
-                title={`Authenticated errors: ${cohortBreakdown.authenticatedErrors}`}
-              />
-            </div>
-            <div className="flex justify-between text-[11px] text-slate-500 font-mono">
-              <span>Guest: {cohortBreakdown.guestErrors}</span>
-              <span>Auth: {cohortBreakdown.authenticatedErrors}</span>
-            </div>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }

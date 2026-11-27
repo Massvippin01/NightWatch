@@ -361,7 +361,7 @@ export async function applyGithubActionsCycle(
           });
           await githubClient.postComment(
             state.issueNumber!,
-            `🛑 Killed by @${action.username}. Treatment set to 0% (control gets 100%). Reply \`/abandon\` to end the experiment on control, or fix and start a new rollout.`
+            `🛑 Stopped by @${action.username}. New version set to 0% (current version gets 100%). Reply \`/abandon\` to end the experiment on current version, or fix and start a new rollout.`
           );
           saveState(state);
           await triggerPostKillEvidence(state, githubClient);
@@ -448,7 +448,7 @@ export async function applyGithubActionsCycle(
           });
           await githubClient.postComment(
             state.issueNumber!,
-            `🚀 Shipped by @${action.username}! Experiment completed on variant (100% treatment).`
+            `🚀 Shipped by @${action.username}! Experiment completed on new version (100% of users).`
           );
           saveState(state);
           const finalized = await finalizeRolloutRelease(state, "shipped", githubClient, { handlers });
@@ -473,7 +473,7 @@ export async function applyGithubActionsCycle(
           });
           await githubClient.postComment(
             state.issueNumber!,
-            `🧹 Abandoned by @${action.username}. Experiment completed on control.`
+            `🧹 Abandoned by @${action.username}. Experiment completed on current version.`
           );
           saveState(state);
           const finalized = await finalizeRolloutRelease(state, "abandoned", githubClient, { handlers });
@@ -502,7 +502,7 @@ export async function applyGithubActionsCycle(
           });
           await githubClient.postComment(
             state.issueNumber!,
-            `🛑 Aborted by @${action.username}. Treatment set to 0% and rollout halted.`
+            `🛑 Aborted by @${action.username}. New version set to 0% and rollout halted.`
           );
           saveState(state);
           await triggerPostKillEvidence(state, githubClient);
@@ -796,10 +796,10 @@ export async function executeBrakeCycle(
       if (githubClient && latestState.issueNumber) {
         const msg = isAutopilot
           ? [
-            `🛑 **Autopilot Auto-Killed** (treatment set to **0%**, control gets 100%)`,
-            `Evidence: Treatment errors ${(trtErrRate * 100).toFixed(1)}% (${data.treatment.errors}/${data.treatment.exposed}) vs Control ${(ctrlErrRate * 100).toFixed(1)}% (${data.control.errors}/${data.control.exposed}) · ${confPct}% confidence · 2/2 consecutive breaches · Users protected: ${impact.usersProtected.toLocaleString("en-US")} (${impact.protectedPercentage.toFixed(1)}%).`,
+            `🛑 **Autopilot Auto-Stopped** (new version set to **0%**, current version gets 100%)`,
+            `Evidence: New version errors ${(trtErrRate * 100).toFixed(1)}% (${data.treatment.errors}/${data.treatment.exposed}) vs Current version ${(ctrlErrRate * 100).toFixed(1)}% (${data.control.errors}/${data.control.exposed}) · ${confPct}% sure · 2/2 consecutive safety checks · Users protected: ${impact.usersProtected.toLocaleString("en-US")} (${impact.protectedPercentage.toFixed(1)}%).`,
           ].join("\n")
-          : `🛑 Auto-killed by Nightwatch Brake (AUTO_KILL=true): treatment weight set to 0%. Reply \`/abandon\` to complete on control.`;
+          : `🛑 Auto-stopped by Nightwatch safety check (AUTO_KILL=true): new version set to 0%. Reply \`/abandon\` to complete on current version.`;
         await githubClient.postComment(latestState.issueNumber, msg);
       }
       await triggerPostKillEvidence(latestState, githubClient, data);
@@ -1115,7 +1115,7 @@ export async function executeAcceleratorCycle(
       if (githubClient && state.issueNumber) {
         await githubClient.postComment(
           state.issueNumber,
-          `🎉 **Autopilot Auto-Shipped** (100% to treatment via \`complete/\`; \`ship: auto\`)\nEvidence: ${evidenceStr}`
+          `🎉 **Autopilot Auto-Shipped** (100% to new version via \`complete/\`; \`ship: auto\`)\nEvidence: ${evidenceStr}`
         );
       }
       await finalizeRolloutRelease(state, "shipped", githubClient, { handlers: actionHandlers });

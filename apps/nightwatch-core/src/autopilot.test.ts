@@ -125,7 +125,7 @@ describe("Autopilot Mode (ROLLOUT_MODE=autopilot)", () => {
     });
     expect(plan).toContain("Autopilot Rollout Plan");
     expect(plan).toContain("Hold time:");
-    expect(plan).toContain("Kill rules:");
+    expect(plan).toContain("Safety rules:");
     expect(plan).toContain("ship: auto");
     expect(plan).toContain("/approve-plan");
   });
@@ -292,7 +292,7 @@ describe("Autopilot Mode (ROLLOUT_MODE=autopilot)", () => {
     expect(decision.type).toBe("KILL_TRIGGERED");
     expect(handlers.killExperiment).toHaveBeenCalledWith("env_key", 10, 1, 50);
     expect(loadState()?.status).toBe("killed");
-    expect(createdComments.some((c) => c.body.includes("Autopilot Auto-Killed"))).toBe(true);
+    expect(createdComments.some((c) => c.body.includes("Autopilot Auto-Stopped"))).toBe(true);
   });
 
   it("/pause stops autopilot advancement until /resume, and /abort halts treatment immediately", async () => {

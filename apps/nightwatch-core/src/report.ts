@@ -73,7 +73,7 @@ function formatFlagsmithResultsSection(officialResults: any): string[] {
       const pVal = typeof v?.p_value === "number" ? `, p=${v.p_value.toFixed(4)}` : "";
       return `${name}: ${val} (n=${v?.exposures ?? 0}${chance}${pVal})`;
     });
-    const ctrlPart = ctrl ? `control: ${ctrl.metric_value ?? ctrl.value ?? "n/a"} (n=${ctrl.exposures ?? 0})` : "";
+    const ctrlPart = ctrl ? `current version: ${ctrl.metric_value ?? ctrl.value ?? "n/a"} (n=${ctrl.exposures ?? 0})` : "";
     lines.push(`- **${metricName}**: ${[ctrlPart, ...varParts].filter(Boolean).join(" | ")}`);
   }
   return lines;
@@ -108,13 +108,16 @@ export function renderReleaseReport(params: {
       : "100.0";
   const errPrevented = state.estimatedErrorsPrevented ?? 0;
 
+  const outcomeLabel = outcome === "killed" ? "STOPPED" : outcome.toUpperCase();
+  const outcomeLower = outcome === "killed" ? "stopped" : outcome;
+
   let summaryLine = "";
   if (outcome === "shipped") {
-    summaryLine = `**Summary:** Shipped \`${state.featureName}\` cleanly to 100% of users at Step ${state.currentStep}/${totalSteps} (New errors ${fmtPct(trtErr, trtExposed)} vs Old ${fmtPct(ctrlErr, ctrlExposed)}; ${ctrlExposed + trtExposed} exposed users).`;
+    summaryLine = `**Summary:** Shipped \`${state.featureName}\` cleanly to 100% of users at Step ${state.currentStep}/${totalSteps} (New version errors ${fmtPct(trtErr, trtExposed)} vs Current version ${fmtPct(ctrlErr, ctrlExposed)}; ${ctrlExposed + trtExposed} exposed users).`;
   } else if (outcome === "killed") {
-    summaryLine = `**Summary:** Killed \`${state.featureName}\` at Step ${state.currentStep}/${totalSteps} — protected **${usersProtected.toLocaleString("en-US")}** users (${protectedPct}% never saw the bug, ~**${errPrevented}** errors prevented).`;
+    summaryLine = `**Summary:** Stopped \`${state.featureName}\` at Step ${state.currentStep}/${totalSteps} — protected **${usersProtected.toLocaleString("en-US")}** users (${protectedPct}% never saw the bug, ~**${errPrevented}** errors prevented).`;
   } else {
-    summaryLine = `**Summary:** Abandoned \`${state.featureName}\` at Step ${state.currentStep}/${totalSteps} and reverted 100% of users to control.`;
+    summaryLine = `**Summary:** Abandoned \`${state.featureName}\` at Step ${state.currentStep}/${totalSteps} and reverted 100% of users to current version.`;
   }
 
   const timelineEntries = state.timeline || [];
@@ -127,11 +130,11 @@ export function renderReleaseReport(params: {
       : ["- No timeline events recorded."];
 
   const sections: string[] = [
-    `## 📋 Nightwatch Release Report — \`${state.featureName}\` (${outcome.toUpperCase()})`,
+    `## 📋 Nightwatch Release Report — \`${state.featureName}\` (${outcomeLabel})`,
     "",
     summaryLine,
     "",
-    `- **Feature / Experiment:** \`${state.featureName}\` (#${state.experimentId}) · mode: \`${state.rolloutMode ?? "guarded"}\` · outcome: **${outcome}**`,
+    `- **Feature / Experiment:** \`${state.featureName}\` (#${state.experimentId}) · mode: \`${state.rolloutMode ?? "guarded"}\` · outcome: **${outcomeLower}**`,
     `- **GitHub Issue:** ${state.issueUrl || "N/A"}`,
     `- **Started:** \`${state.startedAt}\` · **Ended:** \`${generatedIso}\``,
     "",
@@ -139,14 +142,14 @@ export function renderReleaseReport(params: {
     ...timelineLines,
     "",
     "### Measured Numbers",
-    "| Metric | Old (control) | New (treatment) |",
+    "| Metric | Current version | New version |",
     "|---|---|---|",
     `| Exposed users | ${ctrlExposed} | ${trtExposed} |`,
     `| Guardrail errors | ${ctrlErr} (${fmtPct(ctrlErr, ctrlExposed)}) | ${trtErr} (${fmtPct(trtErr, trtExposed)}) |`,
     `| Success checkouts | ${ctrlChk} (${fmtPct(ctrlChk, ctrlExposed)}) | ${trtChk} (${fmtPct(trtChk, trtExposed)}) |`,
     "",
     `- **Users protected:** ${usersProtected.toLocaleString("en-US")} (${protectedPct}%) · **Est. errors prevented:** ~${errPrevented}`,
-    `- **Time to detect:** ${fmtDurationSec(state.timeToDetectMs)} · **Time to kill:** ${fmtDurationSec(state.timeToKillMs)} · **Live cutoff (users):** ${fmtDurationSec(state.killPropagationMs)}`,
+    `- **Time to detect:** ${fmtDurationSec(state.timeToDetectMs)} · **Time to stop:** ${fmtDurationSec(state.timeToKillMs)} · **Live cutoff (users):** ${fmtDurationSec(state.killPropagationMs)}`,
   ];
 
   if (outcome === "killed" && state.evidence?.markdown) {

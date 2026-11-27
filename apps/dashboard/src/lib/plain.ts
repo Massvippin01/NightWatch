@@ -1,0 +1,389 @@
+export interface PlainRolloutSummary {
+  id: string;
+  featureName: string;
+  experimentId: number;
+  status: string;
+  currentStep: number;
+  steps?: number[];
+  rolloutPercentage: number;
+  holdMinutes?: number;
+  startedAt?: string;
+  stepStartedAt?: string;
+  health: "healthy" | "kill_proposed" | "killed" | "paused" | "waiting" | "completed";
+  rolloutMode?: "guarded" | "autopilot";
+  planApproved?: boolean;
+  shipMode?: "auto" | "ask";
+  pendingDecision?: "approve_step" | "approve_plan" | "kill_proposed" | "ship" | "resume";
+  decisionCommentId?: number;
+  decisionCommentUrl?: string;
+  pauseReason?: string;
+  usersProtected: number;
+  protectedPercentage: number;
+  estimatedErrorsPrevented: number;
+  humanActionsCount?: number;
+  issueUrl?: string;
+  updatedAt: string;
+}
+
+export interface PlainEvidenceData {
+  generatedAt: string;
+  totalErrors: number;
+  topErrors: Array<{ message: string; count: number; sharePct: number }>;
+  topCodeLocation: {
+    location: string;
+    count: number;
+    sharePct: number;
+    sourceLine?: string;
+  } | null;
+  cohorts: Array<{ cohort: string; count: number; sharePct: number }>;
+  cohortSummary: string;
+  oldErrorRatePct: number;
+  oldErrors: number;
+  oldExposed: number;
+  newErrorRatePct: number;
+  newErrors: number;
+  newExposed: number;
+  lastStepNumber: number;
+  lastStepPercentage: number;
+  firstErrorAt: string | null;
+  errorOnsetSummary: string;
+  markdown: string;
+}
+
+export interface PlainTimelineItem {
+  timestamp: string;
+  actor: string;
+  source: string;
+  action: string;
+  details?: string;
+}
+
+export interface PlainRolloutDetail extends PlainRolloutSummary {
+  controlExposed: number;
+  controlErrors: number;
+  controlCheckouts: number;
+  treatmentExposed: number;
+  treatmentErrors: number;
+  treatmentCheckouts: number;
+  checkoutViews: number;
+  cohortBreakdown: { guestErrors: number; authenticatedErrors: number };
+  gateChecklist?: {
+    minExposed: boolean;
+    minErrors: boolean;
+    minRatio: boolean;
+    minConfidence: boolean;
+    consecutiveChecks: number;
+  };
+  timeToDetectMs?: number;
+  timeToKillMs?: number;
+  killPropagationMs?: number;
+  timeToDecisionMinutes?: number | null;
+  confidencePct?: number | null;
+  evidence?: PlainEvidenceData;
+  releaseReport?: string;
+  releaseReportPath?: string;
+  timeseries: Array<{
+    timestamp: string;
+    controlRate: number;
+    treatmentRate: number;
+    step: number;
+    event?: string;
+  }>;
+  timeline: PlainTimelineItem[];
+}
+
+export type PlainStatusLabel =
+  | "Waiting for approval"
+  | "Rolling out"
+  | "Healthy"
+  | "Stopped"
+  | "Shipped";
+
+export type SemanticTone = "amber" | "green" | "red";
+
+export function formatFeatureTitle(flagName: string): string {
+  return flagName
+    .split(/[_-]+/)
+    .filter(Boolean)
+    .map((part) => (/^v\d+$/i.test(part) ? part.toLowerCase() : part[0].toUpperCase() + part.slice(1)))
+    .join(" ");
+}
+
+export function deriveStatusDisplay(r: Pick<PlainRolloutSummary, "status" | "health" | "currentStep" | "pendingDecision">): {
+  label: PlainStatusLabel;
+  tone: SemanticTone;
+} {
+  if (r.status === "killed" || r.health === "killed") {
+    return { label: "Stopped", tone: "red" };
+  }
+  if (r.status === "completed" || r.health === "completed") {
+    return { label: "Shipped", tone: "green" };
+  }
+  if (
+    r.status === "waiting" ||
+    r.status === "paused" ||
+    r.health === "waiting" ||
+    r.health === "paused" ||
+    r.health === "kill_proposed" ||
+    Boolean(r.pendingDecision)
+  ) {
+    return { label: "Waiting for approval", tone: "amber" };
+  }
+  if (r.currentStep >= 3) {
+    return { label: "Healthy", tone: "green" };
+  }
+  return { label: "Rolling out", tone: "green" };
+}
+
+export function needsHumanApproval(r: Pick<PlainRolloutSummary, "status" | "health" | "pendingDecision" | "issueUrl">): boolean {
+  if (!r.issueUrl) return false;
+  if (r.status === "completed" || r.status === "killed") return false;
+  return Boolean(r.pendingDecision || r.status === "waiting" || r.status === "paused" || r.health === "kill_proposed");
+}
+
+export function stepTreatmentShare(rolloutPercentage: number, currentStep: number): number {
+  if (currentStep === 0) return 0;
+  if (rolloutPercentage > 0) return Math.round(rolloutPercentage / 2);
+  if (currentStep === 1) return 5;
+  if (currentStep === 2) return 25;
+  return 50;
+}
+
+export function buildStatusSentence(r: PlainRolloutSummary): string {
+  if (r.status === "killed" || r.health === "killed") {
+    return "Stopped automatically after catching errors — rolled back to 0%.";
+  }
+  if (r.status === "completed" || r.health === "completed") {
+    return "Shipped cleanly to 100% of users.";
+  }
+  if (r.health === "kill_proposed" || r.pendingDecision === "kill_proposed") {
+    return "Problem found in the new version — waiting for your approval to stop.";
+  }
+  if (r.pendingDecision === "approve_plan" || (r.status === "waiting" && r.rolloutMode === "autopilot")) {
+    return "Ready at 0% — waiting for your one-click plan approval in GitHub.";
+  }
+  if (r.status === "waiting" || r.pendingDecision === "approve_step") {
+    return "Holding at the current step — waiting for your approval to advance.";
+  }
+  if (r.pendingDecision === "ship") {
+    return "Healthy at Step 3 (50% of users) — ready to ship to 100%.";
+  }
+  if (r.status === "paused" || r.health === "paused") {
+    return "Paused safely for review — current version serves 100% of users.";
+  }
+
+  const share = stepTreatmentShare(r.rolloutPercentage, r.currentStep);
+  const holdMins = r.holdMinutes ?? 3;
+  if (r.stepStartedAt) {
+    const endMs = new Date(r.stepStartedAt).getTime() + holdMins * 60_000;
+    const remMs = endMs - Date.now();
+    if (Number.isFinite(remMs) && remMs > 0) {
+      const minsLeft = Math.max(1, Math.ceil(remMs / 60_000));
+      return `Live for ${share}% of users · healthy · next step in ${minsLeft} min`;
+    }
+  }
+  return `Live for ${share}% of users · healthy · safety checks passing`;
+}
+
+export function formatShortDuration(ms?: number | null): string {
+  if (ms === undefined || ms === null) return "—";
+  if (ms < 1000) return `${ms} ms`;
+  return `${(ms / 1000).toFixed(1)} s`;
+}
+
+export function formatShortTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });
+}
+
+export function shortenLocation(loc: string): string {
+  const parts = loc.split("/");
+  return parts[parts.length - 1] || loc;
+}
+
+export function shortenErrorPhrase(msg: string): string {
+  const reading = msg.match(/reading ['"`]([^'"`]+)['"`]/i);
+  if (reading?.[1] && /undefined/i.test(msg)) {
+    return `'${reading[1]} undefined'`;
+  }
+  const clean = msg.trim();
+  return clean.length > 48 ? `'${clean.slice(0, 45)}...'` : `'${clean}'`;
+}
+
+export function formatCauseOneLiner(ev?: PlainEvidenceData): string | null {
+  if (!ev) return null;
+  const parts: string[] = [];
+  if (ev.topCodeLocation?.location) {
+    parts.push(shortenLocation(ev.topCodeLocation.location));
+  }
+  if (ev.cohorts.length > 0) {
+    const top = ev.cohorts[0];
+    parts.push(top.sharePct === 100 ? `only ${top.cohort}` : `${top.sharePct}% ${top.cohort}`);
+  }
+  if (ev.topErrors.length > 0) {
+    parts.push(shortenErrorPhrase(ev.topErrors[0].message));
+  }
+  if (parts.length === 0) return null;
+  return `Cause: ${parts.join(" · ")}`;
+}
+
+export interface StoryStep {
+  id: string;
+  time: string;
+  sentence: string;
+  tone: SemanticTone;
+}
+
+export function buildStoryTimeline(rollout: PlainRolloutDetail): StoryStep[] {
+  const steps: StoryStep[] = [];
+  const raw = rollout.timeline || [];
+
+  for (let i = 0; i < raw.length; i++) {
+    const ev = raw[i];
+    const time = formatShortTime(ev.timestamp);
+    const act = ev.action;
+
+    if (act === "start") {
+      const fromPr = ev.actor === "nightwatch-autostart" || (ev.details || "").includes("PR");
+      steps.push({
+        id: `${i}-start`,
+        time,
+        sentence: fromPr
+          ? `Merged code opened release at 0% (Current version safe)`
+          : `Release created at 0% — waiting for approval`,
+        tone: "amber",
+      });
+      continue;
+    }
+
+    if (act.startsWith("approve_plan")) {
+      steps.push({
+        id: `${i}-plan`,
+        time,
+        sentence: `Approved by @${ev.actor} — rolled out to 5% of users`,
+        tone: "green",
+      });
+      continue;
+    }
+
+    if (act.startsWith("approve:step") || act.startsWith("auto_advance:step")) {
+      const stepMatch = act.match(/step(\d+)/);
+      const stepNum = stepMatch ? parseInt(stepMatch[1], 10) : rollout.currentStep;
+      const share = stepNum === 1 ? 5 : stepNum === 2 ? 25 : stepNum === 3 ? 50 : 100;
+      steps.push({
+        id: `${i}-adv`,
+        time,
+        sentence:
+          ev.source === "github"
+            ? `Approved by @${ev.actor} — rolled out to ${share}% of users`
+            : `Passed hold window cleanly — rolled out to ${share}% of users`,
+        tone: "green",
+      });
+      continue;
+    }
+
+    if (act === "auto_kill" || act === "kill_triggered") {
+      const ctrlPct =
+        rollout.controlExposed > 0
+          ? `${((rollout.controlErrors / rollout.controlExposed) * 100).toFixed(1)}%`
+          : "0%";
+      const newPct =
+        rollout.treatmentExposed > 0
+          ? `${((rollout.treatmentErrors / rollout.treatmentExposed) * 100).toFixed(1)}%`
+          : "high";
+      steps.push({
+        id: `${i}-problem`,
+        time,
+        sentence: `Problem found — new version hit ${newPct} errors vs ${ctrlPct} on current version`,
+        tone: "red",
+      });
+      steps.push({
+        id: `${i}-autostop`,
+        time,
+        sentence: `Stopped automatically — rolled back to 0%`,
+        tone: "red",
+      });
+      continue;
+    }
+
+    if (act === "kill" || act === "abort") {
+      steps.push({
+        id: `${i}-stop`,
+        time,
+        sentence: `Stopped by @${ev.actor} — rolled back to 0%`,
+        tone: "red",
+      });
+      continue;
+    }
+
+    if (act === "kill_verified_live") {
+      const cutoff = rollout.killPropagationMs ? formatShortDuration(rollout.killPropagationMs) : "under 2s";
+      steps.push({
+        id: `${i}-cutoff`,
+        time,
+        sentence: `Verified live traffic back on current version in ${cutoff}`,
+        tone: "red",
+      });
+      continue;
+    }
+
+    if (act === "pause") {
+      steps.push({
+        id: `${i}-pause`,
+        time,
+        sentence:
+          ev.source === "github" || ev.source === "cli"
+            ? `Paused by @${ev.actor}`
+            : `Paused safely — errors rose across both versions`,
+        tone: "amber",
+      });
+      continue;
+    }
+
+    if (act === "resume") {
+      steps.push({
+        id: `${i}-resume`,
+        time,
+        sentence: `Resumed by @${ev.actor}`,
+        tone: "green",
+      });
+      continue;
+    }
+
+    if (act === "ship" || act === "auto_ship") {
+      steps.push({
+        id: `${i}-ship`,
+        time,
+        sentence:
+          ev.source === "github"
+            ? `Shipped to 100% of users by @${ev.actor}`
+            : `Safety checks passed — shipped to 100% of users`,
+        tone: "green",
+      });
+      continue;
+    }
+
+    if (act === "abandon") {
+      steps.push({
+        id: `${i}-abandon`,
+        time,
+        sentence: `Reverted 100% of users to current version by @${ev.actor}`,
+        tone: "amber",
+      });
+      continue;
+    }
+  }
+
+  const cause = formatCauseOneLiner(rollout.evidence);
+  if (cause) {
+    steps.push({
+      id: "evidence-cause",
+      time: formatShortTime(rollout.evidence!.generatedAt),
+      sentence: cause,
+      tone: "red",
+    });
+  }
+
+  return steps;
+}

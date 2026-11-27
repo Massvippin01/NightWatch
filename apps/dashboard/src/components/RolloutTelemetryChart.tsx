@@ -24,7 +24,7 @@ export interface TimeseriesPoint {
 
 interface ChartDatum {
   time: string;
-  oldPct: number;
+  currentPct: number;
   newPct: number;
   step: number;
   event?: string;
@@ -33,39 +33,27 @@ interface ChartDatum {
 function CustomTooltip({ active, payload, label }: any) {
   if (!active || !payload || !payload.length) return null;
   const row: ChartDatum = payload[0]?.payload;
-  const delta = row ? Math.round((row.newPct - row.oldPct) * 10) / 10 : 0;
 
   return (
-    <div className="rounded-lg border border-slate-700 bg-[#0b101b]/95 px-3.5 py-2.5 shadow-xl text-xs space-y-1.5 backdrop-blur">
-      <div className="flex items-center justify-between gap-4 border-b border-slate-800 pb-1">
-        <span className="font-mono font-semibold text-slate-200">{label}</span>
-        <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-[10px]">
-          Step {row?.step ?? 0}
-        </span>
+    <div className="rounded-xl border border-zinc-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 shadow-lg text-xs space-y-1.5">
+      <div className="flex items-center justify-between gap-4 border-b border-zinc-100 dark:border-slate-800 pb-1">
+        <span className="font-semibold text-zinc-900 dark:text-slate-100 tabular-nums">{label}</span>
+        <span className="text-zinc-500 dark:text-slate-400">Step {row?.step ?? 0}</span>
       </div>
       <div className="flex items-center justify-between gap-6">
-        <span className="flex items-center gap-1.5 text-sky-300">
-          <span className="h-2 w-2 rounded-full bg-sky-400" />
-          Old (Control)
+        <span className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
+          <span className="h-2 w-2 rounded-full bg-emerald-500" />
+          Current version
         </span>
-        <span className="font-mono font-bold text-slate-100">{row?.oldPct}%</span>
+        <span className="font-semibold text-zinc-900 dark:text-slate-100 tabular-nums">{row?.currentPct}%</span>
       </div>
       <div className="flex items-center justify-between gap-6">
-        <span className="flex items-center gap-1.5 text-rose-300">
-          <span className="h-2 w-2 rounded-full bg-rose-500" />
-          New (Treatment)
+        <span className="flex items-center gap-1.5 text-red-700 dark:text-red-300">
+          <span className="h-2 w-2 rounded-full bg-red-500" />
+          New version
         </span>
-        <span className="font-mono font-bold text-slate-100">{row?.newPct}%</span>
+        <span className="font-semibold text-zinc-900 dark:text-slate-100 tabular-nums">{row?.newPct}%</span>
       </div>
-      <div className="flex items-center justify-between gap-6 pt-1 border-t border-slate-800/80 text-slate-400">
-        <span>Spread</span>
-        <span className={`font-mono font-semibold ${delta > 0 ? "text-rose-300" : "text-emerald-300"}`}>
-          {delta > 0 ? `+${delta}%` : `${delta}%`}
-        </span>
-      </div>
-      {row?.event && (
-        <div className="pt-1 text-[11px] font-mono text-amber-300">{row.event}</div>
-      )}
     </div>
   );
 }
@@ -74,8 +62,12 @@ export function RolloutTelemetryChart({ timeseries }: { timeseries: TimeseriesPo
   const [windowMode, setWindowMode] = useState<"all" | "recent">("all");
 
   const mapped: ChartDatum[] = timeseries.map((pt) => ({
-    time: new Date(pt.timestamp).toLocaleTimeString("en-US", { hour12: false }),
-    oldPct: Math.round(pt.controlRate * 1000) / 10,
+    time: new Date(pt.timestamp).toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    }),
+    currentPct: Math.round(pt.controlRate * 1000) / 10,
     newPct: Math.round(pt.treatmentRate * 1000) / 10,
     step: pt.step,
     event: pt.event,
@@ -87,40 +79,44 @@ export function RolloutTelemetryChart({ timeseries }: { timeseries: TimeseriesPo
   let prevStep = -1;
   for (const pt of chartData) {
     if (pt.step !== prevStep && pt.step > 0) {
-      stepMarkers.push({ time: pt.time, label: `Step ${pt.step}`, color: "#38bdf8" });
+      stepMarkers.push({ time: pt.time, label: `Step ${pt.step}`, color: "#10b981" });
       prevStep = pt.step;
     }
     if (pt.event === "KILL_PROPOSED" || pt.event === "KILL_TRIGGERED") {
-      stepMarkers.push({ time: pt.time, label: "KILL", color: "#f43f5e" });
-    } else if (pt.event === "PAUSE_NOT_YOUR_FAULT") {
-      stepMarkers.push({ time: pt.time, label: "OUTAGE PAUSE", color: "#38bdf8" });
-    } else if (pt.event === "PAUSE_SRM_ALARM" || pt.event === "PAUSE_CHECKOUT_DROP") {
-      stepMarkers.push({ time: pt.time, label: "PAUSED", color: "#f59e0b" });
+      stepMarkers.push({ time: pt.time, label: "Stopped", color: "#ef4444" });
+    } else if (
+      pt.event === "PAUSE_NOT_YOUR_FAULT" ||
+      pt.event === "PAUSE_SRM_ALARM" ||
+      pt.event === "PAUSE_CHECKOUT_DROP"
+    ) {
+      stepMarkers.push({ time: pt.time, label: "Paused", color: "#f59e0b" });
     }
   }
 
   return (
-    <Card className="lg:col-span-2">
+    <Card>
       <CardHeader>
-        <div className="flex flex-wrap items-center gap-3">
-          <CardTitle>Error Rate Signal: Old (Control) vs New (Treatment)</CardTitle>
-          <div className="flex items-center gap-3 text-xs text-slate-400">
+        <div className="flex flex-wrap items-center gap-4">
+          <CardTitle>Error rate: Current version vs New version</CardTitle>
+          <div className="flex items-center gap-4 text-xs text-zinc-600 dark:text-slate-400">
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-sky-400" />
-              Control
+              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+              Current version
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-rose-500" />
-              Treatment
+              <span className="h-2.5 w-2.5 rounded-full bg-red-500" />
+              New version
             </span>
           </div>
         </div>
-        <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-xs">
+        <div className="inline-flex rounded-lg border border-zinc-200 dark:border-slate-800 bg-zinc-100 dark:bg-slate-900 p-0.5 text-xs">
           <button
             type="button"
             onClick={() => setWindowMode("all")}
             className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-              windowMode === "all" ? "bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200"
+              windowMode === "all"
+                ? "bg-white dark:bg-slate-800 text-zinc-950 dark:text-white shadow-sm"
+                : "text-zinc-600 dark:text-slate-400 hover:text-zinc-950 dark:hover:text-white"
             }`}
           >
             All ({mapped.length})
@@ -129,7 +125,9 @@ export function RolloutTelemetryChart({ timeseries }: { timeseries: TimeseriesPo
             type="button"
             onClick={() => setWindowMode("recent")}
             className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-              windowMode === "recent" ? "bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200"
+              windowMode === "recent"
+                ? "bg-white dark:bg-slate-800 text-zinc-950 dark:text-white shadow-sm"
+                : "text-zinc-600 dark:text-slate-400 hover:text-zinc-950 dark:hover:text-white"
             }`}
           >
             Last 20
@@ -138,29 +136,32 @@ export function RolloutTelemetryChart({ timeseries }: { timeseries: TimeseriesPo
       </CardHeader>
       <CardContent>
         {chartData.length === 0 ? (
-          <div className="h-80 flex flex-col items-center justify-center text-center border border-dashed border-slate-800 rounded-lg bg-slate-950/50">
-            <p className="text-sm font-medium text-slate-300">Waiting for telemetry samples</p>
-            <p className="text-xs text-slate-500 mt-1">
-              The 30s SQL brake plots error rates automatically once checkout exposures arrive.
-            </p>
+          <div className="h-60 flex items-center justify-center rounded-xl border border-dashed border-zinc-200 dark:border-slate-800 text-sm text-zinc-500 dark:text-slate-400">
+            Waiting for live error data from your app...
           </div>
         ) : (
-          <div className="h-80 w-full">
+          <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={chartData} margin={{ top: 18, right: 20, left: 0, bottom: 8 }}>
+              <ComposedChart data={chartData} margin={{ top: 18, right: 36, left: -12, bottom: 4 }}>
                 <defs>
-                  <linearGradient id="treatmentSpikeGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.32} />
-                    <stop offset="95%" stopColor="#f43f5e" stopOpacity={0.0} />
+                  <linearGradient id="nwNewErrGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#ef4444" stopOpacity={0.22} />
+                    <stop offset="95%" stopColor="#ef4444" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
-                <XAxis dataKey="time" stroke="#64748b" tick={{ fontSize: 11, fill: "#94a3b8" }} />
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
+                <XAxis
+                  dataKey="time"
+                  tick={{ fill: "#71717a", fontSize: 11 }}
+                  axisLine={{ stroke: "rgba(148,163,184,0.3)" }}
+                  tickLine={false}
+                />
                 <YAxis
-                  stroke="#64748b"
-                  tick={{ fontSize: 11, fill: "#94a3b8" }}
                   tickFormatter={(v) => `${v}%`}
-                  width={44}
+                  tick={{ fill: "#71717a", fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                  domain={[0, "auto"]}
                 />
                 <Tooltip content={<CustomTooltip />} />
                 {stepMarkers.map((m, idx) => (
@@ -169,34 +170,31 @@ export function RolloutTelemetryChart({ timeseries }: { timeseries: TimeseriesPo
                     x={m.time}
                     stroke={m.color}
                     strokeDasharray="4 4"
-                    strokeWidth={1.75}
                     label={{
                       value: m.label,
-                      fill: m.color,
                       position: "top",
+                      fill: m.color,
                       fontSize: 11,
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   />
                 ))}
+                <Line
+                  type="monotone"
+                  dataKey="currentPct"
+                  name="Current version"
+                  stroke="#10b981"
+                  strokeWidth={2}
+                  dot={false}
+                />
                 <Area
                   type="monotone"
                   dataKey="newPct"
-                  stroke="#f43f5e"
-                  strokeWidth={2.75}
-                  fill="url(#treatmentSpikeGrad)"
-                  dot={{ r: 2.5, fill: "#f43f5e", strokeWidth: 0 }}
-                  activeDot={{ r: 5 }}
-                  isAnimationActive={false}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="oldPct"
-                  stroke="#38bdf8"
+                  name="New version"
+                  stroke="#ef4444"
                   strokeWidth={2.5}
+                  fill="url(#nwNewErrGrad)"
                   dot={false}
-                  activeDot={{ r: 4, fill: "#38bdf8" }}
-                  isAnimationActive={false}
                 />
               </ComposedChart>
             </ResponsiveContainer>

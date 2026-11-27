@@ -402,7 +402,7 @@ export function buildEvidenceReport(params: {
   const stepStartMs = new Date(stepStartedAt).getTime();
   const errorOnsetSummary =
     firstErrorAt && Number.isFinite(stepStartMs)
-      ? `${formatOffsetDuration(earliestErrorMs! - stepStartMs)} relative to Step ${stepNumber} (${Math.round(rolloutPercentage / 2)}% treatment)`
+      ? `${formatOffsetDuration(earliestErrorMs! - stepStartMs)} relative to Step ${stepNumber} (${Math.round(rolloutPercentage / 2)}% new version)`
       : `Unavailable (Step ${stepNumber})`;
 
   const reportWithoutMarkdown: Omit<EvidenceReport, "markdown"> = {
@@ -455,7 +455,7 @@ export function formatEvidenceMarkdown(report: Omit<EvidenceReport, "markdown">)
     `- **Top error messages (new version):**\n${topErrLines}`,
     `- **Most common code location:** ${codeLocLine}`,
     `- **Cohort breakdown (event traits):** ${report.cohortSummary}`,
-    `- **Error rate (old vs new):** Old (control) **${report.oldErrorRatePct}%** (${report.oldErrors}/${report.oldExposed}) vs New (treatment) **${report.newErrorRatePct}%** (${report.newErrors}/${report.newExposed})`,
+    `- **Error rate (current vs new version):** Current version **${report.oldErrorRatePct}%** (${report.oldErrors}/${report.oldExposed}) vs New version **${report.newErrorRatePct}%** (${report.newErrors}/${report.newExposed})`,
     `- **Error onset vs last ramp step:** ${report.errorOnsetSummary}`,
   ].join("\n");
 }

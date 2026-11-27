@@ -2,7 +2,6 @@
 
 import React, { useState } from "react";
 import { FileText, Copy, Check } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "./ui/primitives";
 
 export function ReleaseReportCard({
   rolloutId,
@@ -27,52 +26,43 @@ export function ReleaseReportCard({
       await navigator.clipboard.writeText(report);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Clipboard unavailable
-    }
+    } catch {}
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <FileText className="h-4 w-4 text-emerald-400" />
-          <span>Release Report</span>
-        </CardTitle>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white">
+          <FileText className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+          <span>Full release report</span>
+        </div>
         <div className="flex items-center gap-2">
-          {displayPath && reportHref ? (
+          {displayPath && reportHref && (
             <a
               href={reportHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/25 underline-offset-2 hover:underline transition-colors"
+              className="text-xs px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/30 transition-colors"
             >
-              {displayPath}
+              <code>{displayPath}</code>
             </a>
-          ) : (
-            displayPath && (
-              <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/25">
-                {displayPath}
-              </span>
-            )
           )}
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
+            className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-zinc-50 dark:hover:bg-slate-800 text-zinc-700 dark:text-slate-200 transition-colors"
           >
-            {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-            {copied ? "Copied" : "Copy"}
+            {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+            {copied ? "Copied" : "Copy markdown"}
           </button>
         </div>
-      </CardHeader>
-      <CardContent>
-        <div className="rounded-lg border border-slate-800 bg-slate-950/90 p-4 overflow-x-auto">
-          <pre className="whitespace-pre-wrap text-xs sm:text-sm text-slate-200 font-mono leading-relaxed">
-            {report}
-          </pre>
-        </div>
-      </CardContent>
-    </Card>
+      </div>
+
+      <div className="rounded-xl border border-zinc-200 dark:border-slate-800 bg-zinc-50 dark:bg-slate-950/80 p-4 overflow-x-auto">
+        <pre className="whitespace-pre-wrap text-xs text-zinc-800 dark:text-slate-200 leading-relaxed">
+          {report}
+        </pre>
+      </div>
+    </div>
   );
 }

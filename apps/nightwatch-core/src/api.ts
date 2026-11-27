@@ -1,5 +1,6 @@
 import * as http from "node:http";
 import { loadState, RolloutState } from "./state.js";
+import { evaluateBrakeRules, getDefaultRulesConfig } from "./rules.js";
 
 export interface RolloutSummary {
   id: string;
@@ -7,16 +8,50 @@ export interface RolloutSummary {
   experimentId: number;
   status: RolloutState["status"];
   currentStep: number;
+  steps: number[];
   rolloutPercentage: number;
+  holdMinutes: number;
+  startedAt: string;
+  stepStartedAt: string;
   health: "healthy" | "kill_proposed" | "killed" | "paused" | "waiting" | "completed";
   rolloutMode?: "guarded" | "autopilot";
   planApproved?: boolean;
   shipMode?: "auto" | "ask";
+  pendingDecision?: RolloutState["pendingDecision"];
+  decisionCommentId?: number;
+  decisionCommentUrl?: string;
+  pauseReason?: string;
   usersProtected: number;
   protectedPercentage: number;
   estimatedErrorsPrevented: number;
+  humanActionsCount: number;
   issueUrl?: string;
   updatedAt: string;
+}
+
+function countHumanActions(state: RolloutState): number {
+  const entries = state.timeline ?? [];
+  return entries.filter((e) => e.source === "github" && !e.actor.startsWith("nightwatch")).length;
+}
+
+function computeConfidencePct(state: RolloutState): number | null {
+  const ctrlExp = state.controlExposed ?? 0;
+  const ctrlErr = state.controlErrors ?? 0;
+  const trtExp = state.treatmentExposed ?? 0;
+  const trtErr = state.treatmentErrors ?? 0;
+  if (ctrlExp < 2 || trtExp < 2 || trtErr === 0) return null;
+  const decision = evaluateBrakeRules(
+    {
+      control: { exposed: ctrlExp, errors: ctrlErr, checkouts: state.controlCheckouts ?? 0 },
+      treatment: { exposed: trtExp, errors: trtErr, checkouts: state.treatmentCheckouts ?? 0 },
+      checkoutViews: state.checkoutViews ?? ctrlExp + trtExp,
+      windows: [],
+      consecutiveKillBreaches: state.consecutiveKillBreaches ?? 0,
+    },
+    getDefaultRulesConfig()
+  );
+  const chance = decision.details?.chanceControlBeatsTreatmentOnError;
+  return typeof chance === "number" ? Math.round(chance * 100) : null;
 }
 
 function deriveHealth(state: RolloutState): RolloutSummary["health"] {
@@ -31,6 +66,10 @@ function deriveHealth(state: RolloutState): RolloutSummary["health"] {
 }
 
 export function toRolloutSummary(state: RolloutState, overrideId?: string): RolloutSummary {
+  const decisionCommentUrl =
+    state.issueUrl && state.decisionCommentId
+      ? `${state.issueUrl}#issuecomment-${state.decisionCommentId}`
+      : state.issueUrl;
   return {
     id: overrideId ?? state.featureName,
     featureName: state.featureName,
@@ -40,11 +79,20 @@ export function toRolloutSummary(state: RolloutState, overrideId?: string): Roll
     shipMode: state.shipMode ?? "ask",
     status: state.status,
     currentStep: state.currentStep,
+    steps: state.steps ?? [10, 50, 100],
     rolloutPercentage: state.rolloutPercentage,
+    holdMinutes: state.holdMinutes ?? 3,
+    startedAt: state.startedAt,
+    stepStartedAt: state.stepStartedAt,
     health: deriveHealth(state),
+    pendingDecision: state.pendingDecision,
+    decisionCommentId: state.decisionCommentId,
+    decisionCommentUrl,
+    pauseReason: state.pauseReason,
     usersProtected: state.usersProtected ?? 0,
     protectedPercentage: state.protectedPercentage ?? 100,
     estimatedErrorsPrevented: state.estimatedErrorsPrevented ?? 0,
+    humanActionsCount: countHumanActions(state),
     issueUrl: state.issueUrl,
     updatedAt: state.updatedAt,
   };
@@ -160,6 +208,7 @@ export function createReadOnlyApiServer(): http.Server {
             timeToKillMs: target.timeToKillMs,
             killPropagationMs: target.killPropagationMs,
             timeToDecisionMinutes: target.timeToDecisionMinutes,
+            confidencePct: computeConfidencePct(target),
             evidence: target.evidence,
             releaseReport: target.releaseReport,
             releaseReportPath: target.releaseReportPath,

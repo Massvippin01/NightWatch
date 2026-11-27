@@ -1,0 +1,352 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  ExternalLink,
+  OctagonAlert,
+} from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle, RolloutRail, StatusPill } from "./ui/primitives";
+import { RolloutTelemetryChart } from "./RolloutTelemetryChart";
+import { EvidenceCard } from "./EvidenceCard";
+import { BrakeSafetyPanel } from "./BrakeSafetyPanel";
+import { ReleaseReportCard } from "./ReleaseReportCard";
+import {
+  buildStatusSentence,
+  buildStoryTimeline,
+  deriveStatusDisplay,
+  formatFeatureTitle,
+  formatShortDuration,
+  needsHumanApproval,
+  PlainRolloutDetail,
+} from "@/lib/plain";
+
+export function ReleaseDetailView({ id }: { id: string }) {
+  const [rollout, setRollout] = useState<PlainRolloutDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [showDetails, setShowDetails] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const res = await fetch(`/api/rollouts/${encodeURIComponent(id)}`, { cache: "no-store" });
+        const data = await res.json();
+        if (!active) return;
+        if (data.rollout) {
+          setRollout(data.rollout);
+          setError(null);
+        } else {
+          setError(data.error || "Release not found");
+        }
+      } catch (err: any) {
+        if (active) setError(err?.message || "Failed to load release");
+      }
+    };
+    load();
+    const timer = setInterval(load, 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [id]);
+
+  if (!rollout) {
+    return (
+      <div className="space-y-6">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-2 text-sm font-medium text-zinc-500 hover:text-zinc-900 dark:text-slate-400 dark:hover:text-white"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          All releases
+        </Link>
+        <Card>
+          <CardContent className="py-16 text-center text-zinc-600 dark:text-slate-300 text-base">
+            {error || "Loading release..."}
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  const badge = deriveStatusDisplay(rollout);
+  const statusSentence = buildStatusSentence(rollout);
+  const waitingApproval = needsHumanApproval(rollout);
+  const storySteps = buildStoryTimeline(rollout);
+
+  const humanActions =
+    rollout.humanActionsCount ??
+    (rollout.timeline || []).filter((e) => e.source === "github" && !e.actor.startsWith("nightwatch")).length;
+
+  const ctrlErrPct =
+    rollout.controlExposed > 0
+      ? `${((rollout.controlErrors / rollout.controlExposed) * 100).toFixed(1)}%`
+      : "0.0%";
+  const newErrPct =
+    rollout.treatmentExposed > 0
+      ? `${((rollout.treatmentErrors / rollout.treatmentExposed) * 100).toFixed(1)}%`
+      : "0.0%";
+  const ctrlChkPct =
+    rollout.controlExposed > 0
+      ? `${((rollout.controlCheckouts / rollout.controlExposed) * 100).toFixed(1)}%`
+      : "0.0%";
+  const newChkPct =
+    rollout.treatmentExposed > 0
+      ? `${((rollout.treatmentCheckouts / rollout.treatmentExposed) * 100).toFixed(1)}%`
+      : "0.0%";
+
+  return (
+    <div className="space-y-8">
+      {/* Header & Primary Action */}
+      <div className="space-y-4">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-zinc-500 hover:text-zinc-900 dark:text-slate-400 dark:hover:text-white transition-colors"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          All releases
+        </Link>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-zinc-950 dark:text-white">
+                {formatFeatureTitle(rollout.featureName)}
+              </h1>
+              <StatusPill label={badge.label} tone={badge.tone} />
+            </div>
+            <p className="text-base sm:text-lg text-zinc-700 dark:text-slate-300">
+              {statusSentence}
+            </p>
+            <RolloutRail currentStep={rollout.currentStep} status={rollout.status} />
+          </div>
+
+          <div className="shrink-0">
+            {waitingApproval ? (
+              <a
+                href={rollout.decisionCommentUrl || rollout.issueUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-sm sm:text-base font-semibold transition-colors shadow-sm"
+              >
+                Waiting for your approval → Approve in GitHub
+                <ExternalLink className="h-4 w-4" />
+              </a>
+            ) : (
+              rollout.issueUrl && (
+                <a
+                  href={rollout.issueUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-zinc-50 dark:hover:bg-slate-800 text-zinc-800 dark:text-slate-100 text-sm font-medium transition-colors"
+                >
+                  Open in GitHub
+                  <ExternalLink className="h-4 w-4" />
+                </a>
+              )
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 3 Big Numbers Above Timeline */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <Card>
+          <CardContent className="p-6">
+            <div className="text-sm font-medium text-zinc-500 dark:text-slate-400">
+              Time to detect
+            </div>
+            <div className="mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-zinc-950 dark:text-white tabular-nums">
+              {formatShortDuration(rollout.timeToDetectMs)}
+            </div>
+            <div className="mt-1 text-xs sm:text-sm text-zinc-500 dark:text-slate-400">
+              From problem start to stop signal
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="p-6">
+            <div className="text-sm font-medium text-zinc-500 dark:text-slate-400">
+              Users protected
+            </div>
+            <div className="mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-emerald-700 dark:text-emerald-400 tabular-nums">
+              {(rollout.usersProtected ?? 0).toLocaleString("en-US")}
+            </div>
+            <div className="mt-1 text-xs sm:text-sm text-zinc-500 dark:text-slate-400">
+              {rollout.status === "completed"
+                ? "Protected during gradual steps"
+                : `${rollout.protectedPercentage.toFixed(1)}% kept on current version`}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="p-6">
+            <div className="text-sm font-medium text-zinc-500 dark:text-slate-400">
+              Human actions
+            </div>
+            <div className="mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-zinc-950 dark:text-white tabular-nums">
+              {humanActions}
+            </div>
+            <div className="mt-1 text-xs sm:text-sm text-zinc-500 dark:text-slate-400">
+              {rollout.rolloutMode === "autopilot"
+                ? "One 👍 started full guarded rollout"
+                : "GitHub approvals & decisions"}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Main Element: Story Timeline */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">What happened</CardTitle>
+          <span className="text-xs sm:text-sm text-zinc-500 dark:text-slate-400">
+            Plain story from start to finish
+          </span>
+        </CardHeader>
+        <CardContent>
+          {storySteps.length === 0 ? (
+            <p className="text-sm text-zinc-500 dark:text-slate-400">
+              Waiting for the first rollout event...
+            </p>
+          ) : (
+            <ol className="relative space-y-5 before:absolute before:left-[11px] before:top-2 before:bottom-2 before:w-px before:bg-zinc-200 dark:before:bg-slate-800">
+              {storySteps.map((step) => {
+                const iconEl =
+                  step.tone === "red" ? (
+                    <OctagonAlert className="h-6 w-6 text-red-600 dark:text-red-400 bg-white dark:bg-[#101622] rounded-full" />
+                  ) : step.tone === "amber" ? (
+                    <Clock className="h-6 w-6 text-amber-500 dark:text-amber-400 bg-white dark:bg-[#101622] rounded-full" />
+                  ) : (
+                    <CheckCircle2 className="h-6 w-6 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-[#101622] rounded-full" />
+                  );
+
+                return (
+                  <li key={step.id} className="relative flex items-start justify-between gap-4 pl-9">
+                    <span className="absolute left-0 top-0.5">{iconEl}</span>
+                    <span className="text-base text-zinc-900 dark:text-slate-100 leading-snug">
+                      {step.sentence}
+                    </span>
+                    <span className="text-xs sm:text-sm text-zinc-500 dark:text-slate-400 tabular-nums shrink-0 pt-0.5">
+                      {step.time}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Error-Rate Chart & Evidence Card */}
+      <div className="space-y-6">
+        <RolloutTelemetryChart timeseries={rollout.timeseries} />
+        <EvidenceCard evidence={rollout.evidence} />
+      </div>
+
+      {/* Collapsed Statistical & Safety-Check Details */}
+      <div className="border-t border-zinc-200 dark:border-slate-800 pt-4">
+        <button
+          type="button"
+          onClick={() => setShowDetails((v) => !v)}
+          aria-expanded={showDetails}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-zinc-200 dark:border-slate-800 bg-white dark:bg-[#101622] hover:bg-zinc-50 dark:hover:bg-slate-800 text-sm font-semibold text-zinc-800 dark:text-slate-200 transition-colors"
+        >
+          {showDetails ? (
+            <>
+              <ChevronUp className="h-4 w-4" />
+              Hide details
+            </>
+          ) : (
+            <>
+              <ChevronDown className="h-4 w-4" />
+              Show details
+            </>
+          )}
+        </button>
+
+        {showDetails && (
+          <div className="mt-5 space-y-6">
+            <Card>
+              <CardHeader>
+                <CardTitle>Version comparison</CardTitle>
+                {rollout.confidencePct !== undefined && rollout.confidencePct !== null && (
+                  <span className="text-xs sm:text-sm font-semibold text-zinc-700 dark:text-slate-200 px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-slate-800">
+                    {rollout.confidencePct}% sure
+                  </span>
+                )}
+              </CardHeader>
+              <CardContent className="space-y-6">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-zinc-200 dark:border-slate-800 text-zinc-500 dark:text-slate-400">
+                        <th className="pb-3 font-medium">Version</th>
+                        <th className="pb-3 font-medium text-right">Users seen</th>
+                        <th className="pb-3 font-medium text-right">Error rate</th>
+                        <th className="pb-3 font-medium text-right">Checkouts completed</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100 dark:divide-slate-800/80">
+                      <tr>
+                        <td className="py-3.5 font-medium text-emerald-700 dark:text-emerald-300">
+                          Current version
+                        </td>
+                        <td className="py-3.5 text-right tabular-nums text-zinc-900 dark:text-slate-100">
+                          {rollout.controlExposed.toLocaleString("en-US")}
+                        </td>
+                        <td className="py-3.5 text-right tabular-nums text-zinc-900 dark:text-slate-100">
+                          {ctrlErrPct} ({rollout.controlErrors})
+                        </td>
+                        <td className="py-3.5 text-right tabular-nums text-zinc-900 dark:text-slate-100">
+                          {ctrlChkPct} ({rollout.controlCheckouts})
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-3.5 font-medium text-red-700 dark:text-red-300">
+                          New version
+                        </td>
+                        <td className="py-3.5 text-right tabular-nums text-zinc-900 dark:text-slate-100">
+                          {rollout.treatmentExposed.toLocaleString("en-US")}
+                        </td>
+                        <td className="py-3.5 text-right tabular-nums font-semibold text-red-700 dark:text-red-300">
+                          {newErrPct} ({rollout.treatmentErrors})
+                        </td>
+                        <td className="py-3.5 text-right tabular-nums text-zinc-900 dark:text-slate-100">
+                          {newChkPct} ({rollout.treatmentCheckouts})
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <BrakeSafetyPanel
+                  gates={rollout.gateChecklist}
+                  confidencePct={rollout.confidencePct}
+                />
+
+                {rollout.releaseReport && (
+                  <div className="pt-4 border-t border-zinc-100 dark:border-slate-800">
+                    <ReleaseReportCard
+                      rolloutId={rollout.id}
+                      report={rollout.releaseReport}
+                      reportPath={rollout.releaseReportPath}
+                    />
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

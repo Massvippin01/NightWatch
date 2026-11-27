@@ -139,7 +139,7 @@ describe("Flagsmith Guarded Description & Release Report", () => {
       generatedAt: new Date("2026-11-27T10:01:10.000Z"),
     });
 
-    expect(killedMd).toContain("KILLED");
+    expect(killedMd).toContain("STOPPED");
     expect(killedMd).toContain("🔎 Evidence");
     expect(killedMd).toContain("app/api/checkout/route.ts:56");
     expect(killedMd).toContain("1.12 s");
@@ -150,7 +150,7 @@ describe("Flagsmith Guarded Description & Release Report", () => {
       generatedAt: new Date("2026-11-27T10:02:10.000Z"),
     });
     expect(abandonedMd).toContain("ABANDONED");
-    expect(abandonedMd).toContain("reverted 100% of users to control");
+    expect(abandonedMd).toContain("reverted 100% of users to current version");
 
     const saved = saveReleaseReportFile("new_checkout", killedMd, {
       reportsDir: tmpDir,
