@@ -1,12 +1,28 @@
-# Nightwatch
+<p align="center">
+  <img src="docs/logo.svg" alt="Nightwatch logo" width="68" />
+</p>
 
-> **Approve the plan once. Nightwatch drives the rollout and stops it the moment it hurts users.**
+<h1 align="center">Nightwatch</h1>
 
-[![CI](https://github.com/Massvippin01/NightWatch/actions/workflows/ci.yml/badge.svg)](https://github.com/Massvippin01/NightWatch/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.0-emerald.svg)](CHANGELOG.md)
+<p align="center"><strong>Self-driving releases for Flagsmith</strong></p>
 
-![Nightwatch Dashboard During Auto-Kill](docs/nightwatch-autokill.gif)
+<p align="center">Merge your PR. Nightwatch rolls it out step by step and pulls it back the moment it breaks. You approve once.</p>
+
+<p align="center">
+  <a href="https://massvippin01.github.io/NightWatch/"><strong>Live Landing Page</strong></a> ·
+  <a href="#quick-start">Quick Start (1 file)</a> ·
+  <a href="https://github.com/Massvippin01/NightWatch/releases">Releases (v1.1.0)</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Massvippin01/NightWatch/actions/workflows/ci.yml"><img src="https://github.com/Massvippin01/NightWatch/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.1.0-emerald.svg" alt="Version 1.1.0" /></a>
+</p>
+
+| Onboarding Wizard (`/setup`) | Automatic Stop & Root-Cause Evidence |
+|---|---|
+| ![Nightwatch Onboarding Wizard](docs/nightwatch-onboarding.gif) | ![Nightwatch Dashboard During Auto-Stop](docs/nightwatch-autokill.gif) |
 
 ---
 
@@ -20,7 +36,7 @@ Nightwatch turns every Flagsmith feature rollout into an asymmetric guarded stat
 | **GitHub Action (on PR merge)** | Yes (`nightwatch-start` issue only) | No | **No — never** |
 | **Repo collaborator (`admin` / `maintain` / `write`)** | Yes | Yes (`👎` / `/pause` / `/kill`) | **Yes (`👍` on GitHub issue)** |
 
-Run it end-to-end in 4 steps:
+Run the full E2E suite from a clone in 4 steps:
 
 ```bash
 cp .env.example .env && docker compose up -d postgres flagsmith flagsmith-task-processor
@@ -56,16 +72,33 @@ pnpm e2e                                                   # runs guarded, autop
 
 ## Quick Start
 
-**Browser onboarding wizard (`/setup`)** — On an unconfigured fresh stack (`docker compose up -d`), opening `http://localhost:3001` launches the 5-step setup wizard automatically (`Step 1` Flagsmith -> `Step 2` GitHub bot checks -> `Step 3` copyable Node/Python snippet + live `"✅ Received from your app!"` check -> `Step 4` Guarded/Autopilot -> `Step 5` Start first guarded release). Enter only the one-time setup code printed in `docker compose logs nightwatch-core`; credentials are written strictly to the Nightwatch data volume (`/data/nightwatch-config.json`), never to `.env`, and are never echoed back after saving.
+Install Nightwatch in an empty folder with **one file** (`docker-compose.quickstart.yml`) — zero repo clone and zero `.env` editing:
 
 ```bash
-cp .env.example .env                                              # or open http://localhost:3001/setup on fresh stack without editing .env
-docker compose up -d postgres flagsmith flagsmith-task-processor   # start Postgres & Flagsmith first
-pnpm install && pnpm build && pnpm run setup                      # build & write Flagsmith keys/metrics into .env (or use /setup wizard)
-docker compose up -d                                              # start demo-shop, nightwatch-core & dashboard with real keys
-pnpm sim -- --users 25 --rate 2 && pnpm nightwatch doctor         # generate events (~12s flush) & pass all 9 doctor checks
-pnpm demo                                                         # interactive demo (waits for your 👍 / 👎; add --auto-approve for unattended runs, or pnpm e2e)
+mkdir nightwatch && cd nightwatch
+curl -fsSL https://raw.githubusercontent.com/Massvippin01/NightWatch/main/docker-compose.quickstart.yml -o docker-compose.quickstart.yml
+docker compose -f docker-compose.quickstart.yml up -d
 ```
+
+Then read the one-time setup code (`NW-XXXX-XXXX`) printed by `nightwatch-core` and open the setup wizard at **`http://localhost:3001`**:
+
+```bash
+docker compose -f docker-compose.quickstart.yml logs nightwatch-core
+```
+
+<details>
+<summary>Running from a local clone with Demo Shop & full E2E scenarios</summary>
+
+```bash
+cp .env.example .env
+docker compose up -d postgres flagsmith flagsmith-task-processor
+pnpm install && pnpm build && pnpm run setup
+docker compose up -d
+pnpm sim -- --users 25 --rate 2 && pnpm nightwatch doctor
+pnpm demo
+```
+
+</details>
 
 ---
 

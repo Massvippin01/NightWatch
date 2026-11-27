@@ -1,7 +1,7 @@
 import React from "react";
 import Link from "next/link";
 import { Inter } from "next/font/google";
-import { ShieldCheck } from "lucide-react";
+import { NightwatchLogo } from "@/components/NightwatchLogo";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import "./globals.css";
 
@@ -12,8 +12,8 @@ const inter = Inter({
 });
 
 export const metadata = {
-  title: "Nightwatch — Guarded Feature Releases",
-  description: "Approve the plan once. Nightwatch drives the rollout and stops it the moment it hurts users.",
+  title: "Nightwatch — Self-driving releases for Flagsmith",
+  description: "Self-driving releases for Flagsmith. Merge your PR. Nightwatch rolls it out step by step and pulls it back the moment it breaks. You approve once.",
 };
 
 const themeInitScript = `
@@ -39,16 +39,19 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               href="/"
               className="flex items-center gap-3 group focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-lg pr-2"
             >
-              <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center">
-                <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-              </div>
-              <div className="flex items-center gap-2.5">
-                <span className="text-lg font-bold tracking-tight text-zinc-950 dark:text-white">
-                  Nightwatch
-                </span>
-                <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/30">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  Live
+              <NightwatchLogo className="h-9 w-9 shrink-0" />
+              <div className="flex flex-col leading-tight">
+                <div className="flex items-center gap-2">
+                  <span className="text-lg font-bold tracking-tight text-zinc-950 dark:text-white">
+                    Nightwatch
+                  </span>
+                  <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/30">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    Live
+                  </span>
+                </div>
+                <span className="hidden md:block text-[11px] text-zinc-500 dark:text-slate-400">
+                  Self-driving releases for Flagsmith
                 </span>
               </div>
             </Link>

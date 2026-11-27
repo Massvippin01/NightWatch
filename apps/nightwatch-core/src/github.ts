@@ -190,6 +190,8 @@ export function formatStatusComment(ctx: GithubStatusContext): string {
     `Brake: ${brakeHealth}${gateSummary} · Next check in 30 s`,
     `Accelerator: ${ctx.acceleratorSummary}`,
     `Users protected so far: ${usersProtectedLine}`,
+    "",
+    "<sub>🌙 Nightwatch · Self-driving releases for Flagsmith</sub>",
   ].join("\n");
 }
 
@@ -379,6 +381,8 @@ export class GithubRolloutClient {
         "**Rollout Plan:** Step 1 (5% new version) → Step 2 (25% new version) → Step 3 (50% new version) → Ship (100%).",
         "",
         "_Safety rule: Agents can pull the brake, never the accelerator. Only repository collaborators with `admin`, `maintain`, or `write` access can `/approve`, `/resume`, `/ship`, or `/abandon` via this issue._",
+        "",
+        "<sub>🌙 Nightwatch · Self-driving releases for Flagsmith</sub>",
       ].join("\n"),
     });
     return {

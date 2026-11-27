@@ -1,0 +1,135 @@
+# Nightwatch Quickstart — single-file installation using prebuilt GHCR images
+# Usage:
+#   curl -fsSL https://raw.githubusercontent.com/Massvippin01/NightWatch/main/docker-compose.quickstart.yml -o docker-compose.quickstart.yml
+#   docker compose -f docker-compose.quickstart.yml up -d
+#   docker compose -f docker-compose.quickstart.yml logs nightwatch-core   # copy one-time setup code
+#   Open http://localhost:3001
+
+x-flagsmith-env: &flagsmith-env
+  DATABASE_URL: postgresql://postgres:password@postgres:5432/flagsmith
+  USE_POSTGRES_FOR_ANALYTICS: 'true'
+  ENVIRONMENT: production
+  DJANGO_ALLOWED_HOSTS: '*'
+  FLAGSMITH_DOMAIN: localhost:8000
+  DJANGO_SECRET_KEY: secret
+  WAREHOUSE_CREDENTIALS_SECRET: secret
+  TASK_RUN_METHOD: TASK_PROCESSOR
+  PROMETHEUS_ENABLED: 'true'
+  EXPERIMENTATION_ENABLED: 'true'
+
+volumes:
+  pgdata:
+  nightwatch_data:
+  nightwatch_reports:
+
+services:
+  postgres:
+    image: postgres:15.5-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: flagsmith
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cat <<'SQL' > /docker-entrypoint-initdb.d/01-readonly.sql
+        DO $$
+        BEGIN
+           IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'nightwatch_readonly') THEN
+              CREATE ROLE nightwatch_readonly WITH LOGIN PASSWORD 'nightwatch_readonly_secure_pass';
+           END IF;
+        END
+        $$;
+        GRANT CONNECT ON DATABASE flagsmith TO nightwatch_readonly;
+        GRANT USAGE ON SCHEMA public TO nightwatch_readonly;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO nightwatch_readonly;
+        SQL
+        exec docker-entrypoint.sh postgres
+    healthcheck:
+      test: [ 'CMD-SHELL', 'pg_isready -d flagsmith -U postgres' ]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+      start_period: 20s
+
+  migrate-db:
+    image: docker.flagsmith.com/flagsmith/flagsmith:latest
+    command:
+      - migrate
+    environment:
+      <<: *flagsmith-env
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  flagsmith:
+    image: docker.flagsmith.com/flagsmith/flagsmith:latest
+    restart: unless-stopped
+    command:
+      - serve
+    environment:
+      <<: *flagsmith-env
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate-db:
+        condition: service_completed_successfully
+
+  flagsmith-task-processor:
+    image: docker.flagsmith.com/flagsmith/flagsmith:latest
+    restart: unless-stopped
+    environment:
+      <<: *flagsmith-env
+    ports:
+      - "8001:8000"
+    depends_on:
+      migrate-db:
+        condition: service_completed_successfully
+    command: run-task-processor
+
+  nightwatch-core:
+    image: ghcr.io/massvippin01/nightwatch-core:latest
+    restart: unless-stopped
+    expose:
+      - "4000"
+    volumes:
+      - nightwatch_data:/data
+      - nightwatch_reports:/app/reports
+    environment:
+      - FLAGSMITH_API_URL=http://flagsmith:8000/api/v1/
+      - AUTO_KILL=${AUTO_KILL:-false}
+      - ROLLOUT_MODE=${ROLLOUT_MODE:-guarded}
+      - AUTOPILOT_SHIP=${AUTOPILOT_SHIP:-ask}
+      - HOLD_MINUTES=${HOLD_MINUTES:-3}
+      - BRAKE_INTERVAL_SECONDS=${BRAKE_INTERVAL_SECONDS:-30}
+      - ACCELERATOR_INTERVAL_SECONDS=${ACCELERATOR_INTERVAL_SECONDS:-300}
+      - NIGHTWATCH_PORT=4000
+      - NIGHTWATCH_ALLOW_DOCKER_PROXY=true
+      - STATE_FILE_PATH=/data/state.json
+      - REPORTS_DIR=/app/reports
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=flagsmith
+      - POSTGRES_READONLY_USER=nightwatch_readonly
+      - POSTGRES_READONLY_PASSWORD=${POSTGRES_READONLY_PASSWORD:-nightwatch_readonly_secure_pass}
+    depends_on:
+      - flagsmith
+      - postgres
+
+  dashboard:
+    image: ghcr.io/massvippin01/nightwatch-dashboard:latest
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      - NIGHTWATCH_CORE_URL=http://nightwatch-core:4000
+      - FLAGSMITH_PUBLIC_URL=http://localhost:8000/api/v1/
+    depends_on:
+      - nightwatch-core

@@ -2,6 +2,17 @@
 
 All notable changes to Nightwatch are documented in this file.
 
+## [1.1.0]
+
+Product, Onboarding Wizard & Zero-Clone Quickstart release of **Nightwatch — Self-driving releases for Flagsmith**.
+
+### Added
+- **Unified Brand & Logo**: Moon + Shield SVG identity (`docs/logo.svg`, `site/logo.svg`, Dashboard header & favicon) and *"Self-driving releases for Flagsmith"* tagline across dashboard, README, landing page, and GitHub rollout comments.
+- **Plain-English Dashboard UX (Phase 8A)**: Releases cards (`/`), centerpiece Story Timeline (`/releases/[id]`), plain status summaries, Light & Dark modes, and plain-English labels (`New version`, `Current version`, `Stopped`, `Safety checks`, `99% sure`).
+- **5-Step Browser Onboarding Wizard (`/setup`, Phase 8B)**: Localhost-only, one-time setup code wizard storing credentials strictly in Nightwatch's data volume (never `.env` and never echoed back), with Flagsmith, GitHub, SDK snippets (`✅ Received from your app!`), and Guarded/Autopilot selection.
+- **Landing Page (`/site`) & GitHub Pages Deploy**: Fast, responsive light/dark landing page deployed automatically to `https://massvippin01.github.io/NightWatch/`.
+- **Single-File GHCR Quickstart (`docker-compose.quickstart.yml`)**: Prebuilt `nightwatch-core` and `nightwatch-dashboard` images published to `ghcr.io/massvippin01/*` on `v*` tags (`curl` one file + `docker compose up -d` + open wizard).
+
 ## [1.0.0]
 
 Initial open-source release of **Nightwatch** — Asymmetric Guarded Rollouts for self-hosted Flagsmith.

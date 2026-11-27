@@ -156,7 +156,13 @@ export function renderReleaseReport(params: {
     sections.push("", state.evidence.markdown);
   }
 
-  sections.push("", "### Final Flagsmith Results", ...formatFlagsmithResultsSection(officialResults));
+  sections.push(
+    "",
+    "### Final Flagsmith Results",
+    ...formatFlagsmithResultsSection(officialResults),
+    "",
+    "<sub>🌙 Nightwatch · Self-driving releases for Flagsmith</sub>"
+  );
 
   return sections.join("\n");
 }

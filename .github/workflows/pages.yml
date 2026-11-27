@@ -1,0 +1,42 @@
+name: Deploy Nightwatch Landing Page
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "docs/*.gif"
+      - "docs/logo.svg"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare static site bundle
+        run: |
+          mkdir -p _site/assets
+          cp -r site/* _site/
+          cp docs/logo.svg _site/logo.svg
+          cp docs/nightwatch-onboarding.gif _site/assets/nightwatch-onboarding.gif
+          cp docs/nightwatch-autokill.gif _site/assets/nightwatch-autokill.gif
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+      - id: deployment
+        uses: actions/deploy-pages@v4
