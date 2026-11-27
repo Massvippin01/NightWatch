@@ -1,0 +1,32 @@
+name: Bug Report
+description: Report a bug in Nightwatch core, CLI, dashboard, or GitHub Action
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `pnpm nightwatch -- doctor --json`
+      description: Paste diagnostic output (redact any tokens before posting).
+      render: json
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Config / .env flags used (e.g. ROLLOUT_MODE=autopilot)
+        2. Command executed
+        3. Observed behavior vs expected behavior
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "OS, Docker Desktop version, Node version, Nightwatch version (e.g. v1.0.0)"

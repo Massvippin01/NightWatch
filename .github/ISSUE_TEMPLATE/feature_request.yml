@@ -1,0 +1,25 @@
+name: Feature Request
+description: Suggest an improvement, guardrail metric, or platform integration
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What rollout safety gap or workflow friction does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, CLI flags, config fields, or dashboard UX you have in mind.
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety check
+      options:
+        - label: Keeps approving/advancing/shipping strictly human-initiated (or bounded by explicit human plan approval)
+          required: true

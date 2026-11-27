@@ -338,6 +338,19 @@ Audit against `PLAN.md` Sections 0, 2, and 7:
 
 ---
 
+## Phase 4A Evidence (Open-Source Polish, Docs, Media & `v1.0.0` Release)
+- **README Overhaul (`README.md`)**: Ordered cleanly from pitch + CI/license/version badges + auto-kill GIF (`docs/nightwatch-autokill.gif`, `11.01s`, `1.29 MB`) through 3-minute Judges tour, Why, The Flow, 6-command Quick Start, `nightwatch.yml` + Node & Python SDKs + PR auto-start GitHub Action, Guarded vs Autopilot, Safety table (stating zero AI calls), Measured Results, ordered Screenshots (`docs/flagsmith-guarded.png` first), Architecture Diagram (`docs/architecture.png`), Honest Limits, Roadmap, Built On / Credits, and MIT License.
+- **Visual Assets (`docs/`)**: Generated `docs/nightwatch-autokill.gif` (`11.01s`, `1.29 MB`), `docs/dashboard-kill.png`, `docs/evidence-card.png`, `docs/release-report.png`, `docs/github-issue.png`, and `docs/architecture.png` alongside existing `docs/flagsmith-guarded.png`.
+- **Open-Source Community & Security Docs**:
+  - Updated `docs/security.md` covering D-017 bootstrap HTTP exception, scoped GitHub PAT + collaborator check, `nightwatch_readonly` Postgres user, human-only plan approval, start-only GitHub Action, test-only `HUMAN_TEST_TOKEN`, and zero-LLM deterministic Evidence/reports.
+  - Added `CONTRIBUTING.md`, `CHANGELOG.md` (`1.0.0`), `.github/ISSUE_TEMPLATE/bug_report.yml`, and `.github/ISSUE_TEMPLATE/feature_request.yml`.
+  - Verified zero `(started 2026-11-26)` strings remain across docs.
+- **Safety & Unit Checks**: `pnpm build`, `pnpm test` (`52/52` `@nightwatch/core` + `2/2` `@nightwatch/stats`), and `pnpm nightwatch verify-safety` all pass; tagged `v1.0.0` and published GitHub release.
+
+**PHASE 4A: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.
