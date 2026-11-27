@@ -82,6 +82,11 @@ export interface RolloutState {
   timeToDecisionMinutes?: number | null;
   evidencePosted?: boolean;
   evidence?: EvidenceReport;
+  originalFlagDescription?: string;
+  lastFlagDescription?: string;
+  releaseReportPosted?: boolean;
+  releaseReportPath?: string;
+  releaseReport?: string;
   history?: RolloutState[];
   updatedAt: string;
 }

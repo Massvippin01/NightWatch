@@ -25,6 +25,7 @@ import {
 import { RolloutTelemetryChart, TimeseriesPoint } from "@/components/RolloutTelemetryChart";
 import { BrakeSafetyPanel, GateChecklist } from "@/components/BrakeSafetyPanel";
 import { EvidenceCard, EvidenceReportData } from "@/components/EvidenceCard";
+import { ReleaseReportCard } from "@/components/ReleaseReportCard";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 
 interface RolloutDetail {
@@ -52,6 +53,8 @@ interface RolloutDetail {
   killPropagationMs?: number;
   timeToDecisionMinutes?: number | null;
   evidence?: EvidenceReportData;
+  releaseReport?: string;
+  releaseReportPath?: string;
   issueUrl?: string;
   timeseries: TimeseriesPoint[];
   timeline: Array<{
@@ -525,6 +528,8 @@ export default function RolloutDetailPage({ params }: { params: { id: string } }
 
         <EvidenceCard evidence={rollout.evidence} />
       </div>
+
+      <ReleaseReportCard report={rollout.releaseReport} reportPath={rollout.releaseReportPath} />
     </div>
   );
 }

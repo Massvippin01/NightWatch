@@ -146,6 +146,8 @@ export function createReadOnlyApiServer(): http.Server {
             killPropagationMs: target.killPropagationMs,
             timeToDecisionMinutes: target.timeToDecisionMinutes,
             evidence: target.evidence,
+            releaseReport: target.releaseReport,
+            releaseReportPath: target.releaseReportPath,
             timeseries: target.timeseries ?? [],
             timeline: target.timeline ?? [],
           },

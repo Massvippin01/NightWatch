@@ -392,6 +392,15 @@ export class GithubRolloutClient {
     return res.data.id;
   }
 
+  async closeIssue(issueNumber: number): Promise<void> {
+    await this.octokit.rest.issues.update({
+      owner: this.owner,
+      repo: this.repo,
+      issue_number: issueNumber,
+      state: "closed",
+    });
+  }
+
   async upsertStatusComment(
     issueNumber: number,
     statusCommentId: number | undefined,

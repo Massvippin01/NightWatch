@@ -214,6 +214,84 @@ class HumanTestActor {
     const items: any[] = await res.json();
     return items.map((c) => ({ id: c.id, body: String(c.body || "") }));
   }
+
+  async getIssueState(issueNumber: number): Promise<string> {
+    const res = await this.githubFetch(
+      `https://api.github.com/repos/${this.owner}/${this.repo}/issues/${issueNumber}`,
+      { headers: this.headers }
+    );
+    if (!res.ok) {
+      throw new Error(`Failed reading issue #${issueNumber}: ${res.status}`);
+    }
+    const data: any = await res.json();
+    return String(data.state || "");
+  }
+}
+
+async function readFlagsmithFeatureDescription(): Promise<string> {
+  const env = readEnvMap(fs.readFileSync(ENV_PATH, "utf8"));
+  const masterKey = env.FLAGSMITH_MASTER_API_KEY || "";
+  const projectId = env.FLAGSMITH_PROJECT_ID || "1";
+  const featureId = env.FLAGSMITH_FEATURE_ID || "1";
+  const res = await fetch(
+    `http://localhost:8000/api/v1/projects/${projectId}/features/${featureId}/`,
+    {
+      headers: {
+        Authorization: `Api-Key ${masterKey}`,
+        "Content-Type": "application/json",
+      },
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`Failed reading Flagsmith feature description: ${res.status}`);
+  }
+  const data: any = await res.json();
+  return String(data.description ?? "");
+}
+
+async function verifyActiveGuardedDescription(expectedHealth: string, issueUrl: string) {
+  const desc = await readFlagsmithFeatureDescription();
+  if (
+    !desc.startsWith("🌙 Guarded by Nightwatch · step ") ||
+    !desc.includes(`· ${expectedHealth} ·`) ||
+    !desc.includes(issueUrl)
+  ) {
+    throw new Error(`Expected Flagsmith guarded description (${expectedHealth}), got: '${desc}'`);
+  }
+}
+
+async function verifyReleaseReportAndRestore(human: HumanTestActor, issueNum: number) {
+  const ended = await waitForState(
+    "Release report saved and posted",
+    (s) => s.releaseReportPosted === true && Boolean(s.releaseReport) && Boolean(s.releaseReportPath),
+    90_000
+  );
+  const restoredDesc = await readFlagsmithFeatureDescription();
+  const expectedOrig = ended.originalFlagDescription ?? "Guarded Rollout Managed by Nightwatch";
+  if (restoredDesc !== expectedOrig) {
+    throw new Error(`Expected restored Flagsmith description '${expectedOrig}', got '${restoredDesc}'`);
+  }
+  const hostReportPath = path.resolve(
+    process.cwd(),
+    "reports",
+    path.basename(String(ended.releaseReportPath))
+  );
+  if (!fs.existsSync(hostReportPath)) {
+    throw new Error(`Expected release report file at ${hostReportPath}`);
+  }
+  const reportText = fs.readFileSync(hostReportPath, "utf8");
+  if (!reportText.includes("## 📋 Nightwatch Release Report")) {
+    throw new Error(`Invalid release report markdown in ${hostReportPath}`);
+  }
+  const comments = await human.listComments(issueNum);
+  if (!comments.some((c) => c.body.includes("## 📋 Nightwatch Release Report"))) {
+    throw new Error(`Release report closing comment missing on issue #${issueNum}`);
+  }
+  const issueState = await human.getIssueState(issueNum);
+  if (issueState !== "closed") {
+    throw new Error(`Expected issue #${issueNum} to be auto-closed after release report, got '${issueState}'`);
+  }
+  return ended;
 }
 
 async function verifyNoTreatmentServed(
@@ -300,6 +378,7 @@ async function runScenario(
       // Step 1: 👍
       await human.react(initState.decisionCommentId, "+1");
       await waitForState("Step 1 running", (s) => s.status === "running" && s.currentStep === 1);
+      await verifyActiveGuardedDescription("healthy", issueUrl);
 
       runCmd("pnpm sim -- --users 1350 --rate 75 --scenario normal --seed 42");
       const s2Prompt = await waitForState(
@@ -324,6 +403,7 @@ async function runScenario(
       );
       await human.react(shipPrompt.decisionCommentId, "+1");
       const done = await waitForState("Completed", (s) => s.status === "completed");
+      await verifyReleaseReportAndRestore(human, issueNum);
 
       return {
         scenario,
@@ -343,6 +423,7 @@ async function runScenario(
     if (scenario === "guarded-bug") {
       await human.react(initState.decisionCommentId, "+1");
       await waitForState("Step 1 running", (s) => s.status === "running" && s.currentStep === 1);
+      await verifyActiveGuardedDescription("healthy", issueUrl);
 
       // Advance cleanly via /approve comments to Step 3 (50% treatment) matching Runbook Scenario 2
       await human.comment(issueNum, "/approve");
@@ -361,6 +442,7 @@ async function runScenario(
         (s) => s.status === "killed" && s.killPropagationMs !== undefined,
         90_000
       );
+      await verifyReleaseReportAndRestore(human, issueNum);
       const trtRemaining = await verifyNoTreatmentServed(20);
       if (trtRemaining !== 0) {
         throw new Error(`Expected 0/20 post-kill treatment responses, saw ${trtRemaining}`);
@@ -385,6 +467,7 @@ async function runScenario(
       // ONE human 👍 on the plan
       await human.react(initState.decisionCommentId, "+1");
       await waitForState("Autopilot Step 1", (s) => s.status === "running" && s.planApproved === true && s.currentStep === 1);
+      await verifyActiveGuardedDescription("healthy", issueUrl);
 
       runCmd("pnpm sim -- --users 1350 --rate 75 --scenario normal --seed 42");
       await waitForState("Autopilot Step 2", (s) => s.currentStep >= 2);
@@ -394,6 +477,7 @@ async function runScenario(
 
       runCmd("pnpm sim -- --users 140 --rate 65 --scenario normal --seed 45");
       const shipped = await waitForState("Autopilot Shipped", (s) => s.status === "completed");
+      await verifyReleaseReportAndRestore(human, issueNum);
 
       return {
         scenario,
@@ -413,6 +497,7 @@ async function runScenario(
     if (scenario === "autopilot-bug") {
       await human.react(initState.decisionCommentId, "+1");
       await waitForState("Autopilot Step 1", (s) => s.status === "running" && s.planApproved === true);
+      await verifyActiveGuardedDescription("healthy", issueUrl);
 
       runCmd("pnpm sim -- --users 1400 --rate 75 --scenario bug --guest-share 0.45 --seed 44");
       const killed = await waitForState(
@@ -424,6 +509,7 @@ async function runScenario(
           Boolean(s.evidence),
         120_000
       );
+      await verifyReleaseReportAndRestore(human, issueNum);
       const trtRemaining = await verifyNoTreatmentServed(20);
       if (trtRemaining !== 0) {
         throw new Error(`Expected 0/20 post-kill treatment responses, saw ${trtRemaining}`);
@@ -438,10 +524,12 @@ async function runScenario(
         throw new Error(`Evidence card missing expected fields:\n${evidenceMd}`);
       }
       const comments = await human.listComments(issueNum);
-      const evidenceComments = comments.filter((c) => c.body.includes("### 🔎 Evidence"));
+      const evidenceComments = comments.filter(
+        (c) => c.body.includes("### 🔎 Evidence") && !c.body.includes("## 📋 Nightwatch Release Report")
+      );
       if (evidenceComments.length !== 1) {
         throw new Error(
-          `Expected exactly 1 '🔎 Evidence' comment on issue #${issueNum}, found ${evidenceComments.length}`
+          `Expected exactly 1 standalone '🔎 Evidence' comment on issue #${issueNum}, found ${evidenceComments.length}`
         );
       }
 
@@ -463,6 +551,7 @@ async function runScenario(
     if (scenario === "python-app") {
       await human.react(initState.decisionCommentId, "+1");
       await waitForState("Python App Step 1", (s) => s.status === "running" && s.planApproved === true);
+      await verifyActiveGuardedDescription("healthy", issueUrl);
 
       // Healthy Step 1 traffic -> autopilot ramps Step 1 (5%) -> Step 2 (25%)
       runCmd("pnpm sim -- --baseUrl http://localhost:5001 --users 1350 --rate 85 --scenario normal --seed 42");
@@ -479,6 +568,7 @@ async function runScenario(
           Boolean(s.evidence),
         120_000
       );
+      await verifyReleaseReportAndRestore(human, issueNum);
       const trtRemaining = await verifyNoTreatmentServed(20, "http://localhost:5001/checkout");
       if (trtRemaining !== 0) {
         throw new Error(`Expected 0/20 post-kill treatment responses on python-app, saw ${trtRemaining}`);
@@ -535,6 +625,10 @@ async function runScenario(
     if (paused.status === "killed") {
       throw new Error("Outage triggered kill instead of not_your_fault pause!");
     }
+    await verifyActiveGuardedDescription("paused", issueUrl);
+    await human.comment(issueNum, "/abandon");
+    await waitForState("Outage abandoned after pause", (s) => s.status === "completed");
+    await verifyReleaseReportAndRestore(human, issueNum);
 
     return {
       scenario,
@@ -547,11 +641,14 @@ async function runScenario(
       usersProtected: `${paused.usersProtected ?? 0}`,
       brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
       holdTime: `${HOLD_MINUTES}m`,
-      notes: "OUTAGE_MODE=true -> paused (not_your_fault), zero kill",
+      notes: "OUTAGE_MODE=true -> paused (not_your_fault) -> /abandon -> report saved",
     };
   } finally {
     setEnvKeys({ OUTAGE_MODE: "false", DEMO_SHOP_URL: "http://demo-shop:3000" });
-    await human.closeIssue(issueNum, "E2E scenario finished.");
+    const issueState = await human.getIssueState(issueNum).catch(() => "open");
+    if (issueState !== "closed") {
+      await human.closeIssue(issueNum, "E2E scenario finished.");
+    }
   }
 }
 

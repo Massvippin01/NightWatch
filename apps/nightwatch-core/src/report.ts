@@ -1,0 +1,235 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import type { RolloutState } from "./state.js";
+
+export type FlagsmithHealthStatus = "healthy" | "paused" | "killed" | "shipped";
+export type RolloutOutcome = "shipped" | "killed" | "abandoned";
+
+/**
+ * Format active rollout description displayed on the Flagsmith feature flag row.
+ */
+export function formatFlagsmithGuardedDescription(params: {
+  currentStep: number;
+  totalSteps?: number;
+  health: FlagsmithHealthStatus;
+  issueUrl?: string;
+}): string {
+  const total = params.totalSteps ?? 3;
+  const issuePart = params.issueUrl || "local";
+  return `🌙 Guarded by Nightwatch · step ${params.currentStep}/${total} · ${params.health} · ${issuePart}`;
+}
+
+export function resolveHealthLabelForState(
+  state: Pick<RolloutState, "status" | "pauseReason">,
+  explicitOutcome?: RolloutOutcome
+): FlagsmithHealthStatus {
+  if (explicitOutcome === "shipped") return "shipped";
+  if (explicitOutcome === "killed" || state.status === "killed") return "killed";
+  if (state.status === "paused") return "paused";
+  if (state.status === "completed") return "shipped";
+  return "healthy";
+}
+
+function fmtPct(num: number, den: number): string {
+  if (den <= 0) return "0.0%";
+  return `${((num / den) * 100).toFixed(1)}%`;
+}
+
+function fmtDurationSec(ms?: number): string {
+  if (ms === undefined || ms === null) return "—";
+  if (ms < 1000) return `${ms} ms`;
+  return `${(ms / 1000).toFixed(2)} s`;
+}
+
+function formatFlagsmithResultsSection(officialResults: any): string[] {
+  if (!officialResults) {
+    return [
+      "- Official Flagsmith warehouse results were not populated within this run window (Postgres read-only SQL metrics above reflect full live telemetry).",
+    ];
+  }
+
+  const lines: string[] = [];
+  if (officialResults.computed_at) {
+    lines.push(`- Computed at: \`${officialResults.computed_at}\``);
+  }
+
+  const evals: any[] = Array.isArray(officialResults.evaluations) ? officialResults.evaluations : [];
+  if (evals.length === 0) {
+    lines.push(
+      "- No completed 5-minute Flagsmith metric evaluations recorded yet (see live Postgres counts above)."
+    );
+    return lines;
+  }
+
+  for (const ev of evals) {
+    const metricName = ev?.metric?.name || ev?.metric_name || "metric";
+    const ctrl = ev?.control;
+    const vars: any[] = Array.isArray(ev?.variants) ? ev.variants : [];
+    const varParts = vars.map((v) => {
+      const name = v?.variant_key || v?.name || "variant";
+      const val = v?.metric_value ?? v?.value ?? "n/a";
+      const chance =
+        typeof v?.chance_to_win === "number" ? `, ${(v.chance_to_win * 100).toFixed(1)}% win prob` : "";
+      const pVal = typeof v?.p_value === "number" ? `, p=${v.p_value.toFixed(4)}` : "";
+      return `${name}: ${val} (n=${v?.exposures ?? 0}${chance}${pVal})`;
+    });
+    const ctrlPart = ctrl ? `control: ${ctrl.metric_value ?? ctrl.value ?? "n/a"} (n=${ctrl.exposures ?? 0})` : "";
+    lines.push(`- **${metricName}**: ${[ctrlPart, ...varParts].filter(Boolean).join(" | ")}`);
+  }
+  return lines;
+}
+
+/**
+ * Render a deterministic Markdown Release Report when a rollout ends (shipped/killed/abandoned).
+ */
+export function renderReleaseReport(params: {
+  state: RolloutState;
+  outcome: RolloutOutcome;
+  officialResults?: any;
+  generatedAt?: Date;
+}): string {
+  const { state, outcome, officialResults } = params;
+  const generatedIso = (params.generatedAt ?? new Date()).toISOString();
+  const totalSteps = (state.steps && state.steps.length) || 3;
+
+  const ctrlExposed = state.controlExposed ?? 0;
+  const ctrlErr = state.controlErrors ?? 0;
+  const ctrlChk = state.controlCheckouts ?? 0;
+  const trtExposed = state.treatmentExposed ?? 0;
+  const trtErr = state.treatmentErrors ?? 0;
+  const trtChk = state.treatmentCheckouts ?? 0;
+  const views = state.checkoutViews ?? ctrlExposed + trtExposed;
+  const usersProtected = state.usersProtected ?? ctrlExposed;
+  const protectedPct =
+    state.protectedPercentage !== undefined
+      ? state.protectedPercentage.toFixed(1)
+      : views > 0
+      ? ((usersProtected / views) * 100).toFixed(1)
+      : "100.0";
+  const errPrevented = state.estimatedErrorsPrevented ?? 0;
+
+  let summaryLine = "";
+  if (outcome === "shipped") {
+    summaryLine = `**Summary:** Shipped \`${state.featureName}\` cleanly to 100% of users at Step ${state.currentStep}/${totalSteps} (New errors ${fmtPct(trtErr, trtExposed)} vs Old ${fmtPct(ctrlErr, ctrlExposed)}; ${ctrlExposed + trtExposed} exposed users).`;
+  } else if (outcome === "killed") {
+    summaryLine = `**Summary:** Killed \`${state.featureName}\` at Step ${state.currentStep}/${totalSteps} — protected **${usersProtected.toLocaleString("en-US")}** users (${protectedPct}% never saw the bug, ~**${errPrevented}** errors prevented).`;
+  } else {
+    summaryLine = `**Summary:** Abandoned \`${state.featureName}\` at Step ${state.currentStep}/${totalSteps} and reverted 100% of users to control.`;
+  }
+
+  const timelineEntries = state.timeline || [];
+  const timelineLines =
+    timelineEntries.length > 0
+      ? timelineEntries.map(
+          (t) =>
+            `- \`${t.timestamp}\` · **${t.action}** by \`@${t.actor}\` (${t.source})${t.details ? ` — ${t.details}` : ""}`
+        )
+      : ["- No timeline events recorded."];
+
+  const sections: string[] = [
+    `## 📋 Nightwatch Release Report — \`${state.featureName}\` (${outcome.toUpperCase()})`,
+    "",
+    summaryLine,
+    "",
+    `- **Feature / Experiment:** \`${state.featureName}\` (#${state.experimentId}) · mode: \`${state.rolloutMode ?? "guarded"}\` · outcome: **${outcome}**`,
+    `- **GitHub Issue:** ${state.issueUrl || "N/A"}`,
+    `- **Started:** \`${state.startedAt}\` · **Ended:** \`${generatedIso}\``,
+    "",
+    "### Timeline",
+    ...timelineLines,
+    "",
+    "### Measured Numbers",
+    "| Metric | Old (control) | New (treatment) |",
+    "|---|---|---|",
+    `| Exposed users | ${ctrlExposed} | ${trtExposed} |`,
+    `| Guardrail errors | ${ctrlErr} (${fmtPct(ctrlErr, ctrlExposed)}) | ${trtErr} (${fmtPct(trtErr, trtExposed)}) |`,
+    `| Success checkouts | ${ctrlChk} (${fmtPct(ctrlChk, ctrlExposed)}) | ${trtChk} (${fmtPct(trtChk, trtExposed)}) |`,
+    "",
+    `- **Users protected:** ${usersProtected.toLocaleString("en-US")} (${protectedPct}%) · **Est. errors prevented:** ~${errPrevented}`,
+    `- **Time to detect:** ${fmtDurationSec(state.timeToDetectMs)} · **Time to kill:** ${fmtDurationSec(state.timeToKillMs)} · **Live cutoff (users):** ${fmtDurationSec(state.killPropagationMs)}`,
+  ];
+
+  if (outcome === "killed" && state.evidence?.markdown) {
+    sections.push("", state.evidence.markdown);
+  }
+
+  sections.push("", "### Final Flagsmith Results", ...formatFlagsmithResultsSection(officialResults));
+
+  return sections.join("\n");
+}
+
+export function resolveReportsDir(cwd = process.cwd()): string {
+  const configured = process.env.REPORTS_DIR?.trim();
+  if (configured) {
+    return path.resolve(configured);
+  }
+  let dir = path.resolve(cwd);
+  while (
+    !fs.existsSync(path.join(dir, "pnpm-workspace.yaml")) &&
+    path.dirname(dir) !== dir
+  ) {
+    dir = path.dirname(dir);
+  }
+  const base = fs.existsSync(path.join(dir, "pnpm-workspace.yaml")) ? dir : path.resolve(cwd);
+  return path.join(base, "reports");
+}
+
+/**
+ * Persist the release report markdown to reports/<flag>-<YYYY-MM-DD>.md.
+ */
+export function saveReleaseReportFile(
+  featureName: string,
+  markdown: string,
+  options: { reportsDir?: string; date?: Date } = {}
+): string {
+  const dir = options.reportsDir ?? resolveReportsDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const safeFlag = featureName.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const dateStr = (options.date ?? new Date()).toISOString().slice(0, 10);
+  const filePath = path.join(dir, `${safeFlag}-${dateStr}.md`);
+  fs.writeFileSync(filePath, markdown + "\n", "utf8");
+  return filePath;
+}
+
+/**
+ * Update Flagsmith feature description ONLY when the computed Nightwatch status string changes.
+ */
+export async function syncFlagsmithDescription(
+  state: RolloutState,
+  health: FlagsmithHealthStatus,
+  setter: (projectId: number, featureId: number, description: string) => Promise<void>
+): Promise<boolean> {
+  if (!state.featureId) return false;
+  const projectId = parseInt(process.env.FLAGSMITH_PROJECT_ID || "1", 10);
+  const totalSteps = (state.steps && state.steps.length) || 3;
+  const nextDesc = formatFlagsmithGuardedDescription({
+    currentStep: state.currentStep,
+    totalSteps,
+    health,
+    issueUrl: state.issueUrl,
+  });
+  if (state.lastFlagDescription === nextDesc) {
+    return false;
+  }
+  await setter(projectId, state.featureId, nextDesc);
+  state.lastFlagDescription = nextDesc;
+  return true;
+}
+
+/**
+ * Restore the original Flagsmith feature description saved at rollout start (only if changed).
+ */
+export async function restoreFlagsmithDescription(
+  state: RolloutState,
+  setter: (projectId: number, featureId: number, description: string) => Promise<void>
+): Promise<boolean> {
+  if (!state.featureId || state.originalFlagDescription === undefined) return false;
+  const projectId = parseInt(process.env.FLAGSMITH_PROJECT_ID || "1", 10);
+  const orig = state.originalFlagDescription;
+  if (state.lastFlagDescription === orig) {
+    return false;
+  }
+  await setter(projectId, state.featureId, orig);
+  state.lastFlagDescription = orig;
+  return true;
+}

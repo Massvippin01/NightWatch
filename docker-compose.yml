@@ -96,6 +96,7 @@ services:
       - "4000"
     volumes:
       - ./.nightwatch-data:/data
+      - ./reports:/app/reports
       - ./apps/demo-shop/src:/app/demo-shop-src:ro
     environment:
       - FLAGSMITH_API_URL=http://flagsmith:8000/api/v1/
@@ -117,6 +118,7 @@ services:
       - DEMO_SHOP_URL=${DEMO_SHOP_URL:-http://demo-shop:3000}
       - NIGHTWATCH_PORT=4000
       - STATE_FILE_PATH=/data/state.json
+      - REPORTS_DIR=/app/reports
       - APP_SOURCE_DIR=/app/demo-shop-src
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432

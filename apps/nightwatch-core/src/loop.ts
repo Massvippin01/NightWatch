@@ -20,7 +20,15 @@ import {
   pauseExperiment,
   completeExperiment,
   refreshExperimentResults,
+  setFeatureDescription,
 } from "./flagsmith.js";
+import {
+  renderReleaseReport,
+  saveReleaseReportFile,
+  syncFlagsmithDescription,
+  restoreFlagsmithDescription,
+  RolloutOutcome,
+} from "./report.js";
 import {
   GithubRolloutClient,
   createGithubClientFromEnv,
@@ -42,6 +50,7 @@ export interface FlagsmithActionHandlers {
   killExperiment: typeof killExperiment;
   pauseExperiment: typeof pauseExperiment;
   completeExperiment: typeof completeExperiment;
+  setFeatureDescription?: typeof setFeatureDescription;
 }
 
 const defaultFlagsmithHandlers: FlagsmithActionHandlers = {
@@ -50,12 +59,93 @@ const defaultFlagsmithHandlers: FlagsmithActionHandlers = {
   killExperiment,
   pauseExperiment,
   completeExperiment,
+  setFeatureDescription: (...args) => setFeatureDescription(...args),
 };
 
 function appendTimeline(state: RolloutState, entry: Omit<TimelineEntry, "timestamp">): TimelineEntry[] {
   const list = [...(state.timeline || [])];
   list.push({ ...entry, timestamp: new Date().toISOString() });
   return list;
+}
+
+export async function finalizeRolloutRelease(
+  initialState: RolloutState,
+  outcome: RolloutOutcome,
+  githubClient: GithubRolloutClient | null,
+  options?: {
+    handlers?: FlagsmithActionHandlers;
+    probePromise?: Promise<{ stopped: boolean; elapsedMs: number } | null> | null;
+    reportsDir?: string;
+  }
+): Promise<RolloutState> {
+  if (options?.probePromise) {
+    await triggerPostKillPropagationProbe(initialState, githubClient, options.probePromise);
+  }
+
+  let latest = { ...(loadState() ?? initialState) };
+  const setDescFn = options?.handlers?.setFeatureDescription;
+  if (setDescFn) {
+    try {
+      await restoreFlagsmithDescription(latest, setDescFn);
+      latest = updateState({ lastFlagDescription: latest.lastFlagDescription });
+    } catch (err: any) {
+      console.error("[FLAGSMITH] Failed to restore flag description:", err.message);
+    }
+  }
+
+  if (latest.releaseReportPosted) {
+    return latest;
+  }
+
+  let officialResults: any = null;
+  if (options?.handlers === undefined || options.handlers === defaultFlagsmithHandlers) {
+    const apiUrl = process.env.FLAGSMITH_API_URL || "http://localhost:8000/api/v1/";
+    const token = process.env.FLAGSMITH_MASTER_API_KEY || process.env.FLAGSMITH_USER_TOKEN;
+    const envApiKey = process.env.FLAGSMITH_CLIENT_KEY || "";
+    if (token && envApiKey) {
+      try {
+        const roClient = new FlagsmithApiClient({ apiUrl, token });
+        officialResults = await roClient.getResults(envApiKey, latest.experimentId);
+      } catch {
+        officialResults = null;
+      }
+    }
+  }
+
+  const markdown = renderReleaseReport({
+    state: latest,
+    outcome,
+    officialResults,
+  });
+  let savedPath: string | undefined;
+  try {
+    savedPath = saveReleaseReportFile(latest.featureName, markdown, {
+      reportsDir: options?.reportsDir,
+    });
+  } catch (err: any) {
+    console.error("[REPORT] Failed to save release report file:", err.message);
+  }
+
+  if (githubClient && latest.issueNumber) {
+    try {
+      await githubClient.postComment(latest.issueNumber, markdown);
+    } catch (err: any) {
+      console.error("[REPORT] Failed to post closing release report:", err.message);
+    }
+    try {
+      await githubClient.closeIssue(latest.issueNumber);
+    } catch {
+      // Mock clients or restricted tokens may omit close permissions
+    }
+  }
+
+  latest = updateState({
+    releaseReport: markdown,
+    releaseReportPath: savedPath,
+    releaseReportPosted: true,
+  });
+
+  return latest;
 }
 
 /**
@@ -154,6 +244,9 @@ export async function applyGithubActionsCycle(
             state.issueNumber!,
             `🤖✅ Autopilot plan approved by @${action.username}. Starting **Step 1/3 (${step1.expectedTreatmentShare}% treatment)** · ship policy: \`${state.shipMode ?? "ask"}\`. Nightwatch will auto-advance on passing rules and auto-kill on brake breaches.`
           );
+          if (handlers.setFeatureDescription) {
+            await syncFlagsmithDescription(state, "healthy", handlers.setFeatureDescription).catch(() => {});
+          }
         } else {
           await githubClient.postComment(
             state.issueNumber!,
@@ -187,6 +280,9 @@ export async function applyGithubActionsCycle(
             state.issueNumber!,
             `✅ Approved by @${action.username}. Starting Step 1/${(state.steps || [10, 50, 100]).length} (${step1.expectedTreatmentShare}% of users see the new version).`
           );
+          if (handlers.setFeatureDescription) {
+            await syncFlagsmithDescription(state, "healthy", handlers.setFeatureDescription).catch(() => {});
+          }
         } else if (state.status === "running" && state.currentStep < (state.steps || [10, 50, 100]).length) {
           const stepsArr = state.steps || [10, 50, 100];
           const nextStepNum = state.currentStep + 1;
@@ -213,6 +309,9 @@ export async function applyGithubActionsCycle(
             state.issueNumber!,
             `✅ Approved by @${action.username}. Moving to ${nextStep.expectedTreatmentShare}% of users seeing the new version (Step ${nextStepNum}/${stepsArr.length}).`
           );
+          if (handlers.setFeatureDescription) {
+            await syncFlagsmithDescription(state, "healthy", handlers.setFeatureDescription).catch(() => {});
+          }
         } else {
           await githubClient.postComment(
             state.issueNumber!,
@@ -254,10 +353,13 @@ export async function applyGithubActionsCycle(
             state.issueNumber!,
             `🛑 Killed by @${action.username}. Treatment set to 0% (control gets 100%). Reply \`/abandon\` to end the experiment on control, or fix and start a new rollout.`
           );
+          saveState(state);
           await triggerPostKillEvidence(state, githubClient);
-          if (probePromise) {
-            void triggerPostKillPropagationProbe(state, githubClient, probePromise);
-          }
+          const finalized = await finalizeRolloutRelease(state, "killed", githubClient, {
+            handlers,
+            probePromise,
+          });
+          Object.assign(state, finalized);
         } else {
           await githubClient.postComment(
             state.issueNumber!,
@@ -287,6 +389,9 @@ export async function applyGithubActionsCycle(
               ? `⏸️ Paused by @${action.username}. Autopilot auto-advancement halted until \`/resume\` (or \`/kill\` / \`/abort\`).`
               : `⏸️ Paused by @${action.username}.`
           );
+          if (handlers.setFeatureDescription) {
+            await syncFlagsmithDescription(state, "paused", handlers.setFeatureDescription).catch(() => {});
+          }
         } else {
           await githubClient.postComment(
             state.issueNumber!,
@@ -310,6 +415,9 @@ export async function applyGithubActionsCycle(
             state.issueNumber!,
             `▶️ Resumed by @${action.username} at Step ${state.currentStep}/3.`
           );
+          if (handlers.setFeatureDescription) {
+            await syncFlagsmithDescription(state, "healthy", handlers.setFeatureDescription).catch(() => {});
+          }
         } else {
           await githubClient.postComment(
             state.issueNumber!,
@@ -332,6 +440,9 @@ export async function applyGithubActionsCycle(
             state.issueNumber!,
             `🚀 Shipped by @${action.username}! Experiment completed on variant (100% treatment).`
           );
+          saveState(state);
+          const finalized = await finalizeRolloutRelease(state, "shipped", githubClient, { handlers });
+          Object.assign(state, finalized);
         } else {
           await githubClient.postComment(
             state.issueNumber!,
@@ -354,6 +465,9 @@ export async function applyGithubActionsCycle(
             state.issueNumber!,
             `🧹 Abandoned by @${action.username}. Experiment completed on control.`
           );
+          saveState(state);
+          const finalized = await finalizeRolloutRelease(state, "abandoned", githubClient, { handlers });
+          Object.assign(state, finalized);
         } else {
           await githubClient.postComment(
             state.issueNumber!,
@@ -380,6 +494,10 @@ export async function applyGithubActionsCycle(
             state.issueNumber!,
             `🛑 Aborted by @${action.username}. Treatment set to 0% and rollout halted.`
           );
+          saveState(state);
+          await triggerPostKillEvidence(state, githubClient);
+          const finalized = await finalizeRolloutRelease(state, "killed", githubClient, { handlers });
+          Object.assign(state, finalized);
         } else {
           await githubClient.postComment(
             state.issueNumber!,
@@ -675,9 +793,10 @@ export async function executeBrakeCycle(
         await githubClient.postComment(latestState.issueNumber, msg);
       }
       await triggerPostKillEvidence(latestState, githubClient, data);
-      if (probePromise) {
-        void triggerPostKillPropagationProbe(latestState, githubClient, probePromise);
-      }
+      latestState = await finalizeRolloutRelease(latestState, "killed", githubClient, {
+        handlers: actionHandlers,
+        probePromise,
+      });
     } catch (err: any) {
       console.error(`[${new Date().toISOString()}] [BRAKE] Failed to execute kill through Flagsmith CLI:`, err.message);
       latestState = updateState({
@@ -761,6 +880,10 @@ export async function executeBrakeCycle(
           details: decision.message,
         }),
       });
+      if (actionHandlers.setFeatureDescription) {
+        await syncFlagsmithDescription(latestState, "paused", actionHandlers.setFeatureDescription).catch(() => {});
+        latestState = updateState({ lastFlagDescription: latestState.lastFlagDescription });
+      }
     } catch (err: any) {
       console.error(`[${new Date().toISOString()}] [BRAKE] Failed to pause via Flagsmith CLI:`, err.message);
       latestState = updateState({
@@ -932,7 +1055,7 @@ export async function executeAcceleratorCycle(
         50.0
       );
       const stepIso = new Date(nowMs).toISOString();
-      updateState({
+      let advanced = updateState({
         currentStep: nextStepNum,
         rolloutPercentage: nextStep.rolloutPercentage,
         stepStartedAt: stepIso,
@@ -947,6 +1070,10 @@ export async function executeAcceleratorCycle(
           details: evidenceStr,
         }),
       });
+      if (actionHandlers.setFeatureDescription) {
+        await syncFlagsmithDescription(advanced, "healthy", actionHandlers.setFeatureDescription).catch(() => {});
+        advanced = updateState({ lastFlagDescription: advanced.lastFlagDescription });
+      }
       console.log(
         `[AUTOPILOT] Advanced Step ${state.currentStep} -> Step ${nextStepNum} (${nextStep.expectedTreatmentShare}% treatment). ${evidenceStr}`
       );
@@ -981,6 +1108,7 @@ export async function executeAcceleratorCycle(
           `🎉 **Autopilot Auto-Shipped** (100% to treatment via \`complete/\`; \`ship: auto\`)\nEvidence: ${evidenceStr}`
         );
       }
+      await finalizeRolloutRelease(state, "shipped", githubClient, { handlers: actionHandlers });
       return decision;
     }
 

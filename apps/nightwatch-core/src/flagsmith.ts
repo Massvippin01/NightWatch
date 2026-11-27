@@ -579,3 +579,34 @@ export async function getOrCreateExperiment(
   );
   return { id: created.id, status: created.status, startedAt: created.started_at };
 }
+
+/**
+ * Read a feature's current description via the Flagsmith CLI.
+ */
+export async function getFeatureDescription(
+  projectId: number,
+  featureId: number,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<string> {
+  const feat = flagsmithCliApi<{ description?: string | null }>(
+    `/api/v1/projects/${projectId}/features/${featureId}/`,
+    cliOpts
+  );
+  return feat?.description ?? "";
+}
+
+/**
+ * Update a feature's description via the Flagsmith CLI.
+ */
+export async function setFeatureDescription(
+  projectId: number,
+  featureId: number,
+  description: string,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<void> {
+  flagsmithCliApi(`/api/v1/projects/${projectId}/features/${featureId}/`, {
+    ...cliOpts,
+    method: "PATCH",
+    body: { description },
+  });
+}

@@ -27,7 +27,10 @@ import {
   getOrCreateExperiment,
   resolveFeatureAndTreatmentOption,
   getFlagsmithCliPath,
+  getFeatureDescription,
+  setFeatureDescription,
 } from "./flagsmith.js";
+import { syncFlagsmithDescription } from "./report.js";
 import { createReadOnlyApiServer } from "./api.js";
 import { getDefaultRulesConfig } from "./rules.js";
 import { buildStepConfig, ConfigCliOverrides, loadNightwatchConfig } from "./config.js";
@@ -37,7 +40,7 @@ import {
   formatDecisionComment,
   formatStatusComment,
 } from "./github.js";
-import { runWatchLoop } from "./loop.js";
+import { runWatchLoop, finalizeRolloutRelease } from "./loop.js";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 
@@ -98,8 +101,9 @@ async function cmdStart(
   const rulesCfg = { ...getDefaultRulesConfig(), HOLD_MINUTES: cfg.holdMinutes };
   const hypText = hypothesis || `Treatment ${featureName} increases ${cfg.successEvent} without increasing ${cfg.guardrailEvents.join("/")}`;
 
-  // 0. Dynamically resolve feature & keyed multivariate option via Flagsmith CLI
+  // 0. Dynamically resolve feature, original description, & keyed multivariate option via Flagsmith CLI
   const { featureId, mvOptionId } = await resolveFeatureAndTreatmentOption(projectId, featureName);
+  const originalFlagDescription = await getFeatureDescription(projectId, featureId).catch(() => "");
 
   // 1. Ensure metrics from configured event names via Flagsmith CLI
   const guardrailMetricIds: number[] = [];
@@ -137,6 +141,7 @@ async function cmdStart(
     featureName,
     featureId,
     mvOptionId,
+    originalFlagDescription,
     experimentId: exp.id,
     rolloutMode,
     planApproved: rolloutMode === "autopilot" ? false : undefined,
@@ -230,6 +235,7 @@ async function cmdStart(
     console.warn("[nightwatch] GITHUB_TOKEN / GITHUB_REPO not configured; skipping GitHub issue creation.");
   }
 
+  await syncFlagsmithDescription(state, "healthy", setFeatureDescription).catch(() => {});
   archiveAndStartNewRollout(state);
 
   console.log(`[nightwatch] Experiment created (id: ${exp.id}, status: waiting).`);
@@ -246,7 +252,9 @@ async function cmdPause(featureName?: string) {
   const { envApiKey } = getEnvConfig();
   await pauseExperiment(envApiKey, state.experimentId);
   const timeline = [...(state.timeline || []), { timestamp: new Date().toISOString(), actor: "cli", source: "cli" as const, action: "pause" }];
-  updateState({ status: "paused", pauseReason: "cli_pause", timeline });
+  const updated = updateState({ status: "paused", pauseReason: "cli_pause", timeline });
+  await syncFlagsmithDescription(updated, "paused", setFeatureDescription).catch(() => {});
+  updateState({ lastFlagDescription: updated.lastFlagDescription });
 
   const gh = createGithubClientFromEnv();
   if (gh && state.issueNumber) {
@@ -294,6 +302,7 @@ async function cmdKill(featureName?: string) {
       console.log(`[nightwatch] Verified live: treatment stopped reaching checkout in ${(probe.elapsedMs / 1000).toFixed(2)}s.`);
     }
   }
+  await finalizeRolloutRelease(loadState() ?? state, "killed", gh).catch(() => {});
 }
 
 async function cmdStatus(jsonFlag: boolean) {

@@ -296,6 +296,28 @@ Audit against `PLAN.md` Sections 0, 2, and 7:
 
 ---
 
+## Phase 6B Evidence (Flagsmith Guarded Description + Release Report + Screenshot)
+- **Flagsmith Guarded Description (`flagsmith.ts`, `report.ts`, `cli.ts`, `loop.ts`)**:
+  - Saves original flag description at `start` (`originalFlagDescription`) and updates via `flagsmith` CLI only on state changes:
+    ``🌙 Guarded by Nightwatch · step X/3 · <healthy|paused|killed|shipped> · <issue URL>``
+  - Restores the original description cleanly when a rollout ends (`shipped` / `killed` / `abandoned`).
+  - Live screenshot captured at Step 1/3 in Flagsmith UI: [`docs/flagsmith-guarded.png`](docs/flagsmith-guarded.png).
+- **Release Report & Issue Closing (`report.ts`, `github.ts`, `api.ts`, `ReleaseReportCard.tsx`)**:
+  - Generates deterministic Release Report (summary line, full timeline, measured numbers, embedded `🔎 Evidence` card when killed, and Flagsmith official results).
+  - Posts it as the closing comment on GitHub, writes `reports/<flag>-<date>.md`, exposes `releaseReport` & `releaseReportPath` in Dashboard API/detail page, and closes the GitHub issue automatically.
+- **E2E Verification (all 6 scenarios verified for active guarded description, post-rollout restore, `reports/new_checkout-2026-11-27.md`, closing comment, and auto-closed issue)**:
+  - `guarded-normal`: https://github.com/Massvippin01/Test/issues/39 (shipped)
+  - `guarded-bug`: https://github.com/Massvippin01/Test/issues/40 (killed: `17.4s` detect, `15.0s` kill, `1.47s` cutoff)
+  - `autopilot-normal`: https://github.com/Massvippin01/Test/issues/41 (auto-shipped)
+  - `autopilot-bug`: https://github.com/Massvippin01/Test/issues/43 (auto-killed: `19.0s` detect, `0.0s` kill, `0.77s` cutoff)
+  - `outage`: https://github.com/Massvippin01/Test/issues/44 (paused with `· paused ·` description → `/abandon` → report + closed)
+  - `python-app`: https://github.com/Massvippin01/Test/issues/45 (ramped 5→25%, auto-killed: `18.9s` detect, `0.24s` cutoff)
+- **Unit Tests**: `49/49` (`@nightwatch/core`, incl. `report.test.ts`) + `2/2` (`@nightwatch/stats`) passing.
+
+**PHASE 6B FLAGSMITH+REPORT: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.
