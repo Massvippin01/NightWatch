@@ -60,6 +60,12 @@ export async function closeEventsDbPool(): Promise<void> {
   }
 }
 
+export interface EventNameConfig {
+  guardrailEvents?: string[];
+  successEvent?: string;
+  viewEvent?: string;
+}
+
 /**
  * Fetch raw event aggregates, post-exposure conversions/errors, 30-second windows,
  * and treatment cohort breakdown directly from Postgres using read-only credentials.
@@ -67,9 +73,16 @@ export async function closeEventsDbPool(): Promise<void> {
 export async function getBrakeEventsData(
   featureName: string,
   startedAt: Date,
-  environmentKey: string
+  environmentKey: string,
+  eventNames: EventNameConfig = {}
 ): Promise<BrakeEventData> {
   const pool = getEventsDbPool();
+  const guardrailEvents =
+    eventNames.guardrailEvents && eventNames.guardrailEvents.length > 0
+      ? eventNames.guardrailEvents
+      : ["error"];
+  const successEvent = eventNames.successEvent || "checkout";
+  const viewEvent = eventNames.viewEvent || "checkout_view";
 
   // 1. Distinct exposed identities per variant (using earliest exposure timestamp per user)
   const exposuresQuery = `
@@ -102,7 +115,7 @@ export async function getBrakeEventsData(
     FROM exposures e
     JOIN experimentation_sdkexperimentationevent ev
       ON e.identifier = ev.identifier
-    WHERE ev.event = 'error'
+    WHERE ev.event = ANY($4)
       AND ev.timestamp >= e.first_exposure_ts
       AND ev.environment_key = $3
     GROUP BY e.variant;
@@ -111,9 +124,10 @@ export async function getBrakeEventsData(
     featureName,
     startedAt,
     environmentKey,
+    guardrailEvents,
   ]);
 
-  // 3. Distinct checkout identities per variant (strictly post-exposure)
+  // 3. Distinct checkout/success identities per variant (strictly post-exposure)
   const checkoutsQuery = `
     WITH exposures AS (
       SELECT identifier, value as variant, MIN(timestamp) as first_exposure_ts
@@ -128,7 +142,7 @@ export async function getBrakeEventsData(
     FROM exposures e
     JOIN experimentation_sdkexperimentationevent ev
       ON e.identifier = ev.identifier
-    WHERE ev.event = 'checkout'
+    WHERE ev.event = $4
       AND ev.timestamp >= e.first_exposure_ts
       AND ev.environment_key = $3
     GROUP BY e.variant;
@@ -137,19 +151,21 @@ export async function getBrakeEventsData(
     featureName,
     startedAt,
     environmentKey,
+    successEvent,
   ]);
 
-  // 4. Distinct checkout_view identities (across all visitors)
+  // 4. Distinct view identities (across all visitors)
   const checkoutViewsQuery = `
     SELECT COUNT(DISTINCT identifier)::int as count
     FROM experimentation_sdkexperimentationevent
-    WHERE event = 'checkout_view'
+    WHERE event = $3
       AND timestamp >= $1
       AND environment_key = $2;
   `;
   const checkoutViewsRes = await pool.query<{ count: number }>(checkoutViewsQuery, [
     startedAt,
     environmentKey,
+    viewEvent,
   ]);
 
   // 5. Grouped 30-second windows for both variants (for Not Your Fault check)
@@ -170,7 +186,7 @@ export async function getBrakeEventsData(
         to_timestamp(floor(extract(epoch from timestamp) / 30) * 30) as window_start,
         identifier
       FROM experimentation_sdkexperimentationevent
-      WHERE event = 'error'
+      WHERE event = ANY($4)
         AND timestamp >= $2
         AND environment_key = $3
     )
@@ -190,7 +206,7 @@ export async function getBrakeEventsData(
     variant: string;
     exposed_count: number;
     error_count: number;
-  }>(windowsQuery, [featureName, startedAt, environmentKey]);
+  }>(windowsQuery, [featureName, startedAt, environmentKey, guardrailEvents]);
 
   // 6. Treatment cohort breakdown (from traits -> metadata -> identifier) for forensics
   const cohortQuery = `
@@ -208,7 +224,7 @@ export async function getBrakeEventsData(
     FROM trt_exposures e
     JOIN experimentation_sdkexperimentationevent ev
       ON e.identifier = ev.identifier
-    WHERE ev.event = 'error'
+    WHERE ev.event = ANY($4)
       AND ev.timestamp >= e.first_exposure_ts
       AND ev.environment_key = $3
     ORDER BY ev.identifier, ev.timestamp ASC;
@@ -217,6 +233,7 @@ export async function getBrakeEventsData(
     featureName,
     startedAt,
     environmentKey,
+    guardrailEvents,
   ]);
 
   const controlExposed = exposuresRes.rows.find((r) => r.variant === "control")?.count ?? 0;
@@ -285,9 +302,11 @@ export async function getKillErrorRows(
   featureName: string,
   startedAt: Date,
   environmentKey: string,
-  limit = 500
+  limit = 500,
+  guardrailEvents: string[] = ["error"]
 ): Promise<KillErrorEventRow[]> {
   const pool = getEventsDbPool();
+  const eventsList = guardrailEvents.length > 0 ? guardrailEvents : ["error"];
   const query = `
     WITH trt_exposures AS (
       SELECT identifier, MIN(timestamp) as first_exposure_ts
@@ -303,7 +322,7 @@ export async function getKillErrorRows(
     FROM trt_exposures e
     JOIN experimentation_sdkexperimentationevent ev
       ON e.identifier = ev.identifier
-    WHERE ev.event = 'error'
+    WHERE ev.event = ANY($5)
       AND ev.timestamp >= e.first_exposure_ts
       AND ev.environment_key = $3
     ORDER BY ev.timestamp ASC
@@ -315,15 +334,15 @@ export async function getKillErrorRows(
     timestamp: Date;
     traits: any;
     metadata: any;
-  }>(query, [featureName, startedAt, environmentKey, limit]);
+  }>(query, [featureName, startedAt, environmentKey, limit, eventsList]);
 
   return res.rows.map((r) => {
     const traits =
       typeof r.traits === "string"
         ? JSON.parse(r.traits)
         : r.traits && typeof r.traits === "object"
-        ? r.traits
-        : null;
+          ? r.traits
+          : null;
     const metadata =
       typeof r.metadata === "string" ? JSON.parse(r.metadata) : r.metadata || {};
     return {

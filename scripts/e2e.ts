@@ -13,7 +13,8 @@ type ScenarioName =
   | "guarded-bug"
   | "autopilot-normal"
   | "autopilot-bug"
-  | "outage";
+  | "outage"
+  | "python-app";
 
 const ALL_SCENARIOS: ScenarioName[] = [
   "guarded-normal",
@@ -21,6 +22,7 @@ const ALL_SCENARIOS: ScenarioName[] = [
   "autopilot-normal",
   "autopilot-bug",
   "outage",
+  "python-app",
 ];
 
 const HOLD_MINUTES = "0.5";
@@ -214,10 +216,13 @@ class HumanTestActor {
   }
 }
 
-async function verifyNoTreatmentServed(count = 20): Promise<number> {
+async function verifyNoTreatmentServed(
+  count = 20,
+  checkoutUrl = "http://localhost:3000/checkout"
+): Promise<number> {
   const checks = await Promise.all(
     Array.from({ length: count }, (_, i) =>
-      fetch("http://localhost:3000/checkout", {
+      fetch(checkoutUrl, {
         headers: { Cookie: `nightwatch_user_id=e2e-verify-${Date.now()}-${i}` },
       })
         .then((r) => r.text())
@@ -231,9 +236,11 @@ async function freshResetAndStart(opts: {
   mode: "guarded" | "autopilot";
   ship: "auto" | "ask";
   hypothesis: string;
+  pythonApp?: boolean;
 }) {
   setEnvKeys({
     OUTAGE_MODE: "false",
+    DEMO_SHOP_URL: opts.pythonApp ? "http://python-app:5001" : "http://demo-shop:3000",
     HOLD_MINUTES,
     BRAKE_INTERVAL_SECONDS,
     ACCELERATOR_INTERVAL_SECONDS,
@@ -241,7 +248,7 @@ async function freshResetAndStart(opts: {
     AUTOPILOT_SHIP: opts.ship,
   });
 
-  runCmd("docker compose down -v");
+  runCmd(opts.pythonApp ? "docker compose --profile python down -v" : "docker compose down -v");
   if (fs.existsSync(STATE_PATH)) fs.rmSync(STATE_PATH, { force: true });
   const rootState = path.resolve(process.cwd(), ".nightwatch-state.json");
   if (fs.existsSync(rootState)) fs.rmSync(rootState, { force: true });
@@ -249,10 +256,14 @@ async function freshResetAndStart(opts: {
   runCmd("docker compose up -d");
   await waitFlagsmithHealthy();
   runCmd("pnpm run setup");
-  runCmd("docker compose up -d --force-recreate demo-shop nightwatch-core dashboard");
+  if (opts.pythonApp) {
+    runCmd("docker compose --profile python up -d --force-recreate --build nightwatch-core dashboard python-app");
+  } else {
+    runCmd("docker compose up -d --force-recreate demo-shop nightwatch-core dashboard");
+  }
 
   // Wait briefly for API server inside nightwatch-core, then start rollout inside nightwatch-core container (/data/state.json)
-  await new Promise((r) => setTimeout(r, 3000));
+  await new Promise((r) => setTimeout(r, opts.pythonApp ? 4500 : 3000));
   runCmd(
     `docker compose exec -T nightwatch-core node dist/cli.js start new_checkout --mode ${opts.mode} --ship ${opts.ship} --hypothesis "${opts.hypothesis}"`
   );
@@ -271,13 +282,15 @@ async function runScenario(
   console.log(`E2E SCENARIO: ${scenario} (Round ${round}/2)`);
   console.log(`=================================================================`);
 
-  const mode = scenario.startsWith("autopilot") ? "autopilot" : "guarded";
+  const mode =
+    scenario.startsWith("autopilot") || scenario === "python-app" ? "autopilot" : "guarded";
   const ship = scenario === "autopilot-normal" ? "auto" : "ask";
 
   const initState = await freshResetAndStart({
     mode,
     ship,
     hypothesis: `E2E ${scenario} round ${round}`,
+    pythonApp: scenario === "python-app",
   });
   const issueNum: number = initState.issueNumber;
   const issueUrl: string = initState.issueUrl;
@@ -447,6 +460,53 @@ async function runScenario(
       };
     }
 
+    if (scenario === "python-app") {
+      await human.react(initState.decisionCommentId, "+1");
+      await waitForState("Python App Step 1", (s) => s.status === "running" && s.planApproved === true);
+
+      // Healthy Step 1 traffic -> autopilot ramps Step 1 (5%) -> Step 2 (25%)
+      runCmd("pnpm sim -- --baseUrl http://localhost:5001 --users 1350 --rate 85 --scenario normal --seed 42");
+      await waitForState("Python App Ramped to Step 2", (s) => s.currentStep >= 2);
+
+      // Hit Python app discount bug -> auto-kill + Evidence card
+      runCmd("pnpm sim -- --baseUrl http://localhost:5001 --users 400 --rate 75 --scenario bug --guest-share 0.45 --seed 44");
+      const killed = await waitForState(
+        "Python App Auto-Killed with Evidence",
+        (s) =>
+          s.status === "killed" &&
+          s.killPropagationMs !== undefined &&
+          s.evidencePosted === true &&
+          Boolean(s.evidence),
+        120_000
+      );
+      const trtRemaining = await verifyNoTreatmentServed(20, "http://localhost:5001/checkout");
+      if (trtRemaining !== 0) {
+        throw new Error(`Expected 0/20 post-kill treatment responses on python-app, saw ${trtRemaining}`);
+      }
+      const evidenceMd = String(killed.evidence?.markdown || "");
+      if (
+        !evidenceMd.includes("🔎 Evidence") ||
+        !evidenceMd.includes("app.py") ||
+        !evidenceMd.toLowerCase().includes("guest users")
+      ) {
+        throw new Error(`Python Evidence card missing expected app.py/guest fields:\n${evidenceMd}`);
+      }
+
+      return {
+        scenario,
+        round,
+        passed: true,
+        issueUrl,
+        timeToDetectSec: killed.timeToDetectMs !== undefined ? `${(killed.timeToDetectMs / 1000).toFixed(1)}s` : "—",
+        timeToKillSec: killed.timeToKillMs !== undefined ? `${(killed.timeToKillMs / 1000).toFixed(1)}s` : "0.0s",
+        killCutoffSec: killed.killPropagationMs !== undefined ? `${(killed.killPropagationMs / 1000).toFixed(2)}s` : "—",
+        usersProtected: `${killed.usersProtected ?? 0} (${(killed.protectedPercentage ?? 0).toFixed(1)}%)`,
+        brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
+        holdTime: `${HOLD_MINUTES}m`,
+        notes: "Python SDK app ramped 5%->25%, auto-killed, 0/20 live trt",
+      };
+    }
+
     // outage scenario: pause, no kill
     await human.react(initState.decisionCommentId, "+1");
     await waitForState("Step 1 running", (s) => s.status === "running" && s.currentStep === 1);
@@ -490,7 +550,7 @@ async function runScenario(
       notes: "OUTAGE_MODE=true -> paused (not_your_fault), zero kill",
     };
   } finally {
-    setEnvKeys({ OUTAGE_MODE: "false" });
+    setEnvKeys({ OUTAGE_MODE: "false", DEMO_SHOP_URL: "http://demo-shop:3000" });
     await human.closeIssue(issueNum, "E2E scenario finished.");
   }
 }
@@ -537,16 +597,17 @@ async function main() {
     scIdx !== -1 && args[scIdx + 1]
       ? (args[scIdx + 1].split(",").map((s) => s.trim()) as ScenarioName[])
       : positionalScenarios.length > 0
-      ? positionalScenarios
-      : ALL_SCENARIOS;
+        ? positionalScenarios
+        : ALL_SCENARIOS;
   const rIdx = args.indexOf("--rounds");
   const rounds =
     rIdx !== -1 && args[rIdx + 1]
       ? parseInt(args[rIdx + 1], 10)
       : positionalScenarios.length > 0
-      ? 1
-      : 2;
+        ? 1
+        : 2;
 
+  const origDemoUrl = env.DEMO_SHOP_URL || "http://demo-shop:3000";
   const origHold = env.HOLD_MINUTES || "3";
   const origBrake = env.BRAKE_INTERVAL_SECONDS || "30";
   const origAccel = env.ACCELERATOR_INTERVAL_SECONDS || "300";
@@ -566,6 +627,7 @@ async function main() {
   } finally {
     setEnvKeys({
       OUTAGE_MODE: "false",
+      DEMO_SHOP_URL: origDemoUrl,
       HOLD_MINUTES: origHold,
       BRAKE_INTERVAL_SECONDS: origBrake,
       ACCELERATOR_INTERVAL_SECONDS: origAccel,

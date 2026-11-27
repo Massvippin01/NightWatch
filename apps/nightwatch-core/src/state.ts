@@ -27,6 +27,11 @@ export interface RolloutState {
   rolloutMode?: "guarded" | "autopilot";
   planApproved?: boolean;
   shipMode?: "auto" | "ask";
+  steps?: number[];
+  holdMinutes?: number;
+  guardrailEvents?: string[];
+  successEvent?: string;
+  viewEvent?: string;
   status: "waiting" | "running" | "paused" | "killed" | "completed";
   currentStep: number;
   rolloutPercentage: number;

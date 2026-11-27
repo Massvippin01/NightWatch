@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as dotenv from "dotenv";
-import { METRIC_NAMES, FEATURE_NAME } from "@nightwatch/shared";
+import { loadNightwatchConfig } from "./config.js";
 import {
   bootstrapMasterApiKey,
   getOrCreateProject,
@@ -27,7 +27,7 @@ function maskSecret(val: string): string {
 
 /**
  * Merge managed env keys into existing .env contents without wiping user-configured
- * keys such as GITHUB_TOKEN, GITHUB_REPO, AI_* providers, or rule threshold overrides.
+ * keys such as GITHUB_TOKEN, GITHUB_REPO, GUARDRAIL thresholds, or NIGHTWATCH_CONFIG.
  */
 export function mergeEnvContent(
   existingContent: string,
@@ -117,34 +117,42 @@ async function main() {
   console.log(`  -> Warehouse id: ${whId}`);
 
   // 7. Metrics & Feature with keyed multivariate option (via Flagsmith CLI)
+  const nwCfg = loadNightwatchConfig();
   console.log("[6/7] Ensuring Metrics via Flagsmith CLI...");
-  const errorMetricId = await getOrCreateMetric(
-    env.apiKey,
-    {
-      name: METRIC_NAMES.ERROR,
-      aggregation: "occurrence",
-      direction: "down",
-      event: METRIC_NAMES.ERROR,
-    },
-    cliOpts
-  );
+  const guardrailMetricIds: number[] = [];
+  for (const gEvent of nwCfg.guardrailEvents) {
+    const mId = await getOrCreateMetric(
+      env.apiKey,
+      {
+        name: gEvent,
+        aggregation: "occurrence",
+        direction: "down",
+        event: gEvent,
+      },
+      cliOpts
+    );
+    guardrailMetricIds.push(mId);
+  }
+  const errorMetricId = guardrailMetricIds[0];
   const checkoutMetricId = await getOrCreateMetric(
     env.apiKey,
     {
-      name: METRIC_NAMES.CHECKOUT,
+      name: nwCfg.successEvent,
       aggregation: "occurrence",
       direction: "up",
-      event: METRIC_NAMES.CHECKOUT,
+      event: nwCfg.successEvent,
     },
     cliOpts
   );
-  console.log(`  -> Metrics: error id ${errorMetricId}, checkout id ${checkoutMetricId}`);
+  console.log(
+    `  -> Metrics: guardrails(${nwCfg.guardrailEvents.join(",")})=[${guardrailMetricIds.join(",")}], success(${nwCfg.successEvent})=${checkoutMetricId}`
+  );
 
-  console.log("[7/7] Ensuring Feature Flag with treatment key via Flagsmith CLI...");
+  console.log(`[7/7] Ensuring Feature Flag '${nwCfg.flag}' with treatment key via Flagsmith CLI...`);
   const featureId = await getOrCreateFeature(
     projectId,
-    FEATURE_NAME,
-    "Guarded Checkout Experience Rollout",
+    nwCfg.flag,
+    "Guarded Rollout Managed by Nightwatch",
     cliOpts
   );
   console.log(`  -> Feature flag id: ${featureId}`);

@@ -46,6 +46,12 @@ export class FlagsmithApiClient {
     return data as T;
   }
 
+  async checkHealth(): Promise<boolean> {
+    const origin = new URL(this.apiUrl).origin;
+    const res = await fetch(`${origin}/health`, { method: "GET" });
+    return res.ok;
+  }
+
   async getExperiment(envApiKey: string, expId: number): Promise<any> {
     return await this.get(`environments/${envApiKey}/experiments/${expId}/`);
   }

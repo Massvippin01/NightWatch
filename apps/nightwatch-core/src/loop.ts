@@ -1,6 +1,6 @@
 import { FlagsmithApiClient, findTreatmentProbeIdentities, probeTreatmentStopped } from "@nightwatch/flagsmith-client";
-import { ROLLOUT_STEPS } from "@nightwatch/shared";
 import { loadState, updateState, saveState, RolloutState, CorruptStateError, TimelineEntry } from "./state.js";
+import { buildStepConfig } from "./config.js";
 import { getBrakeEventsData, getKillErrorRows, BrakeEventData } from "./events.js";
 import { buildEvidenceReport } from "./evidence.js";
 import {
@@ -133,7 +133,7 @@ export async function applyGithubActionsCycle(
     try {
       if (cmd === "approve_plan") {
         if (state.status === "waiting" && state.rolloutMode === "autopilot") {
-          const step1 = ROLLOUT_STEPS[1];
+          const step1 = buildStepConfig(state.steps || [10, 50, 100], 1);
           await handlers.startExperiment(envApiKey, state.experimentId);
           await handlers.patchRollout(envApiKey, state.experimentId, mvOptionId, step1.rolloutPercentage, 50.0);
           state.status = "running";
@@ -167,7 +167,7 @@ export async function applyGithubActionsCycle(
             `⚠️ @${action.username}: Autopilot plan approval is required before Step 1. React 👍 on the plan comment or reply \`/approve-plan\`.`
           );
         } else if (state.status === "waiting") {
-          const step1 = ROLLOUT_STEPS[1];
+          const step1 = buildStepConfig(state.steps || [10, 50, 100], 1);
           await handlers.startExperiment(envApiKey, state.experimentId);
           await handlers.patchRollout(envApiKey, state.experimentId, mvOptionId, step1.rolloutPercentage, 50.0);
           state.status = "running";
@@ -185,11 +185,12 @@ export async function applyGithubActionsCycle(
           });
           await githubClient.postComment(
             state.issueNumber!,
-            `✅ Approved by @${action.username}. Starting Step 1/3 (${step1.expectedTreatmentShare}% of users see the new version).`
+            `✅ Approved by @${action.username}. Starting Step 1/${(state.steps || [10, 50, 100]).length} (${step1.expectedTreatmentShare}% of users see the new version).`
           );
-        } else if (state.status === "running" && state.currentStep < 3) {
+        } else if (state.status === "running" && state.currentStep < (state.steps || [10, 50, 100]).length) {
+          const stepsArr = state.steps || [10, 50, 100];
           const nextStepNum = state.currentStep + 1;
-          const nextStep = ROLLOUT_STEPS[nextStepNum];
+          const nextStep = buildStepConfig(stepsArr, nextStepNum);
           await handlers.patchRollout(
             envApiKey,
             state.experimentId,
@@ -210,7 +211,7 @@ export async function applyGithubActionsCycle(
           });
           await githubClient.postComment(
             state.issueNumber!,
-            `✅ Approved by @${action.username}. Moving to ${nextStep.expectedTreatmentShare}% of users seeing the new version (Step ${nextStepNum}/3).`
+            `✅ Approved by @${action.username}. Moving to ${nextStep.expectedTreatmentShare}% of users seeing the new version (Step ${nextStepNum}/${stepsArr.length}).`
           );
         } else {
           await githubClient.postComment(
@@ -448,10 +449,15 @@ async function triggerPostKillEvidence(
   try {
     const envApiKey = process.env.FLAGSMITH_CLIENT_KEY || "";
     const started = new Date(state.startedAt);
-    const rows = await getKillErrorRows(state.featureName, started, envApiKey, 500);
+    const evOpts = {
+      guardrailEvents: state.guardrailEvents,
+      successEvent: state.successEvent,
+      viewEvent: state.viewEvent,
+    };
+    const rows = await getKillErrorRows(state.featureName, started, envApiKey, 500, state.guardrailEvents);
     const metrics =
       brakeData ??
-      (await getBrakeEventsData(state.featureName, started, envApiKey).catch(() => null));
+      (await getBrakeEventsData(state.featureName, started, envApiKey, evOpts).catch(() => null));
 
     const controlExposed = metrics?.control.exposed ?? state.controlExposed ?? 0;
     const controlErrors = metrics?.control.errors ?? state.controlErrors ?? 0;
@@ -538,7 +544,13 @@ export async function executeBrakeCycle(
   const mvOptionId = state.mvOptionId ?? parseInt(process.env.FLAGSMITH_MV_OPTION_ID || "1", 10);
 
   const startedAt = new Date(state.startedAt);
-  const data = options?.eventData ?? (await getBrakeEventsData(state.featureName, startedAt, envApiKey));
+  const evOpts = {
+    guardrailEvents: state.guardrailEvents,
+    successEvent: state.successEvent,
+    viewEvent: state.viewEvent,
+  };
+  const data =
+    options?.eventData ?? (await getBrakeEventsData(state.featureName, startedAt, envApiKey, evOpts));
 
   const decision = evaluateBrakeRules(
     {
@@ -857,13 +869,22 @@ export async function executeAcceleratorCycle(
   }
 
   const actionHandlers = options?.handlers ?? defaultFlagsmithHandlers;
-  const config = getDefaultRulesConfig();
+  const baseConfig = getDefaultRulesConfig();
+  const config =
+    state.holdMinutes !== undefined ? { ...baseConfig, HOLD_MINUTES: state.holdMinutes } : baseConfig;
   const envApiKey = process.env.FLAGSMITH_CLIENT_KEY || "";
   const mvOptionId = state.mvOptionId ?? parseInt(process.env.FLAGSMITH_MV_OPTION_ID || "1", 10);
   const startedAt = new Date(state.startedAt);
+  const stepsArr = state.steps || [10, 50, 100];
+  const totalSteps = stepsArr.length;
 
+  const evOpts = {
+    guardrailEvents: state.guardrailEvents,
+    successEvent: state.successEvent,
+    viewEvent: state.viewEvent,
+  };
   const rawData =
-    options?.rawMetrics ?? (await getBrakeEventsData(state.featureName, startedAt, envApiKey));
+    options?.rawMetrics ?? (await getBrakeEventsData(state.featureName, startedAt, envApiKey, evOpts));
   const rawReady =
     rawData.control.exposed >= config.MIN_IDENTITIES_PER_VARIANT &&
     rawData.treatment.exposed >= config.MIN_IDENTITIES_PER_VARIANT;
@@ -900,9 +921,9 @@ export async function executeAcceleratorCycle(
     const evidenceStr = `Control ${metricsSource.control.exposed} (${metricsSource.control.errors} err, ${metricsSource.control.checkouts} chk) · Treatment ${metricsSource.treatment.exposed} (${metricsSource.treatment.errors} err, ${metricsSource.treatment.checkouts} chk) · Hold ${holdMinutesElapsed.toFixed(1)}m ≥ ${config.HOLD_MINUTES}m · No brake alarm (${sourceLabel})`;
     const isAutopilot = state.rolloutMode === "autopilot" && Boolean(state.planApproved);
 
-    if (isAutopilot && state.currentStep < 3) {
+    if (isAutopilot && state.currentStep < totalSteps) {
       const nextStepNum = state.currentStep + 1;
-      const nextStep = ROLLOUT_STEPS[nextStepNum];
+      const nextStep = buildStepConfig(stepsArr, nextStepNum);
       await actionHandlers.patchRollout(
         envApiKey,
         state.experimentId,
@@ -938,7 +959,7 @@ export async function executeAcceleratorCycle(
       return decision;
     }
 
-    if (isAutopilot && state.currentStep >= 3 && state.shipMode === "auto") {
+    if (isAutopilot && state.currentStep >= totalSteps && state.shipMode === "auto") {
       await actionHandlers.completeExperiment(envApiKey, state.experimentId, "variant", mvOptionId);
       updateState({
         status: "completed",
@@ -968,7 +989,7 @@ export async function executeAcceleratorCycle(
     );
 
     const targetDecision: RolloutState["pendingDecision"] =
-      state.currentStep >= 3 ? "ship" : "approve_step";
+      state.currentStep >= totalSteps ? "ship" : "approve_step";
     let decisionCommentId = state.decisionCommentId;
     let pendingDecision = state.pendingDecision;
 
@@ -979,12 +1000,12 @@ export async function executeAcceleratorCycle(
           formatDecisionComment("ship")
         );
       } else {
-        const nextStep = ROLLOUT_STEPS[state.currentStep + 1];
+        const nextStep = buildStepConfig(stepsArr, state.currentStep + 1);
         decisionCommentId = await githubClient.postComment(
           state.issueNumber,
           formatDecisionComment("approve_step", {
             stepNumber: state.currentStep + 1,
-            treatmentShare: nextStep?.expectedTreatmentShare ?? 25,
+            treatmentShare: nextStep.expectedTreatmentShare,
           })
         );
       }

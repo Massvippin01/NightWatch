@@ -30,6 +30,8 @@ import {
 } from "./flagsmith.js";
 import { createReadOnlyApiServer } from "./api.js";
 import { getDefaultRulesConfig } from "./rules.js";
+import { buildStepConfig, ConfigCliOverrides, loadNightwatchConfig } from "./config.js";
+import { formatDoctorReport, runDoctorChecks } from "./doctor.js";
 import {
   createGithubClientFromEnv,
   formatDecisionComment,
@@ -69,10 +71,16 @@ function parseFlagArg(args: string[], flag: string): string | undefined {
 }
 
 async function cmdStart(
-  featureName: string,
+  featureNameArg: string | undefined,
   hypothesis?: string,
-  options: { mode?: "guarded" | "autopilot"; ship?: "auto" | "ask" } = {}
+  overrides: ConfigCliOverrides = {}
 ) {
+  const cfg = loadNightwatchConfig({
+    ...overrides,
+    ...(featureNameArg ? { flag: featureNameArg } : {}),
+  });
+  const featureName = cfg.flag;
+
   const existing = loadState();
   if (existing && (existing.status === "running" || existing.status === "paused" || existing.status === "waiting")) {
     console.error(
@@ -81,35 +89,35 @@ async function cmdStart(
     process.exit(1);
   }
 
-  const rolloutMode: "guarded" | "autopilot" =
-    options.mode === "autopilot" || (options.mode === undefined && process.env.ROLLOUT_MODE === "autopilot")
-      ? "autopilot"
-      : "guarded";
-  const shipMode: "auto" | "ask" =
-    options.ship === "auto" || (options.ship === undefined && process.env.AUTOPILOT_SHIP === "auto")
-      ? "auto"
-      : "ask";
+  const rolloutMode = cfg.mode;
+  const shipMode = cfg.ship;
+  const step1 = buildStepConfig(cfg.steps, 1);
 
   console.log(`[nightwatch] Initializing ${rolloutMode} rollout for feature '${featureName}'...`);
   const { envApiKey, projectId } = getEnvConfig();
-  const rulesCfg = getDefaultRulesConfig();
-  const hypText = hypothesis || `Treatment ${featureName} increases conversions without increasing errors`;
+  const rulesCfg = { ...getDefaultRulesConfig(), HOLD_MINUTES: cfg.holdMinutes };
+  const hypText = hypothesis || `Treatment ${featureName} increases ${cfg.successEvent} without increasing ${cfg.guardrailEvents.join("/")}`;
 
   // 0. Dynamically resolve feature & keyed multivariate option via Flagsmith CLI
   const { featureId, mvOptionId } = await resolveFeatureAndTreatmentOption(projectId, featureName);
 
-  // 1. Ensure metrics via Flagsmith CLI
-  const errorMetricId = await getOrCreateMetric(envApiKey, {
-    name: METRIC_NAMES.ERROR,
-    aggregation: "occurrence",
-    direction: "down",
-    event: METRIC_NAMES.ERROR,
-  });
+  // 1. Ensure metrics from configured event names via Flagsmith CLI
+  const guardrailMetricIds: number[] = [];
+  for (const gEvent of cfg.guardrailEvents) {
+    const id = await getOrCreateMetric(envApiKey, {
+      name: gEvent,
+      aggregation: "occurrence",
+      direction: "down",
+      event: gEvent,
+    });
+    guardrailMetricIds.push(id);
+  }
+  const errorMetricId = guardrailMetricIds[0];
   const checkoutMetricId = await getOrCreateMetric(envApiKey, {
-    name: METRIC_NAMES.CHECKOUT,
+    name: cfg.successEvent,
     aggregation: "occurrence",
     direction: "up",
-    event: METRIC_NAMES.CHECKOUT,
+    event: cfg.successEvent,
   });
 
   // 2. Create experiment in waiting state (0% rollout) via Flagsmith CLI
@@ -133,6 +141,11 @@ async function cmdStart(
     rolloutMode,
     planApproved: rolloutMode === "autopilot" ? false : undefined,
     shipMode,
+    steps: cfg.steps,
+    holdMinutes: cfg.holdMinutes,
+    guardrailEvents: cfg.guardrailEvents,
+    successEvent: cfg.successEvent,
+    viewEvent: cfg.viewEvent,
     status: "waiting",
     currentStep: 0,
     rolloutPercentage: 0,
@@ -148,7 +161,7 @@ async function cmdStart(
         actor: "cli",
         source: "cli",
         action: "start",
-        details: `Created experiment #${exp.id} at 0% rollout`,
+        details: `Created experiment #${exp.id} at 0% rollout (steps=${cfg.steps.join(",")})`,
       },
     ],
     updatedAt: nowIso,
@@ -203,7 +216,10 @@ async function cmdStart(
           )
         : await gh.postComment(
             issue.issueNumber,
-            formatDecisionComment("approve_step", { stepNumber: 1, treatmentShare: 5 })
+            formatDecisionComment("approve_step", {
+              stepNumber: 1,
+              treatmentShare: step1.expectedTreatmentShare,
+            })
           );
     state.decisionCommentId = decId;
     state.pendingDecision = rolloutMode === "autopilot" ? "approve_plan" : "approve_step";
@@ -293,78 +309,58 @@ async function cmdStatus(jsonFlag: boolean) {
   console.log(JSON.stringify(state, null, 2));
 }
 
+async function cmdDoctor(jsonFlag = false): Promise<boolean> {
+  const summary = await runDoctorChecks();
+  if (jsonFlag) {
+    console.log(JSON.stringify(summary, null, 2));
+  } else {
+    console.log(formatDoctorReport(summary));
+  }
+  return summary.ok;
+}
+
 async function cmdInit() {
   console.log("=== NIGHTWATCH PRE-FLIGHT INIT ===");
+  const cfg = loadNightwatchConfig();
   const apiUrl = process.env.FLAGSMITH_API_URL || "http://localhost:8000/api/v1/";
   const urlObj = new URL(apiUrl);
   const eventsApiUrl = `${urlObj.origin}/api`;
   const envApiKey = process.env.FLAGSMITH_CLIENT_KEY || "";
   const token = process.env.FLAGSMITH_MASTER_API_KEY || process.env.FLAGSMITH_USER_TOKEN || "";
 
-  // 1. Flagsmith API reachability + metrics
-  let flagsmithOk = false;
+  // Ensure metrics from config (nightwatch.yml or defaults)
   if (envApiKey && token) {
     try {
-      const roClient = new FlagsmithApiClient({ apiUrl, token });
-      await roClient.listExperiments(envApiKey);
-      const errId = await getOrCreateMetric(envApiKey, {
-        name: METRIC_NAMES.ERROR,
-        aggregation: "occurrence",
-        direction: "down",
-        event: METRIC_NAMES.ERROR,
-      });
-      const chkId = await getOrCreateMetric(envApiKey, {
-        name: METRIC_NAMES.CHECKOUT,
+      for (const gEvent of cfg.guardrailEvents) {
+        await getOrCreateMetric(envApiKey, {
+          name: gEvent,
+          aggregation: "occurrence",
+          direction: "down",
+          event: gEvent,
+        });
+      }
+      await getOrCreateMetric(envApiKey, {
+        name: cfg.successEvent,
         aggregation: "occurrence",
         direction: "up",
-        event: METRIC_NAMES.CHECKOUT,
+        event: cfg.successEvent,
       });
-      flagsmithOk = true;
-      console.log(`✅ Flagsmith API & CLI reachable (error metric #${errId}, checkout metric #${chkId})`);
-    } catch (err: any) {
-      console.warn(`⚠️ Flagsmith check failed: ${err.message}`);
-    }
-  } else {
-    console.warn("⚠️ Missing FLAGSMITH_CLIENT_KEY or master/user token. Run 'pnpm run setup' first.");
-  }
-
-  // 2. Postgres read-only check (SELECT allowed, INSERT denied)
-  try {
-    const pool = getEventsDbPool();
-    await pool.query("SELECT COUNT(*)::int AS cnt FROM experimentation_sdkexperimentationevent");
-    let insertBlocked = false;
-    try {
-      await pool.query("DELETE FROM experimentation_sdkexperimentationevent WHERE id = -1");
     } catch {
-      insertBlocked = true;
+      // Doctor checks below will report exact Flagsmith status and fix
     }
-    console.log(`✅ Postgres readonly user verified (SELECT ok, write blocked: ${insertBlocked})`);
-  } catch (err: any) {
-    console.warn(`⚠️ Postgres readonly check failed: ${err.message}`);
-  } finally {
-    await closeEventsDbPool();
   }
 
-  // 3. GitHub token & repo write-access check
-  const gh = createGithubClientFromEnv();
-  if (gh) {
-    try {
-      const login = await gh.getBotLogin();
-      const perm = login ? await gh.checkPermission(login, "User") : { allowed: false, permission: "unknown" };
-      console.log(`✅ GitHub configured (${gh.owner}/${gh.repo}, token user: ${login || "fine-grained PAT"}, perm: ${perm.permission || "scoped"})`);
-    } catch (err: any) {
-      console.warn(`⚠️ GitHub check failed: ${err.message}`);
-    }
-  } else {
-    console.warn("⚠️ GITHUB_TOKEN or GITHUB_REPO not set in .env (human approvals require GitHub).");
-  }
-
-  // 4. Print 3-line Flagsmith Node SDK integration snippet (self-hosted eventsApiUrl included)
-  console.log("\n--- Drop-in 3-line SDK Snippet for Your App ---");
+  // Print 3-line Flagsmith SDK integration snippets (Node & Python)
+  console.log("\n--- Drop-in 3-line SDK Snippet for Your App (Node / Python) ---");
   console.log(`const flagsmith = new Flagsmith({ environmentKey: process.env.FLAGSMITH_SERVER_SIDE_KEY!, apiUrl: "${apiUrl}", enableLocalEvaluation: true, environmentRefreshIntervalSeconds: 2, enableEvents: true, eventProcessorConfig: { eventsApiUrl: "${eventsApiUrl}" } });`);
-  console.log(`const flag = await flagsmith.getExperimentFlag("${FEATURE_NAME}", userId); // on checkout render only`);
-  console.log(`await flagsmith.trackEvent("checkout", { identifier: userId }); // or trackEvent("error", { identifier: userId, metadata: { message, stack } })`);
-  console.log(`--- Init Status: ${flagsmithOk ? "READY" : "NEEDS CONFIG"} ---`);
+  console.log(`const flag = await flagsmith.getExperimentFlag("${cfg.flag}", userId); // server-side only`);
+  console.log(`await flagsmith.trackEvent("${cfg.successEvent}", { identifier: userId }); // or trackEvent("${cfg.guardrailEvents[0]}", { identifier: userId, metadata: { message, stack } })`);
+  console.log("");
+
+  const ok = await cmdDoctor(false);
+  if (!ok) {
+    process.exit(1);
+  }
 }
 
 async function cmdVerifySafety(jsonFlag: boolean) {
@@ -441,22 +437,32 @@ async function main() {
     case "init":
       await cmdInit();
       break;
+    case "doctor": {
+      const ok = await cmdDoctor(args.includes("--json"));
+      if (!ok) process.exit(1);
+      break;
+    }
     case "start": {
-      const feature = args[1] && !args[1].startsWith("--") ? args[1] : FEATURE_NAME;
+      const featurePos = args[1] && !args[1].startsWith("--") ? args[1] : undefined;
+      const featureFlag = parseFlagArg(args, "--flag") ?? featurePos;
       const hypothesis = parseFlagArg(args, "--hypothesis");
       const modeArg = parseFlagArg(args, "--mode");
       const shipArg = parseFlagArg(args, "--ship");
-      if (modeArg && modeArg !== "guarded" && modeArg !== "autopilot") {
-        console.error(`[nightwatch] Invalid --mode '${modeArg}'. Expected 'guarded' or 'autopilot'.`);
-        process.exit(1);
-      }
-      if (shipArg && shipArg !== "auto" && shipArg !== "ask") {
-        console.error(`[nightwatch] Invalid --ship '${shipArg}'. Expected 'auto' or 'ask'.`);
-        process.exit(1);
-      }
-      await cmdStart(feature, hypothesis, {
-        mode: modeArg as "guarded" | "autopilot" | undefined,
-        ship: shipArg as "auto" | "ask" | undefined,
+      const stepsArg = parseFlagArg(args, "--steps");
+      const holdArg = parseFlagArg(args, "--hold-minutes");
+      const guardArg = parseFlagArg(args, "--guardrail");
+      const successArg = parseFlagArg(args, "--success-event");
+      const viewArg = parseFlagArg(args, "--view-event");
+      const configArg = parseFlagArg(args, "--config");
+      await cmdStart(featureFlag, hypothesis, {
+        ...(modeArg !== undefined ? { mode: modeArg } : {}),
+        ...(shipArg !== undefined ? { ship: shipArg } : {}),
+        ...(stepsArg !== undefined ? { steps: stepsArg } : {}),
+        ...(holdArg !== undefined ? { holdMinutes: holdArg } : {}),
+        ...(guardArg !== undefined ? { guardrailEvents: guardArg } : {}),
+        ...(successArg !== undefined ? { successEvent: successArg } : {}),
+        ...(viewArg !== undefined ? { viewEvent: viewArg } : {}),
+        ...(configArg !== undefined ? { configPath: configArg } : {}),
       });
       break;
     }
@@ -485,8 +491,9 @@ async function main() {
     case "-h":
       console.log(`Nightwatch Guarded Rollouts CLI
 Commands:
-  init                                  Check Flagsmith + Postgres + GitHub and print SDK snippet
-  start <feature> [--mode guarded|autopilot] [--ship auto|ask] [--hypothesis "..."]
+  init                                  Create metrics, print SDK snippet, and run doctor
+  doctor [--json]                       Run 9-point pre-flight check (exit 1 on any ❌)
+  start [flag] [--mode guarded|autopilot] [--ship auto|ask] [--steps 10,50,100] [--hold-minutes 3] [--hypothesis "..."]
                                         Initialize guarded rollout and open GitHub issue
   status [feature] [--json]             Show current rollout state
   pause [feature]                       Pause active rollout via Flagsmith CLI

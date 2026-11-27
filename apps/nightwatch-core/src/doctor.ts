@@ -1,0 +1,402 @@
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import { Octokit } from "@octokit/rest";
+import { FlagsmithApiClient } from "@nightwatch/flagsmith-client";
+import { loadNightwatchConfig, NightwatchConfig } from "./config.js";
+import { getEventsDbPool, closeEventsDbPool } from "./events.js";
+import {
+  flagsmithCliApi,
+  getFlagsmithCliPath,
+  resolveFeatureAndTreatmentOption,
+} from "./flagsmith.js";
+import { parseGithubRepo } from "./github.js";
+
+export type DoctorStatus = "pass" | "warn" | "fail";
+
+export interface DoctorCheckResult {
+  id: string;
+  label: string;
+  status: DoctorStatus;
+  detail: string;
+  fix?: string;
+}
+
+export interface DoctorSummary {
+  ok: boolean;
+  checks: DoctorCheckResult[];
+}
+
+export interface DoctorDeps {
+  loadConfig?: () => NightwatchConfig;
+  checkFlagsmithReachable?: (apiUrl: string) => Promise<boolean>;
+  checkCliAuthenticated?: () => Promise<{ path: string }>;
+  checkExperimentationEnabled?: (
+    apiUrl: string,
+    envKey: string,
+    projectId: number,
+    flagName: string
+  ) => Promise<void>;
+  checkDbSelect?: () => Promise<number>;
+  checkRecentEvents?: () => Promise<number>;
+  getGithubAuth?: (token: string) => Promise<string>;
+  getRepoPushAccess?: (token: string, owner: string, repo: string) => Promise<{ push: boolean; detail: string }>;
+  closeDb?: () => Promise<void>;
+  env?: NodeJS.ProcessEnv;
+}
+
+function makeDefaultDeps(): Required<DoctorDeps> {
+  return {
+    loadConfig: () => loadNightwatchConfig(),
+    checkFlagsmithReachable: async (apiUrl: string) => {
+      const client = new FlagsmithApiClient({ apiUrl });
+      return client.checkHealth();
+    },
+    checkCliAuthenticated: async () => {
+      const cliPath = getFlagsmithCliPath();
+      if (cliPath !== "flagsmith" && !fs.existsSync(cliPath)) {
+        throw new Error(`Flagsmith CLI binary not found at '${cliPath}'.`);
+      }
+      const ver = spawnSync(cliPath, ["--version"], { encoding: "utf8", timeout: 5000 });
+      if (ver.status !== 0) {
+        throw new Error(`Flagsmith CLI failed to run (${ver.stderr || ver.error?.message || "exit " + ver.status}).`);
+      }
+      flagsmithCliApi("/api/v1/organisations/");
+      return { path: cliPath };
+    },
+    checkExperimentationEnabled: async (apiUrl, envKey, projectId, flagName) => {
+      const token =
+        process.env.FLAGSMITH_MASTER_API_KEY || process.env.FLAGSMITH_USER_TOKEN || "";
+      const roClient = new FlagsmithApiClient({ apiUrl, token });
+      await roClient.listExperiments(envKey);
+      await resolveFeatureAndTreatmentOption(projectId, flagName);
+    },
+    checkDbSelect: async () => {
+      const pool = getEventsDbPool();
+      const res = await pool.query<{ cnt: number }>(
+        "SELECT COUNT(*)::int AS cnt FROM experimentation_sdkexperimentationevent"
+      );
+      return res.rows[0]?.cnt ?? 0;
+    },
+    checkRecentEvents: async () => {
+      const pool = getEventsDbPool();
+      const res = await pool.query<{ cnt: number }>(
+        "SELECT COUNT(*)::int AS cnt FROM experimentation_sdkexperimentationevent WHERE timestamp >= NOW() - INTERVAL '10 minutes'"
+      );
+      return res.rows[0]?.cnt ?? 0;
+    },
+    getGithubAuth: async (token: string) => {
+      const octokit = new Octokit({ auth: token });
+      const res = await octokit.rest.users.getAuthenticated();
+      return res.data.login;
+    },
+    getRepoPushAccess: async (token: string, owner: string, repo: string) => {
+      const octokit = new Octokit({ auth: token });
+      const res = await octokit.rest.repos.get({ owner, repo });
+      const perms = (res.data as any).permissions || {};
+      const push = Boolean(perms.push || perms.admin || perms.maintain);
+      const role = perms.admin ? "admin" : perms.maintain ? "maintain" : perms.push ? "write" : "read";
+      return { push, detail: role };
+    },
+    closeDb: () => closeEventsDbPool(),
+    env: process.env,
+  };
+}
+
+export async function runDoctorChecks(overrides: DoctorDeps = {}): Promise<DoctorSummary> {
+  const deps: Required<DoctorDeps> = { ...makeDefaultDeps(), ...overrides };
+  const env = deps.env;
+  const checks: DoctorCheckResult[] = [];
+
+  const apiUrl = env.FLAGSMITH_API_URL || "http://localhost:8000/api/v1/";
+  const envKey = (env.FLAGSMITH_CLIENT_KEY || "").trim();
+  const projectId = parseInt(env.FLAGSMITH_PROJECT_ID || "1", 10);
+
+  // 1. Config valid (evaluate early so flag name is available)
+  let cfg: NightwatchConfig | null = null;
+  try {
+    cfg = deps.loadConfig();
+    checks.push({
+      id: "config_valid",
+      label: "Config valid",
+      status: "pass",
+      detail: `${cfg.configPath ? cfg.configPath : "defaults"} (flag=${cfg.flag}, mode=${cfg.mode}, steps=${cfg.steps.join(",")})`,
+    });
+  } catch (err: any) {
+    checks.push({
+      id: "config_valid",
+      label: "Config valid",
+      status: "fail",
+      detail: err.message,
+      fix: "Fix syntax/values in nightwatch.yml (or set NIGHTWATCH_CONFIG to a valid config file).",
+    });
+  }
+
+  const flagName = cfg?.flag || "new_checkout";
+
+  // 2. Flagsmith reachable
+  try {
+    const ok = await deps.checkFlagsmithReachable(apiUrl);
+    if (!ok) throw new Error(`Health endpoint at ${apiUrl} returned non-OK`);
+    checks.push({
+      id: "flagsmith_reachable",
+      label: "Flagsmith reachable",
+      status: "pass",
+      detail: apiUrl,
+    });
+  } catch (err: any) {
+    checks.push({
+      id: "flagsmith_reachable",
+      label: "Flagsmith reachable",
+      status: "fail",
+      detail: err.message,
+      fix: "Run 'docker compose up -d postgres flagsmith flagsmith-task-processor' and verify FLAGSMITH_API_URL in .env.",
+    });
+  }
+
+  // 3. CLI found and authenticated
+  try {
+    const cli = await deps.checkCliAuthenticated();
+    checks.push({
+      id: "cli_authenticated",
+      label: "Flagsmith CLI found and authenticated",
+      status: "pass",
+      detail: cli.path,
+    });
+  } catch (err: any) {
+    checks.push({
+      id: "cli_authenticated",
+      label: "Flagsmith CLI found and authenticated",
+      status: "fail",
+      detail: err.message,
+      fix: "Ensure Flagsmith CLI binary exists (FLAGSMITH_CLI_PATH) and run 'pnpm run setup' to populate FLAGSMITH_MASTER_API_KEY.",
+    });
+  }
+
+  // 4. Experimentation enabled
+  if (!envKey || envKey === "your_client_key_here") {
+    checks.push({
+      id: "experimentation_enabled",
+      label: "Experimentation enabled",
+      status: "fail",
+      detail: "FLAGSMITH_CLIENT_KEY is not configured.",
+      fix: "Run 'pnpm run setup' to create environment keys, metrics, and keyed multivariate feature flags.",
+    });
+  } else {
+    try {
+      await deps.checkExperimentationEnabled(apiUrl, envKey, projectId, flagName);
+      checks.push({
+        id: "experimentation_enabled",
+        label: "Experimentation enabled",
+        status: "pass",
+        detail: `Experiments API ready and feature '${flagName}' has keyed 'treatment' option`,
+      });
+    } catch (err: any) {
+      checks.push({
+        id: "experimentation_enabled",
+        label: "Experimentation enabled",
+        status: "fail",
+        detail: err.message,
+        fix: `Run 'pnpm run setup' (or enable experimentation & create multivariate option key='treatment' for feature '${flagName}').`,
+      });
+    }
+  }
+
+  // 5 & 6. Read-only DB SELECT & events received in last 10 min
+  let dbSelectOk = false;
+  try {
+    const totalRows = await deps.checkDbSelect();
+    dbSelectOk = true;
+    checks.push({
+      id: "db_readonly_select",
+      label: "Read-only DB user can SELECT events table",
+      status: "pass",
+      detail: `SELECT ok (${totalRows} total event rows)`,
+    });
+  } catch (err: any) {
+    checks.push({
+      id: "db_readonly_select",
+      label: "Read-only DB user can SELECT events table",
+      status: "fail",
+      detail: err.message,
+      fix: "Verify POSTGRES_HOST/PORT/DB/POSTGRES_READONLY_USER in .env and ensure docker/postgres-init/init-readonly.sql ran.",
+    });
+  }
+
+  if (!dbSelectOk) {
+    checks.push({
+      id: "recent_events",
+      label: "Events received in the last 10 min",
+      status: "fail",
+      detail: "Skipped because events table query failed.",
+      fix: "Fix Postgres read-only connection first, then send app traffic so events land in Flagsmith Postgres.",
+    });
+  } else {
+    try {
+      const recentCount = await deps.checkRecentEvents();
+      if (recentCount > 0) {
+        checks.push({
+          id: "recent_events",
+          label: "Events received in the last 10 min",
+          status: "pass",
+          detail: `${recentCount} events received in the last 10 minutes`,
+        });
+      } else {
+        checks.push({
+          id: "recent_events",
+          label: "Events received in the last 10 min",
+          status: "fail",
+          detail: "0 events received in the last 10 minutes",
+          fix: "Send test traffic to your app (e.g. 'pnpm sim -- --users 25') and ensure SDK enableEvents + eventsApiUrl point to self-hosted Flagsmith.",
+        });
+      }
+    } catch (err: any) {
+      checks.push({
+        id: "recent_events",
+        label: "Events received in the last 10 min",
+        status: "fail",
+        detail: err.message,
+        fix: "Verify Postgres read-only SELECT access and ensure app telemetry is reaching /api/v1/events/.",
+      });
+    } finally {
+      await deps.closeDb().catch(() => {});
+    }
+  }
+
+  // 7, 8, 9. GitHub token works; token user not repo owner (warn); repo push access
+  const ghToken = (env.GITHUB_TOKEN || "").trim();
+  const ghRepo = (env.GITHUB_REPO || "").trim();
+  let tokenLogin: string | null = null;
+
+  if (!ghToken || ghToken === "your_github_token_here") {
+    checks.push({
+      id: "github_token",
+      label: "GitHub token works",
+      status: "fail",
+      detail: "GITHUB_TOKEN is missing or still set to placeholder.",
+      fix: "Set GITHUB_TOKEN in .env (PAT with Issues R/W and repo push access for your bot account).",
+    });
+  } else {
+    try {
+      tokenLogin = await deps.getGithubAuth(ghToken);
+      checks.push({
+        id: "github_token",
+        label: "GitHub token works",
+        status: "pass",
+        detail: `Authenticated as @${tokenLogin}`,
+      });
+    } catch (err: any) {
+      checks.push({
+        id: "github_token",
+        label: "GitHub token works",
+        status: "fail",
+        detail: err.message,
+        fix: "Replace GITHUB_TOKEN in .env with a valid GitHub Personal Access Token.",
+      });
+    }
+  }
+
+  let parsedRepo: { owner: string; repo: string } | null = null;
+  if (ghRepo && ghRepo !== "owner/repo") {
+    try {
+      parsedRepo = parseGithubRepo(ghRepo);
+    } catch {
+      parsedRepo = null;
+    }
+  }
+
+  // Check 8: Token user is not the repo owner (warn)
+  if (!tokenLogin) {
+    checks.push({
+      id: "github_token_not_owner",
+      label: "Token user is not the repo owner",
+      status: "warn",
+      detail: "Skipped because GITHUB_TOKEN is not authenticated.",
+      fix: "Configure GITHUB_TOKEN using a dedicated bot account rather than your personal repo owner account.",
+    });
+  } else if (!parsedRepo) {
+    checks.push({
+      id: "github_token_not_owner",
+      label: "Token user is not the repo owner",
+      status: "warn",
+      detail: "GITHUB_REPO is not set to owner/repo; cannot compare owner.",
+      fix: "Set GITHUB_REPO=owner/repo in .env and ensure GITHUB_TOKEN belongs to a separate bot account.",
+    });
+  } else if (tokenLogin.toLowerCase() === parsedRepo.owner.toLowerCase()) {
+    checks.push({
+      id: "github_token_not_owner",
+      label: "Token user is not the repo owner",
+      status: "warn",
+      detail: `Token user (@${tokenLogin}) matches repo owner (@${parsedRepo.owner}); comments/reactions by @${tokenLogin} will be ignored by bot self-guard.`,
+      fix: `Create a separate bot GitHub user (with Write permission on ${ghRepo}) for GITHUB_TOKEN so @${parsedRepo.owner} can approve rollouts.`,
+    });
+  } else {
+    checks.push({
+      id: "github_token_not_owner",
+      label: "Token user is not the repo owner",
+      status: "pass",
+      detail: `Token user (@${tokenLogin}) differs from owner (@${parsedRepo.owner})`,
+    });
+  }
+
+  // Check 9: Repo push access
+  if (!ghToken || ghToken === "your_github_token_here" || !parsedRepo) {
+    checks.push({
+      id: "github_repo_push",
+      label: "Repo push access",
+      status: "fail",
+      detail: !ghToken || ghToken === "your_github_token_here"
+        ? "Cannot verify push access without a valid GITHUB_TOKEN."
+        : "GITHUB_REPO is missing or invalid (expected owner/repo).",
+      fix: "Set both GITHUB_TOKEN and GITHUB_REPO=owner/repo in .env and grant Write access on the repo.",
+    });
+  } else if (!tokenLogin) {
+    checks.push({
+      id: "github_repo_push",
+      label: "Repo push access",
+      status: "fail",
+      detail: "GITHUB_TOKEN failed authentication.",
+      fix: "Set a valid GITHUB_TOKEN with Write access to " + ghRepo + ".",
+    });
+  } else {
+    try {
+      const access = await deps.getRepoPushAccess(ghToken, parsedRepo.owner, parsedRepo.repo);
+      if (!access.push) {
+        throw new Error(`Permission is '${access.detail}', write/push required`);
+      }
+      checks.push({
+        id: "github_repo_push",
+        label: "Repo push access",
+        status: "pass",
+        detail: `${parsedRepo.owner}/${parsedRepo.repo} (${access.detail})`,
+      });
+    } catch (err: any) {
+      checks.push({
+        id: "github_repo_push",
+        label: "Repo push access",
+        status: "fail",
+        detail: err.message,
+        fix: `Grant @${tokenLogin} Write/Push access to ${parsedRepo.owner}/${parsedRepo.repo} and verify token repo scope.`,
+      });
+    }
+  }
+
+  const ok = checks.every((c) => c.status !== "fail");
+  return { ok, checks };
+}
+
+export function formatDoctorReport(summary: DoctorSummary): string {
+  const lines = ["=== NIGHTWATCH DOCTOR ==="];
+  for (const c of summary.checks) {
+    const icon = c.status === "pass" ? "✅" : c.status === "warn" ? "⚠️" : "❌";
+    lines.push(`${icon} ${c.label}: ${c.detail}`);
+    if (c.fix && c.status !== "pass") {
+      lines.push(`   Fix: ${c.fix}`);
+    }
+  }
+  lines.push(
+    summary.ok
+      ? "=== DOCTOR PASSED (ready for guarded rollouts) ==="
+      : "=== DOCTOR FAILED (fix ❌ items above) ==="
+  );
+  return lines.join("\n");
+}

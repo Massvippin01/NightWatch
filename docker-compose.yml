@@ -114,7 +114,7 @@ services:
       - HOLD_MINUTES=${HOLD_MINUTES:-3}
       - BRAKE_INTERVAL_SECONDS=${BRAKE_INTERVAL_SECONDS:-30}
       - ACCELERATOR_INTERVAL_SECONDS=${ACCELERATOR_INTERVAL_SECONDS:-300}
-      - DEMO_SHOP_URL=http://demo-shop:3000
+      - DEMO_SHOP_URL=${DEMO_SHOP_URL:-http://demo-shop:3000}
       - NIGHTWATCH_PORT=4000
       - STATE_FILE_PATH=/data/state.json
       - APP_SOURCE_DIR=/app/demo-shop-src
@@ -138,3 +138,18 @@ services:
       - NIGHTWATCH_CORE_URL=http://nightwatch-core:4000
     depends_on:
       - nightwatch-core
+
+  python-app:
+    build:
+      context: ./examples/python-app
+    ports:
+      - "5001:5001"
+    environment:
+      - FLAGSMITH_API_URL=http://flagsmith:8000/api/v1/
+      - FLAGSMITH_SERVER_SIDE_KEY=${FLAGSMITH_SERVER_SIDE_KEY}
+      - FLAG_NAME=${FLAG_NAME:-new_checkout}
+      - PORT=5001
+    depends_on:
+      - flagsmith
+    profiles:
+      - python

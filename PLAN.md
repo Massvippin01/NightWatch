@@ -280,6 +280,22 @@ Audit against `PLAN.md` Sections 0, 2, and 7:
 
 ---
 
+## Phase 6A Connect Evidence (`nightwatch.yml`, `doctor`, & Python Example)
+- **`nightwatch.yml` Config & Validation**: Added `apps/nightwatch-core/src/config.ts` (+ 3 unit tests in `config.test.ts`) supporting optional `nightwatch.yml` / `NIGHTWATCH_CONFIG` (`flag`, `steps`, `hold_minutes`, `mode`, `ship`, `guardrail_events`, `success_event`, `view_event`), clear validation messages, safe defaults with no file, CLI overrides (`--flag`, `--steps`, `--hold-minutes`, `--mode`, `--ship`, `--guardrail`, `--success-event`, `--view-event`), and automatic Flagsmith metric creation + SQL queries from configured event names across `setup.ts`, `cli.ts`, `events.ts`, and `loop.ts`.
+- **`nightwatch doctor` + `init` Integration**: Added `apps/nightwatch-core/src/doctor.ts` (+ 3 mocked unit test suites in `doctor.test.ts` covering all 9 checks):
+  - All 9 checks `✅` on local & Docker setup (`EXIT=0`, `3,126` events verified in last 10 min, `@zappyzap01` push access verified and separate from owner `@Massvippin01`).
+  - Removing `GITHUB_TOKEN` produces clear `❌` + actionable `Fix:` lines (`EXIT=1`).
+  - `nightwatch init` prints SDK snippet and runs `doctor` at the end (`EXIT=0`).
+- **Python SDK Example (`examples/python-app/`)**: Added `app.py` (using official `flagsmith` Python SDK `get_experiment_flag` + `track_event` to self-hosted `/api`), `requirements.txt`, `Dockerfile`, and `python` profile in `docker-compose.yml`.
+- **Live Python E2E (`pnpm e2e python-app`)**:
+  - Issue: `https://github.com/Massvippin01/Test/issues/36`
+  - Behavior: Approved once (`👍`) → ramped Step 1 (`5%`) to Step 2 (`25%`) on healthy traffic → hit discount bug → auto-killed (`18.6s` detect, `0.0s` auto-kill, `1.61s` live cutoff, `0/20` post-kill treatment, `1,414` / `89.2%` protected) → `🔎 Evidence` pointed at `app.py:30` and `100% of errors: guest users (49/49)`.
+- **Unit Tests**: `46/46` (`@nightwatch/core`) + `2/2` (`@nightwatch/stats`) passing.
+
+**PHASE 6A CONNECT: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.
