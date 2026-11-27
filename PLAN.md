@@ -384,6 +384,26 @@ Audit against `PLAN.md` Sections 0, 2, and 7:
 
 ---
 
+## Phase 8B Onboarding Evidence (5-Step `/setup` Wizard & Security Guards)
+- **5-Step Wizard UI (`apps/dashboard/src/app/setup/page.tsx`, `apps/dashboard/src/app/page.tsx`)**:
+  - Automatically redirects `/` -> `/setup` when `configured === false`; progress bar (`Step X of 5`) with Back/Next controls:
+    1. **Connect Flagsmith**: URL + API key -> `"Test connection"` -> ✅/❌ reusing existing `doctor.ts` checks (`flagsmith_reachable`, `cli_authenticated`, `experimentation_enabled`) plus optional fresh local bootstrap helper.
+    2. **Connect GitHub**: Repo + bot token -> checks list (`Token works`, `Token user is not the repo owner`, `Repo push access`) with plain fixes and one-sentence explanation of why a separate bot account is required.
+    3. **Add to your app**: Node.js / Python snippet tabs pre-filled with user's exact key, URL, and flag name + Copy button + live `"Waiting for your first event…"` panel polling until `"✅ Received from your app!"`.
+    4. **Choose how it runs**: `Guarded` (approve every step) vs `Autopilot` (approve once + optional auto-ship) with one-line explanations and copyable GitHub Action workflow snippet.
+    5. **Done**: `"Start your first guarded release"` button + `"View Releases"` completion.
+- **Security Boundaries (`apps/nightwatch-core/src/wizard.ts`, `apps/nightwatch-core/src/api.ts`, `apps/dashboard/src/app/api/setup/[...path]/route.ts`)**:
+  - Configuration written strictly to the Nightwatch data volume (`/data/nightwatch-config.json`, never `.env`); secrets are never returned by any endpoint after saving.
+  - Setup endpoints (`/api/setup/*`) strictly reject non-localhost requests (`403 Forbidden`) and require the one-time setup code printed in `nightwatch-core` startup logs (`401 Unauthorized` if missing/invalid/replayed); rest of dashboard API (`/api/rollouts*`, `/health`) remains read-only (`405`).
+- **Verification**:
+  - `pnpm build`, `pnpm test` (`54/54` `@nightwatch/core` + `2/2` `@nightwatch/stats`, including `src/wizard.test.ts`), and `pnpm nightwatch verify-safety` all pass.
+  - Verified on a clean `docker compose --profile python down -v` stack with `.env` = `.env.example`: opened `http://localhost:3001` -> auto-redirected to `/setup` -> completed Steps 1–5 to `"✅ Received from your app!"` and burned the one-time setup code (`setupCodeRequired: false`) without editing `.env`.
+  - Recorded `14.00s` (`319 KiB`) onboarding GIF in `docs/nightwatch-onboarding.gif`.
+
+**PHASE 8B ONBOARDING: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

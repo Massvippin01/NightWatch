@@ -36,6 +36,7 @@ import {
   formatDecisionComment,
 } from "./github.js";
 import { drainNextQueuedStart, pollAndHandleAutoStartIssues } from "./autostart.js";
+import { applyWizardConfigToEnv } from "./wizard.js";
 
 export interface WatchLoopOptions {
   runOnce?: boolean;
@@ -1171,6 +1172,7 @@ export async function executeAcceleratorCycle(
  * Main watch loop running the 30s GitHub poll, 30s brake check, and 5m accelerator check.
  */
 export async function runWatchLoop(options: WatchLoopOptions = {}): Promise<void> {
+  applyWizardConfigToEnv();
   const brakeIntervalMs = options.brakeIntervalMs ?? 30000;
   const githubPollIntervalMs = options.githubPollIntervalMs ?? 30000;
   const envAccelSec = process.env.ACCELERATOR_INTERVAL_SECONDS
@@ -1178,7 +1180,7 @@ export async function runWatchLoop(options: WatchLoopOptions = {}): Promise<void
     : 300;
   const accelIntervalMs =
     options.acceleratorIntervalMs ?? (Number.isFinite(envAccelSec) && envAccelSec > 0 ? envAccelSec * 1000 : 300000);
-  const githubClient =
+  let githubClient =
     options.githubClient !== undefined ? options.githubClient : createGithubClientFromEnv();
 
   console.log(`=== NIGHTWATCH GUARD LOOP STARTED ===`);
@@ -1205,6 +1207,14 @@ export async function runWatchLoop(options: WatchLoopOptions = {}): Promise<void
 
   try {
     while (true) {
+      if (!githubClient && options.githubClient === undefined) {
+        applyWizardConfigToEnv();
+        const maybeGh = createGithubClientFromEnv();
+        if (maybeGh) {
+          githubClient = maybeGh;
+          console.log(`GitHub Control Plane connected: ${githubClient.owner}/${githubClient.repo}`);
+        }
+      }
       let state: RolloutState | null;
       try {
         state = loadState();

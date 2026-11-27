@@ -42,8 +42,10 @@ import {
 } from "./github.js";
 import { runWatchLoop, finalizeRolloutRelease } from "./loop.js";
 import { provisionFlagsmithForRollout } from "./autostart.js";
+import { applyWizardConfigToEnv } from "./wizard.js";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
+applyWizardConfigToEnv();
 
 export const HUMAN_ONLY_MESSAGE = "Approving and shipping are human-only. Use the GitHub issue.";
 

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowRight, ExternalLink, ShieldCheck } from "lucide-react";
 import { Card, CardContent, StatusPill } from "@/components/ui/primitives";
 import {
@@ -13,11 +14,21 @@ import {
 } from "@/lib/plain";
 
 export default function ReleasesPage() {
+  const router = useRouter();
   const [rollouts, setRollouts] = useState<PlainRolloutSummary[]>([]);
   const [offline, setOffline] = useState(false);
 
   useEffect(() => {
     let active = true;
+    fetch("/api/setup/status", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((s) => {
+        if (active && s && s.configured === false) {
+          router.replace("/setup");
+        }
+      })
+      .catch(() => {});
+
     const load = async () => {
       try {
         const res = await fetch("/api/rollouts", { cache: "no-store" });
@@ -35,7 +46,7 @@ export default function ReleasesPage() {
       active = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [router]);
 
   const waitingRelease = rollouts.find((r) => needsHumanApproval(r));
 

@@ -85,6 +85,8 @@ services:
       - FLAGSMITH_SERVER_SIDE_KEY=${FLAGSMITH_SERVER_SIDE_KEY}
       - FLAG_NAME=${FLAG_NAME:-new_checkout}
       - OUTAGE_MODE=${OUTAGE_MODE:-false}
+    volumes:
+      - ./.nightwatch-data:/data:ro
     depends_on:
       - flagsmith
 
@@ -118,6 +120,7 @@ services:
       - ACCELERATOR_INTERVAL_SECONDS=${ACCELERATOR_INTERVAL_SECONDS:-300}
       - DEMO_SHOP_URL=${DEMO_SHOP_URL:-http://demo-shop:3000}
       - NIGHTWATCH_PORT=4000
+      - NIGHTWATCH_ALLOW_DOCKER_PROXY=true
       - STATE_FILE_PATH=/data/state.json
       - REPORTS_DIR=/app/reports
       - APP_SOURCE_DIR=/app/demo-shop-src

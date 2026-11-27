@@ -56,10 +56,12 @@ pnpm e2e                                                   # runs guarded, autop
 
 ## Quick Start
 
+**Browser onboarding wizard (`/setup`)** — On an unconfigured fresh stack (`docker compose up -d`), opening `http://localhost:3001` launches the 5-step setup wizard automatically (`Step 1` Flagsmith -> `Step 2` GitHub bot checks -> `Step 3` copyable Node/Python snippet + live `"✅ Received from your app!"` check -> `Step 4` Guarded/Autopilot -> `Step 5` Start first guarded release). Enter only the one-time setup code printed in `docker compose logs nightwatch-core`; credentials are written strictly to the Nightwatch data volume (`/data/nightwatch-config.json`), never to `.env`, and are never echoed back after saving.
+
 ```bash
-cp .env.example .env                                              # set GITHUB_TOKEN (bot account), GITHUB_REPO=owner/repo (plus HUMAN_TEST_TOKEN for pnpm e2e)
+cp .env.example .env                                              # or open http://localhost:3001/setup on fresh stack without editing .env
 docker compose up -d postgres flagsmith flagsmith-task-processor   # start Postgres & Flagsmith first
-pnpm install && pnpm build && pnpm run setup                      # build & write Flagsmith keys/metrics into .env
+pnpm install && pnpm build && pnpm run setup                      # build & write Flagsmith keys/metrics into .env (or use /setup wizard)
 docker compose up -d                                              # start demo-shop, nightwatch-core & dashboard with real keys
 pnpm sim -- --users 25 --rate 2 && pnpm nightwatch doctor         # generate events (~12s flush) & pass all 9 doctor checks
 pnpm demo                                                         # interactive demo (waits for your 👍 / 👎; add --auto-approve for unattended runs, or pnpm e2e)
@@ -153,6 +155,9 @@ Measured live against self-hosted Flagsmith Docker containers (from [PLAN.md](PL
 
 ### Flagsmith UI — Live Guarded Flag Description
 ![Flagsmith Flag Guarded by Nightwatch](docs/flagsmith-guarded.png)
+
+### Onboarding Wizard (`/setup` — Zero-Terminal Setup GIF)
+![Nightwatch Onboarding Wizard](docs/nightwatch-onboarding.gif)
 
 ### Releases Overview (`/` — Light & Dark Mode)
 ![Nightwatch Releases Overview](docs/releases-list.png)

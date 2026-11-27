@@ -1,6 +1,19 @@
 import * as http from "node:http";
 import { loadState, RolloutState } from "./state.js";
 import { evaluateBrakeRules, getDefaultRulesConfig } from "./rules.js";
+import {
+  applyWizardConfigToEnv,
+  checkRecentEventsWizardStep,
+  consumeSetupCode,
+  getWizardPublicStatus,
+  initializeSetupCode,
+  isLocalhostRequest,
+  saveWizardConfiguration,
+  startFirstReleaseFromWizard,
+  testFlagsmithWizardStep,
+  testGithubWizardStep,
+  verifySetupCode,
+} from "./wizard.js";
 
 export interface RolloutSummary {
   id: string;
@@ -98,14 +111,128 @@ export function toRolloutSummary(state: RolloutState, overrideId?: string): Roll
   };
 }
 
+function readJsonBody(req: http.IncomingMessage): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on("data", (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > 65_536) {
+        reject(new Error("Request body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error("Invalid JSON body"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
 /**
- * Create the strictly read-only Nightwatch Core HTTP server for the Dashboard.
- * Exposes ONLY GET /health, GET /api/rollouts, and GET /api/rollouts/:id.
+ * Create the strictly read-only Nightwatch Core HTTP server for the Dashboard
+ * plus localhost-only, setup-code-guarded onboarding routes (/api/setup/*).
  */
 export function createReadOnlyApiServer(): http.Server {
-  return http.createServer((req, res) => {
+  return http.createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
     res.setHeader("Access-Control-Allow-Origin", "*");
+
+    const urlPath = (req.url || "/").split("?")[0];
+
+    if (urlPath.startsWith("/api/setup")) {
+      if (!isLocalhostRequest(req)) {
+        res.statusCode = 403;
+        res.end(JSON.stringify({ error: "Setup wizard is only reachable from localhost." }));
+        return;
+      }
+
+      if (urlPath === "/api/setup/status" && req.method === "GET") {
+        res.statusCode = 200;
+        res.end(JSON.stringify(getWizardPublicStatus()));
+        return;
+      }
+
+      if (req.method !== "GET" && req.method !== "POST") {
+        res.statusCode = 405;
+        res.end(JSON.stringify({ error: "Method Not Allowed" }));
+        return;
+      }
+
+      const codeHeader = req.headers["x-nightwatch-setup-code"];
+      const providedCode = Array.isArray(codeHeader) ? codeHeader[0] : codeHeader;
+      if (!verifySetupCode(providedCode)) {
+        res.statusCode = 401;
+        res.end(
+          JSON.stringify({
+            error: "Invalid or expired one-time setup code. Check nightwatch-core logs for the setup code.",
+          })
+        );
+        return;
+      }
+
+      try {
+        if (urlPath === "/api/setup/verify-code" && req.method === "POST") {
+          res.statusCode = 200;
+          res.end(JSON.stringify({ ok: true }));
+          return;
+        }
+        if (urlPath === "/api/setup/events" && req.method === "GET") {
+          const result = await checkRecentEventsWizardStep();
+          res.statusCode = 200;
+          res.end(JSON.stringify(result));
+          return;
+        }
+        if (req.method === "POST") {
+          const body = await readJsonBody(req);
+          if (urlPath === "/api/setup/flagsmith") {
+            const result = await testFlagsmithWizardStep(body);
+            res.statusCode = 200;
+            res.end(JSON.stringify(result));
+            return;
+          }
+          if (urlPath === "/api/setup/github") {
+            const result = await testGithubWizardStep(body);
+            res.statusCode = 200;
+            res.end(JSON.stringify(result));
+            return;
+          }
+          if (urlPath === "/api/setup/save") {
+            const status = saveWizardConfiguration(body);
+            res.statusCode = 200;
+            res.end(JSON.stringify({ ok: true, status }));
+            return;
+          }
+          if (urlPath === "/api/setup/start-first") {
+            const started = await startFirstReleaseFromWizard();
+            res.statusCode = 200;
+            res.end(JSON.stringify({ ok: true, ...started }));
+            return;
+          }
+          if (urlPath === "/api/setup/complete") {
+            consumeSetupCode();
+            res.statusCode = 200;
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+        }
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: "Setup endpoint not found" }));
+        return;
+      } catch (err: any) {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: err?.message || "Setup error" }));
+        return;
+      }
+    }
 
     if (req.method !== "GET" && req.method !== "HEAD") {
       res.statusCode = 405;
@@ -116,8 +243,6 @@ export function createReadOnlyApiServer(): http.Server {
       );
       return;
     }
-
-    const urlPath = (req.url || "/").split("?")[0];
 
     if (urlPath === "/health") {
       res.statusCode = 200;
@@ -229,9 +354,15 @@ export function startReadOnlyApiServer(
   port = parseInt(process.env.NIGHTWATCH_PORT || "4000", 10),
   host = process.env.NIGHTWATCH_API_HOST || "0.0.0.0"
 ): http.Server {
+  applyWizardConfigToEnv();
+  const setupCode = initializeSetupCode();
   const server = createReadOnlyApiServer();
   server.listen(port, host, () => {
     console.log(`[API] Read-only dashboard API listening on http://${host}:${port}`);
+    if (setupCode) {
+      console.log(`\n🔐 [SETUP] One-time setup code: ${setupCode}`);
+      console.log(`   Open http://localhost:3001/setup to configure Nightwatch.\n`);
+    }
   });
   return server;
 }
