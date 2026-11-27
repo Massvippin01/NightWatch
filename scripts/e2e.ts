@@ -331,7 +331,7 @@ async function freshResetAndStart(opts: {
     AUTOPILOT_SHIP: opts.ship,
   });
 
-  runCmd(opts.pythonApp ? "docker compose --profile python down -v" : "docker compose down -v");
+  runCmd("docker compose --profile python down -v");
   if (fs.existsSync(STATE_PATH)) fs.rmSync(STATE_PATH, { force: true });
   const rootState = path.resolve(process.cwd(), ".nightwatch-state.json");
   if (fs.existsSync(rootState)) fs.rmSync(rootState, { force: true });

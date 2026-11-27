@@ -180,7 +180,7 @@ async function main() {
       ACCELERATOR_INTERVAL_SECONDS: "30",
     });
 
-    run("docker compose down -v");
+    run("docker compose --profile python down -v");
     if (fs.existsSync(STATE_PATH)) {
       fs.rmSync(STATE_PATH, { force: true });
     }
