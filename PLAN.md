@@ -351,6 +351,25 @@ Audit against `PLAN.md` Sections 0, 2, and 7:
 
 ---
 
+## Phase 4 Fresh-Clone Verification (`NightWatch-fresh2`) & Final README Fixes
+- **Removed Synthetic GitHub Render**: Deleted `render_issue.py`, `issue48.html`, and `issue48.json` from scratch; retained real captures in `docs/` (`flagsmith-guarded.png`, `dashboard-overview.png`, `dashboard-kill.png`, `evidence-card.png`, `release-report.png`, `nightwatch-autokill.gif`, custom owned `architecture.png`, and user-supplied `github-issue.png`).
+- **Fresh Clone Verification**: Cloned `Massvippin01/NightWatch` into a brand-new empty folder (`NightWatch-fresh2`) with `.env` created solely from `.env.example` + GitHub credentials (`GITHUB_TOKEN`, `GITHUB_REPO`, `HUMAN_TEST_TOKEN`), followed `README.md` Quick Start:
+  - `pnpm nightwatch doctor`: all 9/9 checks `✅` (`EXIT=0`).
+  - `pnpm demo` (Issue #50): `16.5s` detect, `16.4s` kill, `1,277` (`82.8%`) protected at `15s` brake / `0.5m` hold.
+  - `pnpm demo --auto-approve`: unattended demo run passed end-to-end (`18.6s` detect, `15.9s` kill, `1,238` / `80.3%` protected, `~273` errors prevented at `15s` brake / `0.5m` hold).
+  - `pnpm e2e`: verified `guarded-normal` (#53, #54), `guarded-bug` (#55, #56), `autopilot-normal` (#57, #58), `autopilot-bug` (#59, #60), `outage` (#61, #62), and `python-app` (#63: `19.2s` detect, `0.0s` auto-kill, `1.27s` cutoff, `1,408` / `88.8%` protected at `15s` brake / `0.5m` hold).
+- **Bugs & README Clarity Fixes Applied**:
+  1. Ordered `README.md` Quick Start & Judges tour cleanly: start Postgres + Flagsmith first, build + `pnpm run setup`, start `demo-shop` / `nightwatch-core` / `dashboard` once keys exist, run `pnpm sim -- --users 25 --rate 2` before `nightwatch doctor` (spanning the SDK's 10s event flush window), and documented `pnpm demo --auto-approve`.
+  2. Verified every measured number in `README.md` states the `15s` brake interval and `0.5m` hold time it was measured with, and replaced approximate `1,400+` with exact measured `1,414 (89.2%)`.
+  3. Added `FlagsmithApiClient.checkHealth()` readiness wait (`waitForFlagsmithReady`) to `apps/nightwatch-core/src/setup.ts` so `pnpm run setup` never races container startup.
+  4. Updated `scripts/demo.ts`: added `waitHttpHealthy` for Flagsmith & Demo Shop, recreated `dashboard` alongside `demo-shop`/`nightwatch-core`, sized step traffic cleanly (`1200` / `400` / `300` users) for `>= 50` exposed/variant at Step 1, added `--auto-approve` (reading `HUMAN_TEST_TOKEN` strictly inside `scripts/`), and tore down `--profile python` cleanly.
+  5. Fixed issue-close race in `apps/nightwatch-core/src/loop.ts` (`releaseReportPosted: true` persisted after `postComment` & `closeIssue`) and added 20s closure polling in `scripts/e2e.ts` + `--profile python down -v` teardown.
+  6. Isolated `REPORTS_DIR` in `apps/nightwatch-core/src/autopilot.test.ts` so unit tests never write report artifacts into `reports/`.
+
+**PHASE 4: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.
