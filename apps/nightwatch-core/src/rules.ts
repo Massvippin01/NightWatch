@@ -8,6 +8,7 @@ import {
 import {
   ErrorFingerprintStat,
   SegmentVariantStats,
+  FailingSegmentDetail,
   DetectorThresholds,
   getDefaultDetectorThresholds,
   detectNewErrorType,
@@ -26,7 +27,7 @@ export {
   fingerprintError,
   computePercentile,
 };
-export type { ErrorFingerprintStat, SegmentVariantStats, DetectorThresholds };
+export type { ErrorFingerprintStat, SegmentVariantStats, FailingSegmentDetail, DetectorThresholds };
 
 export interface VariantMetrics {
   exposed: number;
@@ -129,6 +130,7 @@ export interface BrakeDecision {
     latestControlWindowErrorRate?: number;
     gateChecklist?: GateChecklist;
     detector?: TriggeredDetectorInfo;
+    failingSegment?: FailingSegmentDetail;
     detectorBreaches?: DetectorBreachCounters;
     latencySummary?: {
       controlMeanMs: number;
@@ -443,6 +445,9 @@ export function evaluateBrakeRules(
         chanceControlBeatsTreatmentOnError: chanceControlBeatsTreatment,
         gateChecklist,
         detector,
+        ...(detector.id === "segment" && segRes.failingSegment
+          ? { failingSegment: segRes.failingSegment }
+          : {}),
         detectorBreaches: nextCounters,
         latencySummary,
       },
@@ -552,6 +557,7 @@ export interface AcceleratorRulesInput {
   treatment: VariantMetrics;
   holdMinutesElapsed: number;
   brakeDecision: BrakeDecision;
+  isSegmentStage?: boolean;
 }
 
 export interface AcceleratorDecision {
@@ -585,7 +591,38 @@ export function evaluateAcceleratorRules(
     };
   }
 
-  // 2. Past "collecting data": >= 50 identities per variant AND >= 5 conversions per variant
+  // 2. Pre-experiment segment stages have 0 general-audience exposures and advance after hold time
+  if (input.isSegmentStage) {
+    const holdTimeSatisfied = holdMinutesElapsed >= config.HOLD_MINUTES;
+    if (!holdTimeSatisfied) {
+      return {
+        readyForApproval: false,
+        canAdvanceAutomatically: false,
+        reason: `Segment stage hold time not yet satisfied (${holdMinutesElapsed.toFixed(1)}m < ${config.HOLD_MINUTES}m required).`,
+        details: {
+          pastCollectingData: true,
+          errorAcceptable: true,
+          checkoutAcceptable: true,
+          holdTimeElapsed: holdMinutesElapsed,
+          holdTimeRequired: config.HOLD_MINUTES,
+        },
+      };
+    }
+    return {
+      readyForApproval: true,
+      canAdvanceAutomatically: false,
+      reason: `Segment stage hold satisfied (${holdMinutesElapsed.toFixed(1)}m >= ${config.HOLD_MINUTES}m).`,
+      details: {
+        pastCollectingData: true,
+        errorAcceptable: true,
+        checkoutAcceptable: true,
+        holdTimeElapsed: holdMinutesElapsed,
+        holdTimeRequired: config.HOLD_MINUTES,
+      },
+    };
+  }
+
+  // 3. Past "collecting data": >= 50 identities per variant AND >= 5 conversions per variant
   const pastCollectingData =
     control.exposed >= 50 &&
     treatment.exposed >= 50 &&

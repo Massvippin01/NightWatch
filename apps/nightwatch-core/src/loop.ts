@@ -1,5 +1,5 @@
 import { FlagsmithApiClient, findTreatmentProbeIdentities, probeTreatmentStopped } from "@nightwatch/flagsmith-client";
-import { loadState, updateState, saveState, RolloutState, CorruptStateError, TimelineEntry } from "./state.js";
+import { loadState, updateState, saveState, RolloutState, CorruptStateError, TimelineEntry, PendingPartialTarget, PartialRollbackRecord } from "./state.js";
 import { buildStepConfig, loadNightwatchConfig } from "./config.js";
 import { getBrakeEventsData, getKillErrorRows, BrakeEventData } from "./events.js";
 import { buildEvidenceReport } from "./evidence.js";
@@ -21,7 +21,13 @@ import {
   completeExperiment,
   refreshExperimentResults,
   setFeatureDescription,
+  cleanupNightwatchTargeting,
 } from "./flagsmith.js";
+import {
+  activateStageSegmentOverride,
+  applyPartialRollbackOverride,
+  formatStageSummary,
+} from "./targeting.js";
 import {
   renderReleaseReport,
   saveReleaseReportFile,
@@ -70,6 +76,157 @@ function appendTimeline(state: RolloutState, entry: Omit<TimelineEntry, "timesta
   return list;
 }
 
+function getExcludedSegmentRules(state: Pick<RolloutState, "partialRollbacks">): Array<{ trait: string; value: string }> {
+  return (state.partialRollbacks || []).map((r) => ({ trait: r.trait, value: r.value }));
+}
+
+async function enterStageInRollout(
+  state: RolloutState,
+  stageIndex: number,
+  params: {
+    envApiKey: string;
+    projectId: number;
+    mvOptionId: number;
+    handlers: FlagsmithActionHandlers;
+  }
+): Promise<string> {
+  const stages = state.stages || [];
+  const stage = stages[stageIndex];
+  const nowIso = new Date().toISOString();
+
+  if (!stage) {
+    return "rollout";
+  }
+
+  if (stage.kind === "segment") {
+    const res = await activateStageSegmentOverride({
+      envApiKey: params.envApiKey,
+      projectId: params.projectId,
+      featureId: state.featureId ?? parseInt(process.env.FLAGSMITH_FEATURE_ID || "1", 10),
+      mvOptionId: params.mvOptionId,
+      featureName: state.featureName,
+      stage,
+      existingCleanup: state.flagsmithCleanup,
+    });
+    state.flagsmithCleanup = res.cleanup;
+    state.currentStageIndex = stageIndex;
+    state.stageStartedAt = nowIso;
+    state.stepStartedAt = nowIso;
+    state.rolloutPercentage = 0;
+    return formatStageSummary(stage);
+  }
+
+  const pct = stage.percentage ?? 10;
+  const pctStepNum = Math.max(
+    1,
+    stages.slice(0, stageIndex + 1).filter((s) => s.kind === "percentage").length
+  );
+  await params.handlers.patchRollout(
+    params.envApiKey,
+    state.experimentId,
+    params.mvOptionId,
+    pct,
+    50.0
+  );
+  state.currentStageIndex = stageIndex;
+  state.currentStep = pctStepNum;
+  state.rolloutPercentage = pct;
+  state.stageStartedAt = nowIso;
+  state.stepStartedAt = nowIso;
+  return formatStageSummary(stage);
+}
+
+async function executePartialRollback(
+  state: RolloutState,
+  target: PendingPartialTarget,
+  params: {
+    actor: string;
+    source: TimelineEntry["source"];
+    auto: boolean;
+    envApiKey: string;
+    projectId: number;
+    mvOptionId: number;
+    handlers: FlagsmithActionHandlers;
+    githubClient: GithubRolloutClient | null;
+    reason: string;
+  }
+): Promise<RolloutState> {
+  const featureId = state.featureId ?? parseInt(process.env.FLAGSMITH_FEATURE_ID || "1", 10);
+  const applied = await applyPartialRollbackOverride({
+    envApiKey: params.envApiKey,
+    projectId: params.projectId,
+    featureId,
+    mvOptionId: params.mvOptionId,
+    featureName: state.featureName,
+    trait: target.trait,
+    value: target.value,
+    existingCleanup: state.flagsmithCleanup,
+  });
+
+  const nowIso = new Date().toISOString();
+  const record: PartialRollbackRecord = {
+    trait: target.trait,
+    value: target.value,
+    humanLabel: target.humanLabel,
+    segmentId: applied.segmentId,
+    featureSegmentId: applied.featureSegmentId,
+    featureStateId: applied.featureStateId,
+    triggeredAt: nowIso,
+    reason: params.reason,
+    actor: params.actor,
+    auto: params.auto,
+    confidence: target.confidence,
+  };
+
+  const trtPct =
+    target.treatmentExposed > 0
+      ? ((target.treatmentErrors / target.treatmentExposed) * 100).toFixed(1)
+      : "0.0";
+  const ctrlPct =
+    target.controlExposed > 0
+      ? ((target.controlErrors / target.controlExposed) * 100).toFixed(1)
+      : "0.0";
+
+  const updated = updateState({
+    flagsmithCleanup: applied.cleanup,
+    partialRollbacks: [...(state.partialRollbacks || []), record],
+    pendingPartialTarget: undefined,
+    pendingDecision: undefined,
+    decisionCommentId: undefined,
+    consecutiveKillBreaches: 0,
+    detectorBreaches: { errorRate: 0, newErrorType: 0, segment: 0, latency: 0 },
+    lastBrakeCheck: nowIso,
+    lastBrakeAction: "PARTIAL_KILL_TRIGGERED",
+    timeline: appendTimeline(state, {
+      actor: params.actor,
+      source: params.source,
+      action: params.auto ? "auto_partial_kill" : "partial_kill",
+      details: `Stopped new version for ${target.humanLabel} only (${target.trait}=${target.value}; ${trtPct}% vs ${ctrlPct}%). Other users continue rollout.`,
+    }),
+  });
+
+  if (params.githubClient && updated.issueNumber) {
+    const byLine = params.auto
+      ? `🛑 **Autopilot Auto-Stopped for ${target.humanLabel} only**`
+      : `🛑 **Stopped for ${target.humanLabel} only** by @${params.actor}`;
+    await params.githubClient.postComment(
+      updated.issueNumber,
+      [
+        byLine,
+        `- **Segment rule:** \`${target.trait}=${target.value}\` forced to **current version (0%)** via priority-0 Flagsmith segment override`,
+        `- **Evidence:** ${trtPct}% errors (${target.treatmentErrors}/${target.treatmentExposed}) vs ${ctrlPct}% (${target.controlErrors}/${target.controlExposed}) · ${Math.round(target.confidence * 100)}% sure`,
+        `- **Healthy cohorts:** continuing rollout normally.`,
+      ].join("\n")
+    );
+  }
+  if (params.handlers.setFeatureDescription) {
+    await syncFlagsmithDescription(updated, "healthy", params.handlers.setFeatureDescription).catch(
+      () => {}
+    );
+  }
+  return updated;
+}
+
 export async function finalizeRolloutRelease(
   initialState: RolloutState,
   outcome: RolloutOutcome,
@@ -92,6 +249,43 @@ export async function finalizeRolloutRelease(
       latest = updateState({ lastFlagDescription: latest.lastFlagDescription });
     } catch (err: any) {
       console.error("[FLAGSMITH] Failed to restore flag description:", err.message);
+    }
+  }
+
+  const hasTargetingCleanup = Boolean(
+    latest.flagsmithCleanup &&
+      (latest.flagsmithCleanup.identityOverrides.length > 0 ||
+        latest.flagsmithCleanup.featureStateIds.length > 0 ||
+        latest.flagsmithCleanup.featureSegmentIds.length > 0 ||
+        latest.flagsmithCleanup.segmentIds.length > 0)
+  );
+  if (
+    hasTargetingCleanup &&
+    (options?.handlers === undefined || options.handlers === defaultFlagsmithHandlers)
+  ) {
+    const projectId = parseInt(process.env.FLAGSMITH_PROJECT_ID || "1", 10);
+    const envApiKey = process.env.FLAGSMITH_CLIENT_KEY || "";
+    if (envApiKey) {
+      try {
+        const res = await cleanupNightwatchTargeting({
+          projectId,
+          envApiKey,
+          cleanup: latest.flagsmithCleanup,
+        });
+        console.log(
+          `[FLAGSMITH] Cleaned up targeting overrides at end of release: ${res.deletedIdentityOverrides} identity overrides, ${res.deletedOverrides} segment overrides, ${res.deletedSegments} segments.`
+        );
+        latest = updateState({
+          flagsmithCleanup: {
+            segmentIds: [],
+            featureSegmentIds: [],
+            featureStateIds: [],
+            identityOverrides: [],
+          },
+        });
+      } catch (err: any) {
+        console.error("[FLAGSMITH] Targeting cleanup error:", err.message);
+      }
     }
   }
 
@@ -234,27 +428,49 @@ export async function applyGithubActionsCycle(
     try {
       if (cmd === "approve_plan") {
         if (state.status === "waiting" && state.rolloutMode === "autopilot") {
-          const step1 = buildStepConfig(state.steps || [10, 50, 100], 1);
+          const projectId = parseInt(process.env.FLAGSMITH_PROJECT_ID || "1", 10);
           await handlers.startExperiment(envApiKey, state.experimentId);
-          await handlers.patchRollout(envApiKey, state.experimentId, mvOptionId, step1.rolloutPercentage, 50.0);
           state.status = "running";
           state.planApproved = true;
-          state.currentStep = 1;
-          state.rolloutPercentage = step1.rolloutPercentage;
           state.startedAt = new Date().toISOString();
-          state.stepStartedAt = state.startedAt;
           state.pendingDecision = undefined;
           state.decisionCommentId = undefined;
-          state.timeline = appendTimeline(state, {
-            actor: action.username,
-            source: "github",
-            action: "approve_plan:step1",
-            details: `${action.source} (${perm.permission}, ship=${state.shipMode ?? "ask"})`,
-          });
-          await githubClient.postComment(
-            state.issueNumber!,
-            `🤖✅ Autopilot plan approved by @${action.username}. Starting **Step 1/3 (${step1.expectedTreatmentShare}% treatment)** · ship policy: \`${state.shipMode ?? "ask"}\`. Nightwatch will auto-advance on passing rules and auto-kill on brake breaches.`
-          );
+
+          if (state.stages && state.stages.length > 0) {
+            const stageLabel = await enterStageInRollout(state, 0, {
+              envApiKey,
+              projectId,
+              mvOptionId,
+              handlers,
+            });
+            state.timeline = appendTimeline(state, {
+              actor: action.username,
+              source: "github",
+              action: "approve_plan:stage1",
+              details: `${stageLabel} · ${action.source} (${perm.permission}, ship=${state.shipMode ?? "ask"})`,
+            });
+            saveState(state);
+            await githubClient.postComment(
+              state.issueNumber!,
+              `🤖✅ Autopilot plan approved by @${action.username}. Starting Stage 1/${state.stages.length}: **${stageLabel}** · ship policy: \`${state.shipMode ?? "ask"}\`.`
+            );
+          } else {
+            const step1 = buildStepConfig(state.steps || [10, 50, 100], 1);
+            await handlers.patchRollout(envApiKey, state.experimentId, mvOptionId, step1.rolloutPercentage, 50.0);
+            state.currentStep = 1;
+            state.rolloutPercentage = step1.rolloutPercentage;
+            state.stepStartedAt = state.startedAt;
+            state.timeline = appendTimeline(state, {
+              actor: action.username,
+              source: "github",
+              action: "approve_plan:step1",
+              details: `${action.source} (${perm.permission}, ship=${state.shipMode ?? "ask"})`,
+            });
+            await githubClient.postComment(
+              state.issueNumber!,
+              `🤖✅ Autopilot plan approved by @${action.username}. Starting **Step 1/3 (${step1.expectedTreatmentShare}% treatment)** · ship policy: \`${state.shipMode ?? "ask"}\`. Nightwatch will auto-advance on passing rules and auto-kill on brake breaches.`
+            );
+          }
           if (handlers.setFeatureDescription) {
             await syncFlagsmithDescription(state, "healthy", handlers.setFeatureDescription).catch(() => { });
           }
@@ -265,36 +481,84 @@ export async function applyGithubActionsCycle(
           );
         }
       } else if (cmd === "approve") {
+        const projectId = parseInt(process.env.FLAGSMITH_PROJECT_ID || "1", 10);
         if (state.status === "waiting" && state.rolloutMode === "autopilot" && !state.planApproved) {
           await githubClient.postComment(
             state.issueNumber!,
             `⚠️ @${action.username}: Autopilot plan approval is required before Step 1. React 👍 on the plan comment or reply \`/approve-plan\`.`
           );
         } else if (state.status === "waiting") {
-          const step1 = buildStepConfig(state.steps || [10, 50, 100], 1);
           await handlers.startExperiment(envApiKey, state.experimentId);
-          await handlers.patchRollout(envApiKey, state.experimentId, mvOptionId, step1.rolloutPercentage, 50.0);
           state.status = "running";
-          state.currentStep = 1;
-          state.rolloutPercentage = step1.rolloutPercentage;
           state.startedAt = new Date().toISOString();
-          state.stepStartedAt = state.startedAt;
+          state.pendingDecision = undefined;
+          state.decisionCommentId = undefined;
+          if (state.stages && state.stages.length > 0) {
+            const stageLabel = await enterStageInRollout(state, 0, {
+              envApiKey,
+              projectId,
+              mvOptionId,
+              handlers,
+            });
+            state.timeline = appendTimeline(state, {
+              actor: action.username,
+              source: "github",
+              action: "approve:stage1",
+              details: `${stageLabel} · ${action.source} (${perm.permission})`,
+            });
+            await githubClient.postComment(
+              state.issueNumber!,
+              `✅ Approved by @${action.username}. Starting Stage 1/${state.stages.length}: **${stageLabel}**.`
+            );
+          } else {
+            const step1 = buildStepConfig(state.steps || [10, 50, 100], 1);
+            await handlers.patchRollout(envApiKey, state.experimentId, mvOptionId, step1.rolloutPercentage, 50.0);
+            state.currentStep = 1;
+            state.rolloutPercentage = step1.rolloutPercentage;
+            state.stepStartedAt = state.startedAt;
+            state.timeline = appendTimeline(state, {
+              actor: action.username,
+              source: "github",
+              action: "approve:step1",
+              details: `${action.source} (${perm.permission})`,
+            });
+            await githubClient.postComment(
+              state.issueNumber!,
+              `✅ Approved by @${action.username}. Starting Step 1/${(state.steps || [10, 50, 100]).length} (${step1.expectedTreatmentShare}% of users see the new version).`
+            );
+          }
+          if (handlers.setFeatureDescription) {
+            await syncFlagsmithDescription(state, "healthy", handlers.setFeatureDescription).catch(() => { });
+          }
+        } else if (
+          state.status === "running" &&
+          state.stages &&
+          state.stages.length > 0 &&
+          (state.currentStageIndex ?? 0) + 1 < state.stages.length
+        ) {
+          const nextStageIdx = (state.currentStageIndex ?? 0) + 1;
+          const stageLabel = await enterStageInRollout(state, nextStageIdx, {
+            envApiKey,
+            projectId,
+            mvOptionId,
+            handlers,
+          });
           state.pendingDecision = undefined;
           state.decisionCommentId = undefined;
           state.timeline = appendTimeline(state, {
             actor: action.username,
             source: "github",
-            action: "approve:step1",
-            details: `${action.source} (${perm.permission})`,
+            action: `approve:stage${nextStageIdx + 1}`,
+            details: `${stageLabel} · ${action.source} (${perm.permission})`,
           });
           await githubClient.postComment(
             state.issueNumber!,
-            `✅ Approved by @${action.username}. Starting Step 1/${(state.steps || [10, 50, 100]).length} (${step1.expectedTreatmentShare}% of users see the new version).`
+            `✅ Approved by @${action.username}. Moving to Stage ${nextStageIdx + 1}/${state.stages.length}: **${stageLabel}**.`
           );
           if (handlers.setFeatureDescription) {
             await syncFlagsmithDescription(state, "healthy", handlers.setFeatureDescription).catch(() => { });
           }
-        } else if (state.status === "running" && state.currentStep < (state.steps || [10, 50, 100]).length) {
+        } else if (state.status === "running" && !state.stages && state.currentStep < (state.steps || [10, 50, 100]).length) {
           const stepsArr = state.steps || [10, 50, 100];
           const nextStepNum = state.currentStep + 1;
           const nextStep = buildStepConfig(stepsArr, nextStepNum);
@@ -326,7 +590,28 @@ export async function applyGithubActionsCycle(
         } else {
           await githubClient.postComment(
             state.issueNumber!,
-            `⚠️ Ignored @${action.username}: \`/approve\` is not valid at Step ${state.currentStep}/3 with status '${state.status}'.`
+            `⚠️ Ignored @${action.username}: \`/approve\` is not valid at current step/stage with status '${state.status}'.`
+          );
+        }
+      } else if (cmd === "partial_kill") {
+        if (state.status === "running" && state.pendingPartialTarget) {
+          const projectId = parseInt(process.env.FLAGSMITH_PROJECT_ID || "1", 10);
+          const updated = await executePartialRollback(state, state.pendingPartialTarget, {
+            actor: action.username,
+            source: "github",
+            auto: false,
+            envApiKey,
+            projectId,
+            mvOptionId,
+            handlers,
+            githubClient,
+            reason: `Human chose partial stop (${action.source}, ${perm.permission})`,
+          });
+          Object.assign(state, updated);
+        } else {
+          await githubClient.postComment(
+            state.issueNumber!,
+            `⚠️ Ignored @${action.username}: no pending per-segment rollback decision.`
           );
         }
       } else if (cmd === "kill") {
@@ -436,7 +721,10 @@ export async function applyGithubActionsCycle(
           );
         }
       } else if (cmd === "ship") {
-        if (state.status === "running" && state.currentStep >= 3) {
+        const atFinalStage = state.stages?.length
+          ? (state.currentStageIndex ?? 0) >= state.stages.length - 1
+          : state.currentStep >= (state.steps || [10, 50, 100]).length;
+        if (state.status === "running" && atFinalStage) {
           await handlers.completeExperiment(envApiKey, state.experimentId, "variant", mvOptionId);
           state.status = "completed";
           state.pendingDecision = undefined;
@@ -695,6 +983,7 @@ export async function executeBrakeCycle(
     viewEvent: state.viewEvent,
     latencyEvent: config.DETECTION?.latencyEvent,
     segmentTraits: config.DETECTION?.segmentTraits,
+    excludedSegmentRules: getExcludedSegmentRules(state),
   };
   const data =
     options?.eventData ?? (await getBrakeEventsData(state.featureName, startedAt, envApiKey, evOpts));
@@ -783,6 +1072,57 @@ export async function executeBrakeCycle(
 
   if (decision.type === "KILL_TRIGGERED") {
     console.log(`[${new Date().toISOString()}] [BRAKE] ${decision.message}`);
+    const failingSeg = decision.details?.failingSegment;
+    const alreadyRolledBack = Boolean(
+      failingSeg &&
+        (latestState.partialRollbacks || []).some(
+          (r) => r.trait === failingSeg.trait && r.value === failingSeg.value
+        )
+    );
+    const canAutoPartialStop = Boolean(
+      decision.details?.detector?.id === "segment" &&
+        failingSeg &&
+        !alreadyRolledBack &&
+        failingSeg.confidence >= failingSeg.bonferroniThreshold
+    );
+
+    if (canAutoPartialStop && failingSeg) {
+      try {
+        const projectId = parseInt(process.env.FLAGSMITH_PROJECT_ID || "1", 10);
+        latestState = await executePartialRollback(
+          latestState,
+          {
+            trait: failingSeg.trait,
+            value: failingSeg.value,
+            humanLabel: failingSeg.humanLabel,
+            confidence: failingSeg.confidence,
+            bonferroniThreshold: failingSeg.bonferroniThreshold,
+            controlExposed: failingSeg.controlExposed,
+            controlErrors: failingSeg.controlErrors,
+            treatmentExposed: failingSeg.treatmentExposed,
+            treatmentErrors: failingSeg.treatmentErrors,
+          },
+          {
+            actor: isAutopilot ? "nightwatch-autopilot" : "nightwatch-brake",
+            source: "brake",
+            auto: true,
+            envApiKey,
+            projectId,
+            mvOptionId,
+            handlers: actionHandlers,
+            githubClient,
+            reason: decision.message,
+          }
+        );
+      } catch (err: any) {
+        console.error(`[${new Date().toISOString()}] [BRAKE] Partial rollback failed, keeping rollout guarded:`, err.message);
+      }
+      try {
+        await syncGithubStatusComment(latestState, data, decision, githubClient);
+      } catch {}
+      return decision;
+    }
+
     try {
       const shopBase = process.env.DEMO_SHOP_URL?.trim().replace(/\/$/, "");
       const preKillIds = shopBase
@@ -849,12 +1189,52 @@ export async function executeBrakeCycle(
     console.log(`[${proposedIso}] [BRAKE] ${decision.message}`);
     let decisionCommentId = latestState.decisionCommentId;
     let pendingDecision = latestState.pendingDecision;
+    let pendingPartialTarget = latestState.pendingPartialTarget;
     const killProposedAt = latestState.killProposedAt || proposedIso;
     const timeToDetectMs =
       latestState.timeToDetectMs ??
       (firstBreachAt ? Math.max(0, new Date(killProposedAt).getTime() - new Date(firstBreachAt).getTime()) : undefined);
 
-    if (githubClient && latestState.issueNumber && latestState.pendingDecision !== "kill_proposed") {
+    const failingSeg = decision.details?.failingSegment;
+    const isSegmentProposal = Boolean(
+      decision.details?.detector?.id === "segment" && failingSeg
+    );
+
+    if (isSegmentProposal && failingSeg) {
+      pendingPartialTarget = {
+        trait: failingSeg.trait,
+        value: failingSeg.value,
+        humanLabel: failingSeg.humanLabel,
+        confidence: failingSeg.confidence,
+        bonferroniThreshold: failingSeg.bonferroniThreshold,
+        controlExposed: failingSeg.controlExposed,
+        controlErrors: failingSeg.controlErrors,
+        treatmentExposed: failingSeg.treatmentExposed,
+        treatmentErrors: failingSeg.treatmentErrors,
+      };
+      if (githubClient && latestState.issueNumber && latestState.pendingDecision !== "partial_kill_proposed") {
+        const segTrtPct =
+          failingSeg.treatmentExposed > 0
+            ? `${((failingSeg.treatmentErrors / failingSeg.treatmentExposed) * 100).toFixed(1)}%`
+            : "0.0%";
+        const segCtrlPct =
+          failingSeg.controlExposed > 0
+            ? `${((failingSeg.controlErrors / failingSeg.controlExposed) * 100).toFixed(1)}%`
+            : "0.0%";
+        decisionCommentId = await githubClient.postComment(
+          latestState.issueNumber,
+          formatDecisionComment("partial_kill_proposed", {
+            segmentLabel: failingSeg.humanLabel,
+            segmentTrait: failingSeg.trait,
+            segmentValue: failingSeg.value,
+            controlErrorPct: segCtrlPct,
+            treatmentErrorPct: segTrtPct,
+            confidencePct: Math.round(failingSeg.confidence * 100),
+          })
+        );
+      }
+      pendingDecision = "partial_kill_proposed";
+    } else if (githubClient && latestState.issueNumber && latestState.pendingDecision !== "kill_proposed") {
       const confPct = Math.round((decision.details?.chanceControlBeatsTreatmentOnError ?? 0.95) * 100);
       const guestErrors = data.treatmentCohort?.guestErrors ?? 0;
       const cohortNote =
@@ -881,6 +1261,7 @@ export async function executeBrakeCycle(
       timeToDetectMs,
       decisionCommentId,
       pendingDecision,
+      pendingPartialTarget,
     });
   } else if (
     decision.type === "PAUSE_NOT_YOUR_FAULT" ||
@@ -1044,6 +1425,7 @@ export async function executeAcceleratorCycle(
     guardrailEvents: state.guardrailEvents,
     successEvent: state.successEvent,
     viewEvent: state.viewEvent,
+    excludedSegmentRules: getExcludedSegmentRules(state),
   };
   const rawData =
     options?.rawMetrics ?? (await getBrakeEventsData(state.featureName, startedAt, envApiKey, evOpts));
@@ -1051,19 +1433,30 @@ export async function executeAcceleratorCycle(
     rawData.control.exposed >= config.MIN_IDENTITIES_PER_VARIANT &&
     rawData.treatment.exposed >= config.MIN_IDENTITIES_PER_VARIANT;
 
+  const hasStages = Boolean(state.stages && state.stages.length > 0);
+  const curStageIdx = state.currentStageIndex ?? 0;
+  const curStage = hasStages ? state.stages![curStageIdx] : undefined;
+  const isSegmentStage = curStage?.kind === "segment";
+
   const official =
     options?.officialMetrics !== undefined
       ? options.officialMetrics
-      : rawReady
+      : !isSegmentStage && rawReady
         ? await fetchOfficialFlagsmithMetrics(envApiKey, state.experimentId)
         : null;
 
   const officialPopulated =
     official && (official.control.exposed > 0 || official.treatment.exposed > 0) ? official : null;
   const metricsSource = officialPopulated ?? rawData;
-  const sourceLabel = officialPopulated ? "Flagsmith official results" : "Postgres verified telemetry";
+  const sourceLabel = isSegmentStage
+    ? `Segment stage (${curStage!.name})`
+    : officialPopulated
+      ? "Flagsmith official results"
+      : "Postgres verified telemetry";
 
-  const stepStartedAt = new Date(state.stepStartedAt || state.startedAt);
+  const stageConfig =
+    curStage?.holdMinutes !== undefined ? { ...config, HOLD_MINUTES: curStage.holdMinutes } : config;
+  const stepStartedAt = new Date(state.stageStartedAt || state.stepStartedAt || state.startedAt);
   const nowMs = options?.nowMs ?? Date.now();
   const holdMinutesElapsed = (nowMs - stepStartedAt.getTime()) / (1000 * 60);
 
@@ -1073,15 +1466,127 @@ export async function executeAcceleratorCycle(
       treatment: metricsSource.treatment,
       holdMinutesElapsed,
       brakeDecision,
+      isSegmentStage,
     },
-    config
+    stageConfig
   );
 
   const checkTs = (officialPopulated && officialPopulated.asOf) || new Date(nowMs).toISOString();
 
   if (decision.readyForApproval) {
-    const evidenceStr = `Control ${metricsSource.control.exposed} (${metricsSource.control.errors} err, ${metricsSource.control.checkouts} chk) · Treatment ${metricsSource.treatment.exposed} (${metricsSource.treatment.errors} err, ${metricsSource.treatment.checkouts} chk) · Hold ${holdMinutesElapsed.toFixed(1)}m ≥ ${config.HOLD_MINUTES}m · No brake alarm (${sourceLabel})`;
+    const evidenceStr = isSegmentStage
+      ? `Stage '${curStage!.name}' (${curStage!.segment || `${curStage!.trait}=${curStage!.value}`}) · Hold ${holdMinutesElapsed.toFixed(1)}m ≥ ${stageConfig.HOLD_MINUTES}m · No brake alarm`
+      : `Control ${metricsSource.control.exposed} (${metricsSource.control.errors} err, ${metricsSource.control.checkouts} chk) · Treatment ${metricsSource.treatment.exposed} (${metricsSource.treatment.errors} err, ${metricsSource.treatment.checkouts} chk) · Hold ${holdMinutesElapsed.toFixed(1)}m ≥ ${stageConfig.HOLD_MINUTES}m · No brake alarm (${sourceLabel})`;
     const isAutopilot = state.rolloutMode === "autopilot" && Boolean(state.planApproved);
+
+    if (hasStages && curStage) {
+      const hasNextStage = curStageIdx + 1 < state.stages!.length;
+      if (hasNextStage) {
+        const nextStageIdx = curStageIdx + 1;
+        const nextStage = state.stages![nextStageIdx];
+        const canAutoAdvance =
+          nextStage.approval === "auto" &&
+          (state.rolloutMode !== "autopilot" || Boolean(state.planApproved));
+
+        if (canAutoAdvance) {
+          const projectId = parseInt(process.env.FLAGSMITH_PROJECT_ID || "1", 10);
+          const stageLabel = await enterStageInRollout(state, nextStageIdx, {
+            envApiKey,
+            projectId,
+            mvOptionId,
+            handlers: actionHandlers,
+          });
+          let advanced = updateState({
+            currentStageIndex: state.currentStageIndex,
+            currentStep: state.currentStep,
+            rolloutPercentage: state.rolloutPercentage,
+            stageStartedAt: state.stageStartedAt,
+            stepStartedAt: state.stepStartedAt,
+            flagsmithCleanup: state.flagsmithCleanup,
+            pendingDecision: undefined,
+            decisionCommentId: undefined,
+            lastAcceleratorCheck: checkTs,
+            lastAcceleratorAction: `AUTO_ADVANCED_STAGE_${nextStageIdx + 1}`,
+            timeline: appendTimeline(state, {
+              actor: isAutopilot ? "nightwatch-autopilot" : "nightwatch-stage",
+              source: "accelerator",
+              action: `auto_advance:stage${nextStageIdx + 1}`,
+              details: `${stageLabel} · ${evidenceStr}`,
+            }),
+          });
+          if (actionHandlers.setFeatureDescription) {
+            await syncFlagsmithDescription(advanced, "healthy", actionHandlers.setFeatureDescription).catch(() => {});
+            advanced = updateState({ lastFlagDescription: advanced.lastFlagDescription });
+          }
+          if (githubClient && state.issueNumber) {
+            await githubClient.postComment(
+              state.issueNumber,
+              `🚀 **Auto-Advanced** → **Stage ${nextStageIdx + 1}/${state.stages!.length}: ${stageLabel}**\nEvidence: ${evidenceStr}`
+            );
+          }
+          return decision;
+        }
+
+        const nextLabel = formatStageSummary(nextStage);
+        let decisionCommentId = state.decisionCommentId;
+        if (githubClient && state.issueNumber && state.pendingDecision !== "approve_step") {
+          decisionCommentId = await githubClient.postComment(
+            state.issueNumber,
+            formatDecisionComment("approve_step", { stageLabel: nextLabel })
+          );
+        }
+        const pendingDecision: RolloutState["pendingDecision"] = "approve_step";
+        updateState({
+          lastAcceleratorCheck: checkTs,
+          lastAcceleratorAction: `READY_STAGE_${nextStageIdx + 1}`,
+          decisionCommentId,
+          pendingDecision,
+        });
+        return decision;
+      }
+
+      const canAutoShip =
+        state.shipMode === "auto" &&
+        (state.rolloutMode === "autopilot" ? Boolean(state.planApproved) : curStage.approval === "auto");
+      if (canAutoShip) {
+        await actionHandlers.completeExperiment(envApiKey, state.experimentId, "variant", mvOptionId);
+        updateState({
+          status: "completed",
+          pendingDecision: undefined,
+          decisionCommentId: undefined,
+          lastAcceleratorCheck: checkTs,
+          lastAcceleratorAction: "AUTO_SHIPPED",
+          timeline: appendTimeline(state, {
+            actor: isAutopilot ? "nightwatch-autopilot" : "nightwatch-stage",
+            source: "accelerator",
+            action: "auto_ship",
+            details: evidenceStr,
+          }),
+        });
+        if (githubClient && state.issueNumber) {
+          await githubClient.postComment(
+            state.issueNumber,
+            `🎉 **Auto-Shipped** (100% to new version via \`complete/\`; \`ship: auto\`)\nEvidence: ${evidenceStr}`
+          );
+        }
+        await finalizeRolloutRelease(state, "shipped", githubClient, { handlers: actionHandlers });
+        return decision;
+      }
+
+      let decisionCommentId = state.decisionCommentId;
+      let pendingDecision = state.pendingDecision;
+      if (githubClient && state.issueNumber && state.pendingDecision !== "ship") {
+        decisionCommentId = await githubClient.postComment(state.issueNumber, formatDecisionComment("ship"));
+        pendingDecision = "ship";
+      }
+      updateState({
+        lastAcceleratorCheck: checkTs,
+        lastAcceleratorAction: "READY_TO_SHIP",
+        decisionCommentId,
+        pendingDecision,
+      });
+      return decision;
+    }
 
     if (isAutopilot && state.currentStep < totalSteps) {
       const nextStepNum = state.currentStep + 1;
@@ -1306,8 +1811,9 @@ export async function runWatchLoop(options: WatchLoopOptions = {}): Promise<void
       }
 
       // 3. Run Accelerator cycle (5m in guarded mode; matches brake cadence in autopilot so hold windows advance promptly)
+      const hasAutoStage = Boolean(state.stages?.some((s) => s.approval === "auto"));
       const effectiveAccelIntervalMs =
-        state.rolloutMode === "autopilot" && !options.acceleratorIntervalMs
+        (state.rolloutMode === "autopilot" || hasAutoStage) && !options.acceleratorIntervalMs
           ? Math.min(accelIntervalMs, brakeIntervalMs)
           : accelIntervalMs;
       if (now - lastAccelTime >= effectiveAccelIntervalMs) {

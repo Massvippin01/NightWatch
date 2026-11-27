@@ -43,6 +43,7 @@ import {
 import { runWatchLoop, finalizeRolloutRelease } from "./loop.js";
 import { provisionFlagsmithForRollout } from "./autostart.js";
 import { applyWizardConfigToEnv } from "./wizard.js";
+import { buildAudiencePlanDecisionFields, provisionInitialTargeting } from "./targeting.js";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 applyWizardConfigToEnv();
@@ -114,6 +115,15 @@ async function cmdStart(
       cfg,
     });
 
+  const initialCleanup = await provisionInitialTargeting({
+    envApiKey,
+    projectId,
+    featureId,
+    mvOptionId,
+    featureName,
+    cfg,
+  });
+
   const nowIso = new Date().toISOString();
   const state: RolloutState = {
     featureName,
@@ -129,6 +139,11 @@ async function cmdStart(
     guardrailEvents: cfg.guardrailEvents,
     successEvent: cfg.successEvent,
     viewEvent: cfg.viewEvent,
+    ...(cfg.stages ? { stages: cfg.stages, currentStageIndex: 0 } : {}),
+    ...(cfg.pinnedIdentities ? { pinnedIdentities: cfg.pinnedIdentities } : {}),
+    ...(cfg.excludedIdentities ? { excludedIdentities: cfg.excludedIdentities } : {}),
+    ...(cfg.excludedSegments ? { excludedSegments: cfg.excludedSegments } : {}),
+    flagsmithCleanup: initialCleanup,
     status: "waiting",
     currentStep: 0,
     rolloutPercentage: 0,
@@ -184,6 +199,7 @@ async function cmdStart(
     state.statusCommentId = statusRes.commentId;
     state.lastStatusBody = initialStatusBody;
 
+    const planFields = buildAudiencePlanDecisionFields(cfg);
     const decId =
       rolloutMode === "autopilot"
         ? await gh.postComment(
@@ -195,6 +211,8 @@ async function cmdStart(
               minErrors: rulesCfg.MIN_ERROR_IDENTITIES,
               minRatio: rulesCfg.KILL_MIN_RATIO,
               killConfidencePct: Math.round(rulesCfg.KILL_CONFIDENCE * 100),
+              stagePlanSummary: planFields.stagePlanSummary,
+              targetingSummary: planFields.targetingSummary,
             })
           )
         : await gh.postComment(
@@ -202,6 +220,7 @@ async function cmdStart(
             formatDecisionComment("approve_step", {
               stepNumber: 1,
               treatmentShare: step1.expectedTreatmentShare,
+              stageLabel: cfg.stages?.[0] ? planFields.firstStageLabel : undefined,
             })
           );
     state.decisionCommentId = decId;

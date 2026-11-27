@@ -155,4 +155,91 @@ describe("nightwatch.yml Config Loading & Validation", () => {
     expect(cfg.detection?.dropoffMinConfidence).toBe(0.98);
     expect(cfg.detection?.dropoffMinRelDrop).toBe(0.3);
   });
+
+  it("loads and validates staged audiences, pinned identities, and excluded rules from nightwatch.yml", () => {
+    const cfgPath = path.join(tmpDir, "nightwatch.yml");
+    fs.writeFileSync(
+      cfgPath,
+      [
+        "flag: staged_checkout",
+        "mode: autopilot",
+        "hold_minutes: 0.25",
+        "stages:",
+        "  - name: internal",
+        "    trait: is_internal",
+        "    value: true",
+        "    hold_minutes: 0.2",
+        "    approval: human",
+        "  - name: beta",
+        "    trait: tier",
+        "    operator: EQUAL",
+        "    value: beta",
+        "    approval: auto",
+        "  - name: general",
+        "    percentages: [10, 50, 100]",
+        "    hold_minutes: 0.3",
+        "    approval: auto",
+        "pinned:",
+        "  - alice@company.com",
+        "  - qa_bot_1",
+        "excluded:",
+        "  identities:",
+        "    - legacy_partner_01",
+        "  segments:",
+        "    - name: enterprise_vip",
+        "      trait: plan",
+        "      value: enterprise",
+      ].join("\n"),
+      "utf8"
+    );
+
+    const cfg = loadNightwatchConfig({}, tmpDir);
+    expect(cfg.steps).toEqual([10, 50, 100]);
+    expect(cfg.stages).toHaveLength(5);
+    expect(cfg.stages?.[0]).toEqual({
+      name: "internal",
+      kind: "segment",
+      trait: "is_internal",
+      operator: "EQUAL",
+      value: "true",
+      holdMinutes: 0.2,
+      approval: "human",
+    });
+    expect(cfg.stages?.[1]).toEqual({
+      name: "beta",
+      kind: "segment",
+      trait: "tier",
+      operator: "EQUAL",
+      value: "beta",
+      holdMinutes: 0.25,
+      approval: "auto",
+    });
+    expect(cfg.stages?.[2]).toMatchObject({
+      name: "general_10%",
+      kind: "percentage",
+      percentage: 10,
+      holdMinutes: 0.3,
+      approval: "auto",
+    });
+    expect(cfg.pinnedIdentities).toEqual(["alice@company.com", "qa_bot_1"]);
+    expect(cfg.excludedIdentities).toEqual(["legacy_partner_01"]);
+    expect(cfg.excludedSegments).toEqual([
+      { name: "enterprise_vip", trait: "plan", operator: "EQUAL", value: "enterprise" },
+    ]);
+
+    // Segment stage after percentage stage is rejected
+    fs.writeFileSync(
+      cfgPath,
+      [
+        "stages:",
+        "  - name: rollout",
+        "    percentage: 10",
+        "  - name: internal",
+        "    trait: is_internal",
+        "    value: true",
+      ].join("\n"),
+      "utf8"
+    );
+    expect(() => loadNightwatchConfig({}, tmpDir)).toThrow(/must appear before percentage/);
+  });
 });

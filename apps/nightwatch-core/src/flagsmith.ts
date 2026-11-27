@@ -632,3 +632,398 @@ export async function setFeatureDescription(
     body: { description },
   });
 }
+
+export interface FlagsmithTargetingCleanup {
+  segmentIds: number[];
+  featureSegmentIds: number[];
+  featureStateIds: number[];
+  identityOverrides: Array<{ identityId: number; featureStateId: number }>;
+}
+
+function unwrapResults<T>(res: unknown): T[] {
+  if (Array.isArray(res)) return res as T[];
+  if (res && typeof res === "object" && Array.isArray((res as any).results)) {
+    return (res as any).results as T[];
+  }
+  return [];
+}
+
+/**
+ * Look up the numeric environment ID from a Flagsmith client environment key via the CLI.
+ */
+export async function getEnvironmentIdByKey(
+  envApiKey: string,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<number> {
+  const env = flagsmithCliApi<{ id: number }>(
+    `/api/v1/environments/${encodeURIComponent(envApiKey)}/`,
+    cliOpts
+  );
+  if (!env || typeof env.id !== "number") {
+    throw new Error(`Could not resolve Flagsmith environment ID for key '${envApiKey}'.`);
+  }
+  return env.id;
+}
+
+/**
+ * List project segments via the Flagsmith CLI.
+ */
+export async function listProjectSegments(
+  projectId: number,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<Array<{ id: number; name: string }>> {
+  const res = flagsmithCliApi(`/api/v1/projects/${projectId}/segments/?page_size=200`, cliOpts);
+  return unwrapResults<{ id: number; name: string }>(res);
+}
+
+/**
+ * Get an existing project segment by name or create one from a trait rule via the Flagsmith CLI.
+ */
+export async function getOrCreateSegment(
+  projectId: number,
+  spec: { name: string; trait?: string; operator?: string; value?: string },
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<{ segmentId: number; created: boolean }> {
+  const segments = await listProjectSegments(projectId, cliOpts);
+  const existing = segments.find((s) => s.name === spec.name);
+  if (existing) {
+    return { segmentId: existing.id, created: false };
+  }
+  if (!spec.trait || spec.value === undefined) {
+    throw new Error(`Flagsmith segment '${spec.name}' does not exist and has no trait/value rule to create it.`);
+  }
+
+  const created = flagsmithCliApi<{ id: number }>(`/api/v1/projects/${projectId}/segments/`, {
+    ...cliOpts,
+    method: "POST",
+    body: {
+      name: spec.name,
+      project: projectId,
+      rules: [
+        {
+          type: "ALL",
+          rules: [],
+          conditions: [
+            {
+              property: spec.trait,
+              operator: spec.operator || "EQUAL",
+              value: String(spec.value),
+            },
+          ],
+        },
+      ],
+    },
+  });
+  return { segmentId: created.id, created: true };
+}
+
+/**
+ * Delete a Nightwatch-created project segment via the Flagsmith CLI.
+ */
+export async function deleteSegment(
+  projectId: number,
+  segmentId: number,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<void> {
+  flagsmithCliApi(`/api/v1/projects/${projectId}/segments/${segmentId}/`, {
+    ...cliOpts,
+    method: "DELETE",
+  });
+}
+
+/**
+ * List feature-segment priority bindings for a feature in an environment via the Flagsmith CLI.
+ */
+export async function listFeatureSegments(
+  envId: number,
+  featureId: number,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<Array<{ id: number; segment: number; priority: number }>> {
+  const res = flagsmithCliApi(
+    `/api/v1/features/feature-segments/?environment=${envId}&feature=${featureId}`,
+    cliOpts
+  );
+  return unwrapResults<{ id: number; segment: number; priority: number }>(res);
+}
+
+/**
+ * Update segment override priorities for a feature via the Flagsmith CLI (0 = highest priority).
+ */
+export async function updateSegmentPriorities(
+  priorities: Array<{ id: number; priority: number }>,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<void> {
+  if (priorities.length === 0) return;
+  flagsmithCliApi(`/api/v1/features/feature-segments/update-priorities/`, {
+    ...cliOpts,
+    method: "POST",
+    body: priorities,
+  });
+}
+
+/**
+ * Promote one feature-segment override to priority 0 so it evaluates before experiment rollouts.
+ */
+export async function promoteFeatureSegmentToHighestPriority(
+  envId: number,
+  featureId: number,
+  targetFeatureSegmentId: number,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<void> {
+  const existing = await listFeatureSegments(envId, featureId, cliOpts);
+  const sorted = [...existing].sort((a, b) => a.priority - b.priority);
+  const orderedIds = [
+    targetFeatureSegmentId,
+    ...sorted.map((s) => s.id).filter((id) => id !== targetFeatureSegmentId),
+  ];
+  await updateSegmentPriorities(
+    orderedIds.map((id, idx) => ({ id, priority: idx })),
+    cliOpts
+  );
+}
+
+/**
+ * Create a segment override for a feature forcing treatment (100% MV) or control (0% MV) via the Flagsmith CLI.
+ */
+export async function createSegmentOverride(
+  envApiKey: string,
+  featureId: number,
+  spec: {
+    segmentId: number;
+    mvOptionId: number;
+    variant: "treatment" | "control";
+    priority?: number;
+    allocation?: number;
+    envId?: number;
+  },
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<{ featureStateId: number; featureSegmentId: number }> {
+  const pct = spec.variant === "treatment" ? (spec.allocation ?? 100) : 0;
+  const created = flagsmithCliApi<{
+    id: number;
+    feature_segment?: { id: number; priority: number };
+  }>(
+    `/api/v1/environments/${encodeURIComponent(envApiKey)}/features/${featureId}/create-segment-override/`,
+    {
+      ...cliOpts,
+      method: "POST",
+      body: {
+        feature_segment: {
+          segment: spec.segmentId,
+          priority: spec.priority ?? 0,
+        },
+        enabled: true,
+        feature_state_value: {
+          type: "unicode",
+          string_value: spec.variant,
+        },
+        multivariate_feature_state_values: [
+          {
+            multivariate_feature_option: spec.mvOptionId,
+            percentage_allocation: pct,
+          },
+        ],
+      },
+    }
+  );
+  const featureSegmentId = created.feature_segment?.id;
+  if (!featureSegmentId) {
+    throw new Error("Flagsmith did not return feature_segment.id when creating segment override.");
+  }
+  if (spec.priority === 0 && spec.envId !== undefined) {
+    await promoteFeatureSegmentToHighestPriority(spec.envId, featureId, featureSegmentId, cliOpts);
+  }
+  return {
+    featureStateId: created.id,
+    featureSegmentId,
+  };
+}
+
+/**
+ * Delete a segment override cleanly via the Flagsmith CLI.
+ */
+export async function deleteSegmentOverride(
+  ids: { featureStateId?: number; featureSegmentId?: number },
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<void> {
+  if (ids.featureStateId) {
+    try {
+      flagsmithCliApi(`/api/v1/features/featurestates/${ids.featureStateId}/`, {
+        ...cliOpts,
+        method: "DELETE",
+      });
+    } catch (err: any) {
+      if (!String(err?.message || "").includes("404")) throw err;
+    }
+  }
+  if (ids.featureSegmentId) {
+    try {
+      flagsmithCliApi(`/api/v1/features/feature-segments/${ids.featureSegmentId}/`, {
+        ...cliOpts,
+        method: "DELETE",
+      });
+    } catch (err: any) {
+      if (!String(err?.message || "").includes("404")) throw err;
+    }
+  }
+}
+
+/**
+ * Find or create a Flagsmith identity by identifier via the CLI.
+ */
+export async function getOrCreateIdentity(
+  envApiKey: string,
+  envId: number,
+  identifier: string,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<number> {
+  const search = flagsmithCliApi(
+    `/api/v1/environments/${encodeURIComponent(envApiKey)}/identities/?q=${encodeURIComponent(identifier)}`,
+    cliOpts
+  );
+  const match = unwrapResults<{ id: number; identifier: string }>(search).find(
+    (item) => item.identifier === identifier
+  );
+  if (match) return match.id;
+
+  const created = flagsmithCliApi<{ id: number }>(
+    `/api/v1/environments/${encodeURIComponent(envApiKey)}/identities/`,
+    {
+      ...cliOpts,
+      method: "POST",
+      body: { identifier, environment: envId },
+    }
+  );
+  return created.id;
+}
+
+/**
+ * Pin or exclude a specific Flagsmith identity to treatment (100% MV) or control (0% MV) via the CLI.
+ */
+export async function setIdentityOverride(
+  envApiKey: string,
+  identityId: number,
+  spec: {
+    featureId: number;
+    mvOptionId: number;
+    variant: "treatment" | "control";
+  },
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<{ identityId: number; featureStateId: number }> {
+  const pct = spec.variant === "treatment" ? 100 : 0;
+  const existingRes = flagsmithCliApi(
+    `/api/v1/environments/${encodeURIComponent(envApiKey)}/identities/${identityId}/featurestates/`,
+    cliOpts
+  );
+  const existing = unwrapResults<{ id: number; feature: number }>(existingRes).find(
+    (fsItem) => fsItem.feature === spec.featureId
+  );
+
+  const payload = {
+    feature: spec.featureId,
+    enabled: true,
+    feature_state_value: spec.variant,
+    multivariate_feature_state_values: [
+      {
+        multivariate_feature_option: spec.mvOptionId,
+        percentage_allocation: pct,
+      },
+    ],
+  };
+
+  if (existing) {
+    const updated = flagsmithCliApi<{ id: number }>(
+      `/api/v1/environments/${encodeURIComponent(envApiKey)}/identities/${identityId}/featurestates/${existing.id}/`,
+      { ...cliOpts, method: "PUT", body: payload }
+    );
+    return { identityId, featureStateId: updated?.id ?? existing.id };
+  }
+
+  const created = flagsmithCliApi<{ id: number }>(
+    `/api/v1/environments/${encodeURIComponent(envApiKey)}/identities/${identityId}/featurestates/`,
+    { ...cliOpts, method: "POST", body: payload }
+  );
+  return { identityId, featureStateId: created.id };
+}
+
+/**
+ * Delete an identity override cleanly via the Flagsmith CLI.
+ */
+export async function deleteIdentityOverride(
+  envApiKey: string,
+  identityId: number,
+  featureStateId: number,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<void> {
+  try {
+    flagsmithCliApi(
+      `/api/v1/environments/${encodeURIComponent(envApiKey)}/identities/${identityId}/featurestates/${featureStateId}/`,
+      { ...cliOpts, method: "DELETE" }
+    );
+  } catch (err: any) {
+    if (!String(err?.message || "").includes("404")) throw err;
+  }
+}
+
+/**
+ * Remove every temporary segment override, identity override, and created segment tracked by Nightwatch.
+ */
+export async function cleanupNightwatchTargeting(
+  params: {
+    projectId: number;
+    envApiKey: string;
+    cleanup?: Partial<FlagsmithTargetingCleanup>;
+  },
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<{
+  deletedIdentityOverrides: number;
+  deletedOverrides: number;
+  deletedSegments: number;
+  errors: string[];
+}> {
+  const c = params.cleanup;
+  if (!c) {
+    return { deletedIdentityOverrides: 0, deletedOverrides: 0, deletedSegments: 0, errors: [] };
+  }
+  const errors: string[] = [];
+  let deletedIdentityOverrides = 0;
+  let deletedOverrides = 0;
+  let deletedSegments = 0;
+
+  for (const idOv of c.identityOverrides ?? []) {
+    try {
+      await deleteIdentityOverride(params.envApiKey, idOv.identityId, idOv.featureStateId, cliOpts);
+      deletedIdentityOverrides++;
+    } catch (err: any) {
+      errors.push(`identityOverride ${idOv.identityId}/${idOv.featureStateId}: ${err?.message || err}`);
+    }
+  }
+
+  const featureStates = c.featureStateIds ?? [];
+  const featureSegments = c.featureSegmentIds ?? [];
+  const maxOv = Math.max(featureStates.length, featureSegments.length);
+  for (let i = 0; i < maxOv; i++) {
+    try {
+      await deleteSegmentOverride(
+        { featureStateId: featureStates[i], featureSegmentId: featureSegments[i] },
+        cliOpts
+      );
+      deletedOverrides++;
+    } catch (err: any) {
+      errors.push(`segmentOverride: ${err?.message || err}`);
+    }
+  }
+
+  for (const segId of c.segmentIds ?? []) {
+    try {
+      await deleteSegment(params.projectId, segId, cliOpts);
+      deletedSegments++;
+    } catch (err: any) {
+      if (!String(err?.message || "").includes("404")) {
+        errors.push(`segment ${segId}: ${err?.message || err}`);
+      }
+    }
+  }
+
+  return { deletedIdentityOverrides, deletedOverrides, deletedSegments, errors };
+}

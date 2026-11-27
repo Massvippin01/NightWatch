@@ -64,6 +64,7 @@ describe("Flagsmith CLI Write Enforcement & Timeout Safety", () => {
 
     beforeEach(() => {
       vi.resetModules();
+      vi.doUnmock("./flagsmith.js");
       process.env.FLAGSMITH_MASTER_API_KEY = "testprefix.testsecret";
     });
 
@@ -195,6 +196,135 @@ describe("Flagsmith CLI Write Enforcement & Timeout Safety", () => {
         delete process.env.STATE_FILE_PATH;
         fs.rmSync(tempDir, { recursive: true, force: true });
       }
+    });
+  });
+
+  describe("Flagsmith targeting overrides & end-of-release cleanup via CLI", () => {
+    const origMaster = process.env.FLAGSMITH_MASTER_API_KEY;
+
+    beforeEach(() => {
+      vi.resetModules();
+      vi.doUnmock("./flagsmith.js");
+      process.env.FLAGSMITH_MASTER_API_KEY = "testprefix.testsecret";
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      if (origMaster === undefined) {
+        delete process.env.FLAGSMITH_MASTER_API_KEY;
+      } else {
+        process.env.FLAGSMITH_MASTER_API_KEY = origMaster;
+      }
+    });
+
+    it("creates segment + identity overrides and deletes every Nightwatch-created resource in order", async () => {
+      const calls: Array<{ path: string; method: string; body?: any }> = [];
+      const spawnSyncMock = vi.fn().mockImplementation((_bin: string, args: string[], opts: any) => {
+        const apiPath = args[1];
+        const methodIdx = args.indexOf("-X");
+        const method = methodIdx !== -1 ? args[methodIdx + 1] : "GET";
+        const body = opts?.input ? JSON.parse(opts.input) : undefined;
+        calls.push({ path: apiPath, method, body });
+
+        if (apiPath.includes("/segments/") && method === "GET") {
+          return { status: 0, signal: null, stdout: JSON.stringify({ results: [] }), stderr: "" };
+        }
+        if (apiPath.includes("/segments/") && method === "POST") {
+          return { status: 0, signal: null, stdout: JSON.stringify({ id: 77 }), stderr: "" };
+        }
+        if (apiPath.includes("create-segment-override/") && method === "POST") {
+          return {
+            status: 0,
+            signal: null,
+            stdout: JSON.stringify({ id: 888, feature_segment: { id: 999, priority: 2 } }),
+            stderr: "",
+          };
+        }
+        if (apiPath.includes("/feature-segments/") && method === "GET") {
+          return {
+            status: 0,
+            signal: null,
+            stdout: JSON.stringify({
+              results: [
+                { id: 500, segment: 10, priority: 0 },
+                { id: 999, segment: 77, priority: 1 },
+              ],
+            }),
+            stderr: "",
+          };
+        }
+        if (apiPath.includes("/identities/?q=") && method === "GET") {
+          return { status: 0, signal: null, stdout: JSON.stringify({ results: [] }), stderr: "" };
+        }
+        if (apiPath.endsWith("/identities/") && method === "POST") {
+          return { status: 0, signal: null, stdout: JSON.stringify({ id: 321 }), stderr: "" };
+        }
+        if (apiPath.endsWith("/featurestates/") && method === "GET") {
+          return { status: 0, signal: null, stdout: JSON.stringify({ results: [] }), stderr: "" };
+        }
+        if (apiPath.endsWith("/featurestates/") && method === "POST") {
+          return { status: 0, signal: null, stdout: JSON.stringify({ id: 654 }), stderr: "" };
+        }
+        return { status: 0, signal: null, stdout: "{}", stderr: "" };
+      });
+
+      vi.doMock("node:child_process", () => ({ spawnSync: spawnSyncMock }));
+      const fsMod = await import("./flagsmith.js");
+
+      const seg = await fsMod.getOrCreateSegment(1, {
+        name: "nw_ios_rollback",
+        trait: "platform",
+        value: "mobile_ios",
+      });
+      expect(seg).toEqual({ segmentId: 77, created: true });
+
+      const ov = await fsMod.createSegmentOverride("env_key", 12, {
+        segmentId: seg.segmentId,
+        mvOptionId: 44,
+        variant: "control",
+        priority: 0,
+        envId: 5,
+      });
+      expect(ov).toEqual({ featureStateId: 888, featureSegmentId: 999 });
+
+      const prioCall = calls.find((c) => c.path.includes("update-priorities/"));
+      expect(prioCall?.body).toEqual([
+        { id: 999, priority: 0 },
+        { id: 500, priority: 1 },
+      ]);
+
+      const idNum = await fsMod.getOrCreateIdentity("env_key", 5, "alice@company.com");
+      const idOv = await fsMod.setIdentityOverride("env_key", idNum, {
+        featureId: 12,
+        mvOptionId: 44,
+        variant: "treatment",
+      });
+      expect(idOv).toEqual({ identityId: 321, featureStateId: 654 });
+
+      const res = await fsMod.cleanupNightwatchTargeting({
+        projectId: 1,
+        envApiKey: "env_key",
+        cleanup: {
+          identityOverrides: [idOv],
+          featureStateIds: [ov.featureStateId],
+          featureSegmentIds: [ov.featureSegmentId],
+          segmentIds: [seg.segmentId],
+        },
+      });
+      expect(res).toEqual({
+        deletedIdentityOverrides: 1,
+        deletedOverrides: 1,
+        deletedSegments: 1,
+        errors: [],
+      });
+
+      const deleteMethods = calls.filter((c) => c.method === "DELETE").map((c) => c.path);
+      expect(deleteMethods).toEqual([
+        "/api/v1/environments/env_key/identities/321/featurestates/654/",
+        "/api/v1/features/featurestates/888/",
+        "/api/v1/features/feature-segments/999/",
+        "/api/v1/projects/1/segments/77/",
+      ]);
     });
   });
 });

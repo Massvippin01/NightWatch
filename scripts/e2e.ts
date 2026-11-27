@@ -19,7 +19,10 @@ type ScenarioName =
   | "ios-only"
   | "slow"
   | "wrong-price"
-  | "browser-crash";
+  | "browser-crash"
+  | "staged-normal"
+  | "pinned-excluded"
+  | "partial-rollback";
 
 const ALL_SCENARIOS: ScenarioName[] = [
   "guarded-normal",
@@ -33,6 +36,9 @@ const ALL_SCENARIOS: ScenarioName[] = [
   "slow",
   "wrong-price",
   "browser-crash",
+  "staged-normal",
+  "pinned-excluded",
+  "partial-rollback",
 ];
 
 const HOLD_MINUTES = "0.5";
@@ -331,6 +337,7 @@ async function freshResetAndStart(opts: {
   ship: "auto" | "ask";
   hypothesis: string;
   pythonApp?: boolean;
+  yamlContent?: string;
 }) {
   setEnvKeys({
     OUTAGE_MODE: "false",
@@ -344,6 +351,10 @@ async function freshResetAndStart(opts: {
 
   runCmd("docker compose --profile python down -v");
   if (fs.existsSync(STATE_PATH)) fs.rmSync(STATE_PATH, { force: true });
+  const dataDir = path.dirname(STATE_PATH);
+  fs.mkdirSync(dataDir, { recursive: true });
+  const containerYamlPath = path.join(dataDir, "e2e-nightwatch.yml");
+  if (fs.existsSync(containerYamlPath)) fs.rmSync(containerYamlPath, { force: true });
   const rootState = path.resolve(process.cwd(), ".nightwatch-state.json");
   if (fs.existsSync(rootState)) fs.rmSync(rootState, { force: true });
 
@@ -358,13 +369,72 @@ async function freshResetAndStart(opts: {
 
   // Wait briefly for API server inside nightwatch-core, then start rollout inside nightwatch-core container (/data/state.json)
   await new Promise((r) => setTimeout(r, opts.pythonApp ? 4500 : 3000));
+  let configArg = "";
+  if (opts.yamlContent) {
+    fs.writeFileSync(containerYamlPath, opts.yamlContent, "utf8");
+    configArg = " --config /data/e2e-nightwatch.yml";
+  }
   runCmd(
-    `docker compose exec -T nightwatch-core node dist/cli.js start new_checkout --mode ${opts.mode} --ship ${opts.ship} --hypothesis "${opts.hypothesis}"`
+    `docker compose exec -T nightwatch-core node dist/cli.js start new_checkout --mode ${opts.mode} --ship ${opts.ship} --hypothesis "${opts.hypothesis}"${configArg}`
   );
 
   const st = readState();
   if (!st?.issueNumber) throw new Error("Expected GitHub issue to be created by nightwatch start");
   return st;
+}
+
+async function verifyFlagsmithCleanOfNightwatchObjects(): Promise<void> {
+  const env = readEnvMap(fs.readFileSync(ENV_PATH, "utf8"));
+  const masterKey = env.FLAGSMITH_MASTER_API_KEY || "";
+  const projectId = env.FLAGSMITH_PROJECT_ID || "1";
+  const featureId = env.FLAGSMITH_FEATURE_ID || "1";
+  const clientKey = env.FLAGSMITH_CLIENT_KEY || "";
+  const headers = { Authorization: `Api-Key ${masterKey}`, "Content-Type": "application/json" };
+
+  const segRes = await fetch(`http://localhost:8000/api/v1/projects/${projectId}/segments/`, { headers });
+  const segJson: any = await segRes.json();
+  const segs: any[] = Array.isArray(segJson) ? segJson : segJson.results || [];
+  const nwSegs = segs.filter(
+    (s) => String(s.name || "").startsWith("nw_") || String(s.name || "") === "excluded_enterprise"
+  );
+  if (nwSegs.length > 0) {
+    throw new Error(`Expected 0 leftover Nightwatch segments in Flagsmith, found: ${nwSegs.map((s) => s.name).join(", ")}`);
+  }
+
+  const envRes = await fetch(`http://localhost:8000/api/v1/environments/${encodeURIComponent(clientKey)}/`, { headers });
+  const envJson: any = await envRes.json();
+  if (envJson?.id) {
+    const fsRes = await fetch(
+      `http://localhost:8000/api/v1/features/feature-segments/?environment=${envJson.id}&feature=${featureId}`,
+      { headers }
+    );
+    const fsJson: any = await fsRes.json();
+    const featureSegs: any[] = Array.isArray(fsJson) ? fsJson : fsJson.results || [];
+    const segIdSet = new Set(nwSegs.map((s) => s.id));
+    const leftoverOverrides = featureSegs.filter((f) => segIdSet.has(f.segment));
+    if (leftoverOverrides.length > 0) {
+      throw new Error(`Expected 0 leftover segment overrides in Flagsmith`);
+    }
+  }
+}
+
+async function probeCheckoutVariantCount(
+  count: number,
+  opts: { userIdPrefix?: string; fixedUserId?: string; headers?: Record<string, string> } = {}
+): Promise<number> {
+  let treatmentHits = 0;
+  for (let i = 0; i < count; i++) {
+    const uid = opts.fixedUserId || `${opts.userIdPrefix || "probe"}-${Date.now()}-${i}`;
+    const res = await fetch("http://localhost:3000/checkout", {
+      headers: {
+        Cookie: `nightwatch_user_id=${uid}`,
+        ...(opts.headers || {}),
+      },
+    });
+    const html = await res.text();
+    if (html.includes("Treatment: New Checkout Flow")) treatmentHits++;
+  }
+  return treatmentHits;
 }
 
 async function runScenario(
@@ -380,19 +450,67 @@ async function runScenario(
     scenario.startsWith("autopilot") ||
     scenario === "python-app" ||
     scenario === "rare-new-error" ||
-    scenario === "ios-only" ||
     scenario === "slow" ||
     scenario === "wrong-price" ||
-    scenario === "browser-crash"
+    scenario === "browser-crash" ||
+    scenario === "staged-normal" ||
+    scenario === "pinned-excluded" ||
+    scenario === "partial-rollback"
       ? "autopilot"
       : "guarded";
-  const ship = scenario === "autopilot-normal" ? "auto" : "ask";
+  const ship = scenario === "autopilot-normal" || scenario === "staged-normal" || scenario === "partial-rollback" ? "auto" : "ask";
+
+  let yamlContent: string | undefined;
+  if (scenario === "staged-normal") {
+    yamlContent = [
+      "flag: new_checkout",
+      "mode: autopilot",
+      "ship: auto",
+      "hold_minutes: 0.25",
+      "stages:",
+      "  - name: internal",
+      "    trait: is_internal",
+      "    operator: EQUAL",
+      "    value: true",
+      "    hold_minutes: 0.2",
+      "    approval: auto",
+      "  - name: beta",
+      "    trait: tier",
+      "    operator: EQUAL",
+      "    value: beta",
+      "    hold_minutes: 0.2",
+      "    approval: auto",
+      "  - name: general",
+      "    percentages: [10, 50, 100]",
+      "    hold_minutes: 0.3",
+      "    approval: auto",
+    ].join("\n");
+  } else if (scenario === "pinned-excluded") {
+    yamlContent = [
+      "flag: new_checkout",
+      "mode: autopilot",
+      "ship: ask",
+      "hold_minutes: 0.4",
+      "pinned:",
+      "  - pinned_vip_alice",
+      "  - pinned_qa_bob",
+      "excluded:",
+      "  identities:",
+      "    - excluded_legacy_bob",
+      "  segments:",
+      "    - name: excluded_enterprise",
+      "      trait: plan",
+      "      operator: EQUAL",
+      "      value: enterprise",
+    ].join("\n");
+  }
 
   const initState = await freshResetAndStart({
     mode,
     ship,
     hypothesis: `E2E ${scenario} round ${round}`,
     pythonApp: scenario === "python-app",
+    yamlContent,
   });
   const issueNum: number = initState.issueNumber;
   const issueUrl: string = initState.issueUrl;
@@ -523,7 +641,6 @@ async function runScenario(
 
     if (
       scenario === "rare-new-error" ||
-      scenario === "ios-only" ||
       scenario === "slow" ||
       scenario === "browser-crash"
     ) {
@@ -537,7 +654,6 @@ async function runScenario(
 
       const userCounts: Record<string, number> = {
         "rare-new-error": 220,
-        "ios-only": 360,
         slow: 180,
         "browser-crash": 220,
       };
@@ -564,7 +680,6 @@ async function runScenario(
       const evidenceMd = String(killed.evidence?.markdown || "");
       const expectedDetectorSubstr: Record<string, string> = {
         "rare-new-error": "New error type",
-        "ios-only": "Only iOS users affected",
         slow: "Latency regression",
         "browser-crash": "Browser JS errors",
       };
@@ -590,6 +705,210 @@ async function runScenario(
         brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
         holdTime: `${HOLD_MINUTES}m`,
         notes: `${detName}: ${killed.triggeredDetector?.headline || ""}`.slice(0, 80),
+      };
+    }
+
+    if (scenario === "ios-only") {
+      await human.react(initState.decisionCommentId, "+1");
+      await waitForState("Guarded Step 1", (s) => s.status === "running" && s.currentStep === 1);
+      await human.comment(issueNum, "/approve");
+      await waitForState("Guarded Step 2", (s) => s.currentStep === 2);
+
+      runCmd("pnpm sim -- --users 360 --rate 75 --scenario ios-only --seed 52");
+      const proposed = await waitForState(
+        "Partial kill proposed (👍 iOS only vs 👎 everyone)",
+        (s) => s.pendingDecision === "partial_kill_proposed" && Boolean(s.decisionCommentId),
+        120_000
+      );
+      await human.react(proposed.decisionCommentId, "-1");
+      const killed = await waitForState(
+        "Stopped for everyone after 👎",
+        (s) => s.status === "killed" && s.killPropagationMs !== undefined && Boolean(s.evidence),
+        90_000
+      );
+      await verifyReleaseReportAndRestore(human, issueNum);
+      const evidenceMd = String(killed.evidence?.markdown || "");
+      if (!evidenceMd.includes("Only iOS users affected")) {
+        throw new Error(`Expected Evidence card to mention 'Only iOS users affected', got:\n${evidenceMd}`);
+      }
+      return {
+        scenario,
+        round,
+        passed: true,
+        detector: killed.triggeredDetector?.name || "Per-segment scan",
+        issueUrl,
+        timeToDetectSec: killed.timeToDetectMs !== undefined ? `${(killed.timeToDetectMs / 1000).toFixed(1)}s` : "—",
+        timeToKillSec: killed.timeToKillMs !== undefined ? `${(killed.timeToKillMs / 1000).toFixed(1)}s` : "—",
+        killCutoffSec: killed.killPropagationMs !== undefined ? `${(killed.killPropagationMs / 1000).toFixed(2)}s` : "—",
+        usersProtected: `${killed.usersProtected ?? 0} (${(killed.protectedPercentage ?? 0).toFixed(1)}%)`,
+        brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
+        holdTime: `${HOLD_MINUTES}m`,
+        notes: "Guarded partial_kill_proposed -> 👎 stop for everyone",
+      };
+    }
+
+    if (scenario === "staged-normal") {
+      await human.react(initState.decisionCommentId, "+1");
+      await waitForState("Stage 1 (internal)", (s) => s.status === "running" && s.currentStageIndex === 0);
+      const internalHits = await probeCheckoutVariantCount(4, {
+        userIdPrefix: "int-user",
+        headers: { "x-nw-internal": "true" },
+      });
+      if (internalHits !== 4) throw new Error(`Expected 4/4 internal treatment hits, got ${internalHits}`);
+      const genAtStage1 = await probeCheckoutVariantCount(8, { userIdPrefix: "gen-s1" });
+      if (genAtStage1 !== 0) throw new Error(`Expected 0/8 general hits during internal stage, got ${genAtStage1}`);
+
+      await waitForState("Stage 2 (beta)", (s) => (s.currentStageIndex ?? 0) >= 1, 90_000);
+      const betaHits = await probeCheckoutVariantCount(4, {
+        userIdPrefix: "beta-user",
+        headers: { "x-nw-tier": "beta" },
+      });
+      if (betaHits !== 4) throw new Error(`Expected 4/4 beta treatment hits, got ${betaHits}`);
+
+      await waitForState("Stage 3 (10% everyone)", (s) => (s.currentStageIndex ?? 0) >= 2 && s.rolloutPercentage >= 10, 90_000);
+      runCmd("pnpm sim -- --users 1350 --rate 85 --scenario normal --seed 42");
+      await waitForState("Stage 4 (50%)", (s) => s.rolloutPercentage >= 50, 90_000);
+      runCmd("pnpm sim -- --users 240 --rate 75 --scenario normal --seed 43");
+      await waitForState("Stage 5 (100%)", (s) => s.rolloutPercentage >= 100, 90_000);
+      runCmd("pnpm sim -- --users 160 --rate 75 --scenario normal --seed 44");
+      const shipped = await waitForState("Staged rollout auto-shipped", (s) => s.status === "completed", 90_000);
+      await verifyReleaseReportAndRestore(human, issueNum);
+      await verifyFlagsmithCleanOfNightwatchObjects();
+      return {
+        scenario,
+        round,
+        passed: true,
+        detector: "none",
+        issueUrl,
+        timeToDetectSec: "—",
+        timeToKillSec: "—",
+        killCutoffSec: "—",
+        usersProtected: String(shipped.usersProtected ?? 0),
+        brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
+        holdTime: "0.2m/0.3m",
+        notes: "internal -> beta -> 10% -> 50% -> 100% auto-shipped + Flagsmith cleaned",
+      };
+    }
+
+    if (scenario === "pinned-excluded") {
+      await human.react(initState.decisionCommentId, "+1");
+      await waitForState("Pinned/excluded Step 1", (s) => s.status === "running" && s.currentStep === 1);
+
+      const aliceHits = await probeCheckoutVariantCount(4, { fixedUserId: "pinned_vip_alice" });
+      const bobExclHits = await probeCheckoutVariantCount(4, { fixedUserId: "excluded_legacy_bob" });
+      const entExclHits = await probeCheckoutVariantCount(4, {
+        userIdPrefix: "ent-user",
+        headers: { "x-nw-plan": "enterprise" },
+      });
+      if (aliceHits !== 4) throw new Error(`Expected 4/4 treatment for pinned_vip_alice, got ${aliceHits}`);
+      if (bobExclHits !== 0) throw new Error(`Expected 0/4 treatment for excluded_legacy_bob, got ${bobExclHits}`);
+      if (entExclHits !== 0) throw new Error(`Expected 0/4 treatment for enterprise excluded segment, got ${entExclHits}`);
+
+      // Verify pinned/excluded users have 0 $flag_exposure rows in Postgres (never count in stats)
+      const expCountOut = execSync(
+        `docker compose exec -T postgres psql -U postgres -d flagsmith -tAc "SELECT COUNT(*)::int FROM experimentation_sdkexperimentationevent WHERE event = '$flag_exposure' AND identifier IN ('pinned_vip_alice', 'pinned_qa_bob', 'excluded_legacy_bob');"`,
+        { encoding: "utf8" }
+      ).trim();
+      if (parseInt(expCountOut || "0", 10) !== 0) {
+        throw new Error(`Expected 0 $flag_exposure rows for pinned/excluded identities, got ${expCountOut}`);
+      }
+
+      if (process.env.CAPTURE_FLAGSMITH_SCRIPT && fs.existsSync(process.env.CAPTURE_FLAGSMITH_SCRIPT)) {
+        runCmd(`python "${process.env.CAPTURE_FLAGSMITH_SCRIPT}"`);
+      }
+
+      runCmd("pnpm sim -- --users 1350 --rate 85 --scenario normal --seed 42");
+      await waitForState("Step 2", (s) => s.currentStep >= 2, 120_000);
+      runCmd("pnpm sim -- --users 220 --rate 75 --scenario normal --seed 43");
+      await waitForState("Step 3", (s) => s.currentStep >= 3, 120_000);
+      runCmd("pnpm sim -- --users 160 --rate 75 --scenario normal --seed 44");
+      const readyShip = await waitForState("Ready to ship", (s) => s.pendingDecision === "ship" && Boolean(s.decisionCommentId), 90_000);
+      await human.react(readyShip.decisionCommentId, "+1");
+      const done = await waitForState("Pinned/excluded shipped", (s) => s.status === "completed", 90_000);
+      await verifyReleaseReportAndRestore(human, issueNum);
+      await verifyFlagsmithCleanOfNightwatchObjects();
+
+      return {
+        scenario,
+        round,
+        passed: true,
+        detector: "none",
+        issueUrl,
+        timeToDetectSec: "—",
+        timeToKillSec: "—",
+        killCutoffSec: "—",
+        usersProtected: String(done.usersProtected ?? 0),
+        brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
+        holdTime: "0.4m",
+        notes: "Pinned=4/4 trt, Excluded=0/4, 0 exposures in stats, Flagsmith cleaned",
+      };
+    }
+
+    if (scenario === "partial-rollback") {
+      await human.react(initState.decisionCommentId, "+1");
+      await waitForState("Autopilot Step 1", (s) => s.status === "running" && s.planApproved === true);
+      runCmd("pnpm sim -- --users 1350 --rate 85 --scenario normal --seed 42");
+      await waitForState("Autopilot Step 2", (s) => s.currentStep >= 2, 120_000);
+
+      runCmd("pnpm sim -- --users 360 --rate 75 --scenario ios-only --seed 52");
+      const afterPartial = await waitForState(
+        "Autopilot partial rollback for iOS only",
+        (s) =>
+          s.status === "running" &&
+          Array.isArray(s.partialRollbacks) &&
+          s.partialRollbacks.some((r: any) => r.value === "mobile_ios"),
+        120_000
+      );
+
+      // Verify iOS stops getting treatment within ~2-6s (environmentRefreshIntervalSeconds=2) while Web/Android keep getting ~50% treatment
+      let iosHits = -1;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        iosHits = await probeCheckoutVariantCount(12, {
+          userIdPrefix: `ios-verify-${attempt}`,
+          headers: { "x-nw-platform": "mobile_ios" },
+        });
+        if (iosHits === 0) break;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      if (iosHits !== 0) {
+        throw new Error(`Expected 0/12 treatment hits on iOS after partial rollback, got ${iosHits}`);
+      }
+      const webHits = await probeCheckoutVariantCount(20, {
+        userIdPrefix: "web-verify",
+        headers: { "x-nw-platform": "web" },
+      });
+      if (webHits === 0) {
+        throw new Error(`Expected non-iOS users (web) to continue getting treatment, got 0/20`);
+      }
+
+      // Healthy traffic continues -> Step 3 -> Auto-ship
+      runCmd("pnpm sim -- --users 220 --rate 75 --scenario normal --seed 46");
+      await waitForState("Autopilot Step 3 (healthy cohorts)", (s) => s.currentStep >= 3, 120_000);
+      runCmd("pnpm sim -- --users 160 --rate 75 --scenario normal --seed 47");
+      const shipped = await waitForState(
+        "Partial-rollback rollout shipped healthy cohorts to 100%",
+        (s) => s.status === "completed",
+        120_000
+      );
+      const ended = await verifyReleaseReportAndRestore(human, issueNum);
+      if (!String(ended.releaseReport || "").includes("iOS users")) {
+        throw new Error("Expected release report to document iOS partial rollback");
+      }
+      await verifyFlagsmithCleanOfNightwatchObjects();
+
+      return {
+        scenario,
+        round,
+        passed: true,
+        detector: "Per-segment scan (partial rollback)",
+        issueUrl,
+        timeToDetectSec: "—",
+        timeToKillSec: "—",
+        killCutoffSec: "—",
+        usersProtected: String(shipped.usersProtected ?? 0),
+        brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
+        holdTime: `${HOLD_MINUTES}m`,
+        notes: `Stopped mobile_ios only (${afterPartial.partialRollbacks?.[0]?.trait}); web=${webHits}/20 continued -> shipped 100%`,
       };
     }
 

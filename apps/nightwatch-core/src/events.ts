@@ -79,6 +79,7 @@ export interface EventNameConfig {
   viewEvent?: string;
   latencyEvent?: string;
   segmentTraits?: string[];
+  excludedSegmentRules?: Array<{ trait: string; value: string }>;
 }
 
 function parseJsonRecord(raw: unknown): Record<string, unknown> {
@@ -411,10 +412,35 @@ export async function getBrakeEventsData(
   }
 
   // Error fingerprints + browser error tracking
+  const excludedSegs = eventNames.excludedSegmentRules ?? [];
+  const matchesExcludedSeg = (traits: Record<string, unknown>): boolean =>
+    excludedSegs.some(
+      (rule) => String(traits[rule.trait] ?? "").trim() === String(rule.value).trim()
+    );
+  const excludedUserIds = new Set<string>();
+  if (excludedSegs.length > 0) {
+    for (const row of errorDetailsRes.rows) {
+      const merged = {
+        ...(userInfo.get(row.identifier)?.traits ?? {}),
+        ...parseJsonRecord(row.traits),
+      };
+      if (matchesExcludedSeg(merged)) {
+        excludedUserIds.add(row.identifier);
+      }
+    }
+    for (const [id, info] of userInfo.entries()) {
+      if (matchesExcludedSeg(info.traits)) {
+        excludedUserIds.add(id);
+      }
+    }
+  }
+
   const ctrlFpMap = new Map<string, { message: string; topFrame: string; users: Set<string>; count: number; browserUsers: Set<string> }>();
   const trtFpMap = new Map<string, { message: string; topFrame: string; users: Set<string>; count: number; browserUsers: Set<string> }>();
   const browserErrUsers = new Set<string>();
   const errorTraitsByUser = new Map<string, Record<string, unknown>>();
+  const activeCtrlErrUsers = new Set<string>();
+  const activeTrtErrUsers = new Set<string>();
 
   for (const row of errorDetailsRes.rows) {
     const meta = parseJsonRecord(row.metadata);
@@ -426,6 +452,11 @@ export async function getBrakeEventsData(
         u.traits = { ...u.traits, ...errTraits };
       }
     }
+    if (excludedUserIds.has(row.identifier)) {
+      continue;
+    }
+    if (row.variant === "control") activeCtrlErrUsers.add(row.identifier);
+    else if (row.variant === "treatment") activeTrtErrUsers.add(row.identifier);
     const isBrowser =
       String(meta.source || errTraits.source || "").toLowerCase() === "browser";
     if (row.variant === "treatment" && isBrowser) {
@@ -450,6 +481,11 @@ export async function getBrakeEventsData(
     targetMap.set(fingerprint, entry);
   }
 
+  const effectiveControlErrors =
+    excludedSegs.length > 0 ? activeCtrlErrUsers.size : controlErrors;
+  const effectiveTreatmentErrors =
+    excludedSegs.length > 0 ? activeTrtErrUsers.size : treatmentErrors;
+
   const toFpStats = (
     m: Map<string, { message: string; topFrame: string; users: Set<string>; count: number; browserUsers: Set<string> }>
   ): ErrorFingerprintStat[] =>
@@ -462,7 +498,7 @@ export async function getBrakeEventsData(
       browserUsers: entry.browserUsers.size,
     }));
 
-  // Build per-segment variant stats across configured traits
+  // Build per-segment variant stats across configured traits (excluding already rolled-back segments)
   const segMap = new Map<
     string,
     {
@@ -476,10 +512,12 @@ export async function getBrakeEventsData(
   >();
 
   for (const [id, info] of userInfo.entries()) {
+    if (excludedUserIds.has(id)) continue;
     for (const trait of segmentTraits) {
       const rawVal = info.traits[trait];
       if (rawVal === undefined || rawVal === null || String(rawVal).trim() === "") continue;
       const val = String(rawVal).trim();
+      if (excludedSegs.some((r) => r.trait === trait && String(r.value) === val)) continue;
       const key = `${trait}::${val}`;
       const bucket = segMap.get(key) ?? {
         trait,
@@ -496,11 +534,13 @@ export async function getBrakeEventsData(
   }
 
   for (const row of errorDetailsRes.rows) {
+    if (excludedUserIds.has(row.identifier)) continue;
     const traits = userInfo.get(row.identifier)?.traits ?? errorTraitsByUser.get(row.identifier) ?? {};
     for (const trait of segmentTraits) {
       const rawVal = traits[trait];
       if (rawVal === undefined || rawVal === null || String(rawVal).trim() === "") continue;
       const val = String(rawVal).trim();
+      if (excludedSegs.some((r) => r.trait === trait && String(r.value) === val)) continue;
       const key = `${trait}::${val}`;
       const bucket = segMap.get(key);
       if (!bucket) continue;
@@ -528,13 +568,13 @@ export async function getBrakeEventsData(
   return {
     control: {
       exposed: controlExposed,
-      errors: controlErrors,
+      errors: effectiveControlErrors,
       checkouts: controlCheckouts,
       views: controlViews,
     },
     treatment: {
       exposed: treatmentExposed,
-      errors: treatmentErrors,
+      errors: effectiveTreatmentErrors,
       checkouts: treatmentCheckouts,
       views: treatmentViews,
     },

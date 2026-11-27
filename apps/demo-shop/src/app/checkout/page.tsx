@@ -21,12 +21,25 @@ export default async function CheckoutPage() {
     process.env.DEMO_SCENARIO ||
     "";
 
-  const traits = {
+  const isInternal = hdrs.get("x-nw-internal");
+  const tier = hdrs.get("x-nw-tier");
+  const plan = hdrs.get("x-nw-plan");
+
+  const traits: Record<string, string | boolean> = {
     user_type: userType,
     platform,
     country,
     cohort: isGuest ? "guest" : "authenticated",
   };
+  if (isInternal === "true" || isInternal === "false") {
+    traits.is_internal = isInternal;
+  }
+  if (tier) {
+    traits.tier = tier;
+  }
+  if (plan) {
+    traits.plan = plan;
+  }
 
   // Evaluate feature flag ONLY on checkout server side (passing traits for segment scan)
   const flagsmith = getFlagsmith();

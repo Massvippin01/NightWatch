@@ -2,6 +2,34 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { EvidenceReport } from "./evidence.js";
+import type { RolloutStageConfig, SegmentRuleSpec } from "./config.js";
+import type { FlagsmithTargetingCleanup } from "./flagsmith.js";
+
+export interface PartialRollbackRecord {
+  trait: string;
+  value: string;
+  humanLabel: string;
+  segmentId?: number;
+  featureSegmentId?: number;
+  featureStateId?: number;
+  triggeredAt: string;
+  reason: string;
+  actor: string;
+  auto: boolean;
+  confidence?: number;
+}
+
+export interface PendingPartialTarget {
+  trait: string;
+  value: string;
+  humanLabel: string;
+  confidence: number;
+  bonferroniThreshold: number;
+  controlExposed: number;
+  controlErrors: number;
+  treatmentExposed: number;
+  treatmentErrors: number;
+}
 
 export interface TimeseriesPoint {
   timestamp: string;
@@ -40,6 +68,15 @@ export interface RolloutState {
   guardrailEvents?: string[];
   successEvent?: string;
   viewEvent?: string;
+  stages?: RolloutStageConfig[];
+  currentStageIndex?: number;
+  stageStartedAt?: string;
+  pinnedIdentities?: string[];
+  excludedIdentities?: string[];
+  excludedSegments?: SegmentRuleSpec[];
+  partialRollbacks?: PartialRollbackRecord[];
+  pendingPartialTarget?: PendingPartialTarget;
+  flagsmithCleanup?: FlagsmithTargetingCleanup;
   status: "waiting" | "running" | "paused" | "killed" | "completed";
   currentStep: number;
   rolloutPercentage: number;
@@ -75,7 +112,13 @@ export interface RolloutState {
   statusCommentId?: number;
   lastStatusBody?: string;
   decisionCommentId?: number;
-  pendingDecision?: "approve_step" | "approve_plan" | "kill_proposed" | "ship" | "resume";
+  pendingDecision?:
+    | "approve_step"
+    | "approve_plan"
+    | "kill_proposed"
+    | "partial_kill_proposed"
+    | "ship"
+    | "resume";
   lastGithubPollAt?: string;
   processedCommentIds?: number[];
   processedReactionIds?: number[];

@@ -61,6 +61,37 @@ export interface PlainTimelineItem {
   details?: string;
 }
 
+export interface PlainStageConfig {
+  name: string;
+  kind: "segment" | "percentage";
+  segment?: string;
+  trait?: string;
+  operator?: string;
+  value?: string;
+  percentage?: number;
+  holdMinutes: number;
+  approval: "auto" | "human";
+}
+
+export interface PlainSegmentRuleSpec {
+  name?: string;
+  segment?: string;
+  trait?: string;
+  operator?: string;
+  value?: string;
+}
+
+export interface PlainPartialRollback {
+  trait: string;
+  value: string;
+  humanLabel: string;
+  triggeredAt: string;
+  reason: string;
+  actor: string;
+  auto: boolean;
+  confidence?: number;
+}
+
 export interface PlainRolloutDetail extends PlainRolloutSummary {
   controlExposed: number;
   controlErrors: number;
@@ -70,6 +101,12 @@ export interface PlainRolloutDetail extends PlainRolloutSummary {
   treatmentCheckouts: number;
   checkoutViews: number;
   cohortBreakdown: { guestErrors: number; authenticatedErrors: number };
+  stages?: PlainStageConfig[];
+  currentStageIndex?: number;
+  pinnedIdentities?: string[];
+  excludedIdentities?: string[];
+  excludedSegments?: PlainSegmentRuleSpec[];
+  partialRollbacks?: PlainPartialRollback[];
   gateChecklist?: {
     minExposed: boolean;
     minErrors: boolean;
@@ -260,6 +297,27 @@ export function buildStoryTimeline(rollout: PlainRolloutDetail): StoryStep[] {
       continue;
     }
 
+    if (act.startsWith("approve_plan:stage") || act.startsWith("approve:stage") || act.startsWith("auto_advance:stage")) {
+      const stMatch = act.match(/stage(\d+)/);
+      const stNum = stMatch ? parseInt(stMatch[1], 10) : 1;
+      const stageCfg = rollout.stages?.[stNum - 1];
+      const stageDesc = stageCfg
+        ? stageCfg.kind === "segment"
+          ? `stage '${stageCfg.name}' (${stageCfg.segment || `${stageCfg.trait}=${stageCfg.value}`})`
+          : `${stageCfg.percentage}% rollout (${Math.round((stageCfg.percentage ?? 0) / 2)}% new version)`
+        : `stage ${stNum}`;
+      steps.push({
+        id: `${i}-stage`,
+        time,
+        sentence:
+          ev.source === "github"
+            ? `Approved by @${ev.actor} — live for ${stageDesc}`
+            : `Passed safety checks — advanced to ${stageDesc}`,
+        tone: "green",
+      });
+      continue;
+    }
+
     if (act.startsWith("approve_plan")) {
       steps.push({
         id: `${i}-plan`,
@@ -282,6 +340,16 @@ export function buildStoryTimeline(rollout: PlainRolloutDetail): StoryStep[] {
             ? `Approved by @${ev.actor} — rolled out to ${share}% of users`
             : `Passed hold window cleanly — rolled out to ${share}% of users`,
         tone: "green",
+      });
+      continue;
+    }
+
+    if (act === "auto_partial_kill" || act === "partial_kill") {
+      steps.push({
+        id: `${i}-partial-kill`,
+        time,
+        sentence: ev.details || `Stopped new version for failing segment only — healthy users kept rolling out`,
+        tone: "amber",
       });
       continue;
     }

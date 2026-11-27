@@ -23,6 +23,7 @@ import {
   RolloutState,
   saveState,
 } from "./state.js";
+import { buildAudiencePlanDecisionFields, provisionInitialTargeting } from "./targeting.js";
 
 export interface AutoStartProvisioners {
   ensureFeatureReady: typeof ensureFeatureReady;
@@ -150,6 +151,15 @@ export async function initializeRolloutForIssue(
       provisioners
     );
 
+  const initialCleanup = await provisionInitialTargeting({
+    envApiKey,
+    projectId,
+    featureId,
+    mvOptionId,
+    featureName: params.featureName,
+    cfg,
+  });
+
   const nowIso = new Date().toISOString();
   const source = params.source ?? "github";
   const step1 = buildStepConfig(cfg.steps, 1);
@@ -168,6 +178,11 @@ export async function initializeRolloutForIssue(
     guardrailEvents: cfg.guardrailEvents,
     successEvent: cfg.successEvent,
     viewEvent: cfg.viewEvent,
+    ...(cfg.stages ? { stages: cfg.stages, currentStageIndex: 0 } : {}),
+    ...(cfg.pinnedIdentities ? { pinnedIdentities: cfg.pinnedIdentities } : {}),
+    ...(cfg.excludedIdentities ? { excludedIdentities: cfg.excludedIdentities } : {}),
+    ...(cfg.excludedSegments ? { excludedSegments: cfg.excludedSegments } : {}),
+    flagsmithCleanup: initialCleanup,
     status: "waiting",
     currentStep: 0,
     rolloutPercentage: 0,
@@ -233,6 +248,7 @@ export async function initializeRolloutForIssue(
   state.statusCommentId = statusRes.commentId;
   state.lastStatusBody = initialStatusBody;
 
+  const planFields = buildAudiencePlanDecisionFields(cfg);
   const decId =
     cfg.mode === "autopilot"
       ? await githubClient.postComment(
@@ -244,6 +260,8 @@ export async function initializeRolloutForIssue(
             minErrors: rulesCfg.MIN_ERROR_IDENTITIES,
             minRatio: rulesCfg.KILL_MIN_RATIO,
             killConfidencePct: Math.round(rulesCfg.KILL_CONFIDENCE * 100),
+            stagePlanSummary: planFields.stagePlanSummary,
+            targetingSummary: planFields.targetingSummary,
           })
         )
       : await githubClient.postComment(
@@ -251,6 +269,7 @@ export async function initializeRolloutForIssue(
           formatDecisionComment("approve_step", {
             stepNumber: 1,
             treatmentShare: step1.expectedTreatmentShare,
+            stageLabel: cfg.stages?.[0] ? planFields.firstStageLabel : undefined,
           })
         );
 

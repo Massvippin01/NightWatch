@@ -16,6 +16,7 @@ import { RolloutTelemetryChart } from "./RolloutTelemetryChart";
 import { EvidenceCard } from "./EvidenceCard";
 import { BrakeSafetyPanel } from "./BrakeSafetyPanel";
 import { ReleaseReportCard } from "./ReleaseReportCard";
+import { AudiencePlanCard } from "./AudiencePlanCard";
 import {
   buildStatusSentence,
   buildStoryTimeline,
@@ -203,6 +204,9 @@ export function ReleaseDetailView({ id }: { id: string }) {
           </CardContent>
         </Card>
       </div>
+
+      {/* Audience Plan (stages, pinned, excluded, partial rollbacks) */}
+      <AudiencePlanCard rollout={rollout} />
 
       {/* Main Element: Story Timeline */}
       <Card>

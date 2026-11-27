@@ -478,6 +478,31 @@ Verified live against self-hosted Flagsmith (`http://localhost:8000`) + `flagsmi
 
 ---
 
+## Phase 10B Control Evidence (Staged Audiences, Pinned/Excluded Targeting & Partial Rollback)
+- **`nightwatch.yml` Targeting Schema (`apps/nightwatch-core/src/config.ts`, `config.test.ts`)**:
+  - Extended strict YAML parser & validator to support multi-stage `stages:` (`internal` segment rule -> `beta` segment -> `percentages: [10, 50, 100]`, each with `hold_minutes` and `approval: auto | human`), `pinned:` identities (always on new version), and `excluded:` identities/segments (always on current version).
+- **Flagsmith CLI Targeting & End-of-Release Cleanup (`apps/nightwatch-core/src/flagsmith.ts`, `targeting.ts`, `flagsmith.test.ts`)**:
+  - All targeting mutations (`getOrCreateSegment`, `createSegmentOverride`, `updateSegmentPriorities`, `promoteFeatureSegmentToHighestPriority`, `getOrCreateIdentity`, `setIdentityOverride`, and `cleanupNightwatchTargeting`) execute strictly via `flagsmithCliApi`.
+  - Nightwatch records every created segment, segment override, and identity override in `RolloutState.flagsmithCleanup` and removes them at end of rollout (`finalizeRolloutRelease`).
+- **Staged Rollouts, Stats Exclusion & Partial Rollback (`loop.ts`, `events.ts`, `rules.ts`, `github.ts`, `report.ts`)**:
+  - Pre-experiment segment stages serve `100%` new version via priority-0 segment overrides (`0` `$flag_exposure` rows) and advance after stage `holdMinutes` without waiting for A/B sample sizes, honoring per-stage `approval: auto | human`.
+  - Pinned and excluded identities/segments use Flagsmith identity and priority-0 segment overrides (`inExperiment: false`, `0` `$flag_exposure` rows).
+  - Per-segment failures (`detectFailingSegment`) propose **`👍` Stop for `<segment>` only** vs **`👎` Stop for everyone** in guarded mode, and **auto-stop only the failing segment** via priority-0 `"control"` segment override in autopilot when Bonferroni-confident so unaffected cohorts continue and ship (`events.ts` excludes rolled-back segment users from subsequent brake checks).
+- **Dashboard Audience Plan & Timeline (`apps/dashboard/src/components/AudiencePlanCard.tsx`, `ReleaseDetailView.tsx`, `lib/plain.ts`)**:
+  - Displays configured stages (`Done` / active / `Pending`), `Pinned`, `Excluded`, and any partial-rollback actions in plain language, alongside Story Timeline entries and `/api/rollouts/[id]` fields.
+- **Verification**:
+  - `pnpm build`, `pnpm test`, and `pnpm nightwatch verify-safety` pass (`66` tests in `@nightwatch/core` + `2/2` in `@nightwatch/stats`).
+  - Live E2E scenarios (`15s` brake interval / `0.5m` default hold):
+    - `staged-normal` (#75): PASSED (`internal` -> `beta` -> `10%` -> `50%` -> `100%` auto-shipped + Flagsmith cleaned).
+    - `pinned-excluded` (#76 / #77): PASSED (`4/4` pinned treatment, `0/4` excluded/enterprise control, `0` `$flag_exposure` rows in Postgres, Flagsmith cleaned).
+    - `partial-rollback` (#79): PASSED (`mobile_ios` stopped via priority-0 segment override -> `0/12` iOS treatment within ~2s while `web` continued -> shipped `100%`, `1878` protected, documented in Release Report, Flagsmith cleaned).
+    - `ios-only` (#80): PASSED (guarded mode proposed `👍` iOS-only vs `👎` everyone -> `👎` stopped in `16.2s` detect / `0.28s` live cutoff / `264 (73.3%)` protected).
+  - Live Flagsmith UI screenshot saved at `docs/flagsmith-targeting-overrides.png` showing Nightwatch-created segment & identity overrides.
+
+**PHASE 10B CONTROL: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

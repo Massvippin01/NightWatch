@@ -156,6 +156,53 @@ export function renderReleaseReport(params: {
     sections.push("", state.evidence.markdown);
   }
 
+  if (
+    (state.stages && state.stages.length > 0) ||
+    (state.pinnedIdentities && state.pinnedIdentities.length > 0) ||
+    (state.excludedIdentities && state.excludedIdentities.length > 0) ||
+    (state.excludedSegments && state.excludedSegments.length > 0)
+  ) {
+    sections.push("", "### Audience & Targeting");
+    if (state.stages && state.stages.length > 0) {
+      const stageList = state.stages
+        .map((st, idx) => {
+          const desc = st.kind === "segment"
+            ? `${st.name} (${st.segment || `${st.trait}=${st.value}`})`
+            : `${st.percentage}%`;
+          const marker = state.currentStageIndex === idx ? " [current]" : "";
+          return `${idx + 1}. ${desc}${marker}`;
+        })
+        .join(" → ");
+      sections.push(`- **Stages:** ${stageList}`);
+    }
+    if (state.pinnedIdentities && state.pinnedIdentities.length > 0) {
+      sections.push(`- **Pinned (always new version):** \`${state.pinnedIdentities.join("`, `")}\``);
+    }
+    const exclParts: string[] = [];
+    if (state.excludedIdentities?.length) {
+      exclParts.push(...state.excludedIdentities.map((id) => `\`${id}\``));
+    }
+    if (state.excludedSegments?.length) {
+      exclParts.push(
+        ...state.excludedSegments.map((s) =>
+          s.segment ? `segment:${s.segment}` : `${s.trait}=${s.value}`
+        )
+      );
+    }
+    if (exclParts.length > 0) {
+      sections.push(`- **Excluded (always current version):** ${exclParts.join(", ")}`);
+    }
+  }
+
+  if (state.partialRollbacks && state.partialRollbacks.length > 0) {
+    sections.push("", "### Partial Rollbacks");
+    for (const pr of state.partialRollbacks) {
+      sections.push(
+        `- \`${pr.triggeredAt}\` · Stopped **${pr.humanLabel}** only (\`${pr.trait}=${pr.value}\`) via ${pr.auto ? "autopilot" : `@${pr.actor}`} — ${pr.reason}`
+      );
+    }
+  }
+
   sections.push(
     "",
     "### Final Flagsmith Results",

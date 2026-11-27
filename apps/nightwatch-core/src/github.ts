@@ -7,6 +7,7 @@ import { RolloutState } from "./state.js";
 export type GithubCommandName =
   | "approve"
   | "approve_plan"
+  | "partial_kill"
   | "kill"
   | "pause"
   | "resume"
@@ -104,6 +105,9 @@ export function parseSlashCommand(body: string): GithubCommandName | "unknown" |
   if (token === "approve-plan" || token === "approve_plan") {
     return "approve_plan";
   }
+  if (token === "partial-kill" || token === "partial_kill") {
+    return "partial_kill";
+  }
   if (
     token === "approve" ||
     token === "kill" ||
@@ -199,15 +203,27 @@ export function formatStatusComment(ctx: GithubStatusContext): string {
  * Format decision comments posted only when human action is required (PLAN.md 6.3 & 6.7).
  */
 export function formatDecisionComment(
-  kind: "approve_step" | "approve_plan" | "kill_proposed" | "ship" | "resume",
+  kind:
+    | "approve_step"
+    | "approve_plan"
+    | "kill_proposed"
+    | "partial_kill_proposed"
+    | "ship"
+    | "resume",
   opts: {
     stepNumber?: number;
     treatmentShare?: number;
+    stageLabel?: string;
+    stagePlanSummary?: string;
+    targetingSummary?: string;
     controlErrorPct?: string;
     treatmentErrorPct?: string;
     confidencePct?: number;
     pauseReason?: string;
     cohortNote?: string;
+    segmentLabel?: string;
+    segmentTrait?: string;
+    segmentValue?: string;
     holdMinutes?: number;
     shipMode?: "auto" | "ask";
     minExposed?: number;
@@ -223,15 +239,29 @@ export function formatDecisionComment(
     const minErr = opts.minErrors ?? 5;
     const minRatio = opts.minRatio ?? 1.5;
     const killConf = opts.killConfidencePct ?? 95;
+    const stepsLine = opts.stagePlanSummary
+      ? `- **Audience plan:** ${opts.stagePlanSummary}`
+      : `- **Steps:** Step 1 (**5%** new version / 10% rollout) → Step 2 (**25%** / 50%) → Step 3 (**50%** / 100%)`;
+    const targetLines = opts.targetingSummary ? [`- **Targeting:** ${opts.targetingSummary}`] : [];
     return [
       "### 🤖 Autopilot Rollout Plan — One Approval Starts Full Guarded Rollout",
-      `- **Steps:** Step 1 (**5%** new version / 10% rollout) → Step 2 (**25%** / 50%) → Step 3 (**50%** / 100%)`,
+      stepsLine,
+      ...targetLines,
       `- **Hold time:** \`${hold} min\` per step (auto-advances when Flagsmith/telemetry safety checks pass)`,
       `- **Safety rules:** \`>= ${minExp}\` exposed/version, \`>= ${minErr}\` new-version errors, \`>= ${minRatio}×\` current error rate, \`>= ${killConf}%\` sure on 2 consecutive checks → **auto-stop to 0%**`,
       `- **Final ship policy:** \`ship: ${shipMode}\` (${shipMode === "auto" ? "auto-ships 100% on Step 3 pass" : "asks human before 100% ship"})`,
       `- **Human override anytime:** reply \`/pause\`, \`/kill\`, \`/resume\`, or \`/abort\``,
       "",
       "👍 to approve the full autopilot plan · or reply `/approve-plan`",
+    ].join("\n");
+  }
+  if (kind === "partial_kill_proposed") {
+    const segLabel = opts.segmentLabel || `${opts.segmentTrait}=${opts.segmentValue}`;
+    return [
+      `### ⚠️ Problem isolated to ${segLabel} — choose how to stop`,
+      `In **${segLabel}** (\`${opts.segmentTrait}=${opts.segmentValue}\`): New version error rate is **${opts.treatmentErrorPct || "0.0%"}** vs Current version **${opts.controlErrorPct || "0.0%"}** (${opts.confidencePct ?? 95}% sure, Bonferroni-adjusted).`,
+      `- 👍 to **stop for ${segLabel} only** (keeps healthy cohorts rolling out)`,
+      `- 👎 to **stop for everyone** (new version 0%)`,
     ].join("\n");
   }
   if (kind === "kill_proposed") {
@@ -254,6 +284,9 @@ export function formatDecisionComment(
       "New version remains paused for human review.",
       "Reply `/resume` to continue at the current step · or `/kill` to stop new version",
     ].join("\n");
+  }
+  if (opts.stageLabel) {
+    return `Ready for stage: **${opts.stageLabel}**. 👍 to approve.`;
   }
   const stepNum = opts.stepNumber ?? 1;
   const share = opts.treatmentShare ?? 5;
@@ -484,6 +517,8 @@ export class GithubRolloutClient {
         if (r.content === "+1") {
           if (options.pendingDecision === "approve_plan") {
             mapped = "approve_plan";
+          } else if (options.pendingDecision === "partial_kill_proposed") {
+            mapped = "partial_kill";
           } else if (options.pendingDecision === "ship") {
             mapped = "ship";
           } else {
