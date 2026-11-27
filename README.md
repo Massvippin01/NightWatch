@@ -62,7 +62,7 @@ docker compose up -d postgres flagsmith flagsmith-task-processor   # start Postg
 pnpm install && pnpm build && pnpm run setup                      # build & write Flagsmith keys/metrics into .env
 docker compose up -d                                              # start demo-shop, nightwatch-core & dashboard with real keys
 pnpm sim -- --users 25 --rate 2 && pnpm nightwatch doctor         # generate events (~12s flush) & pass all 9 doctor checks
-pnpm demo                                                         # run guided interactive demo (or pnpm e2e for full automated suite)
+pnpm demo                                                         # interactive demo (waits for your 👍 / 👎; add --auto-approve for unattended runs, or pnpm e2e)
 ```
 
 ---

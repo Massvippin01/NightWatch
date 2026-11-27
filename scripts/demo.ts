@@ -4,10 +4,12 @@ import * as path from "node:path";
 
 /**
  * Presenter-driven demo orchestrator (`pnpm demo`) with deterministic seed (--seed 42).
- * Never self-approves or self-kills: drives traffic and waits for human GitHub reactions.
+ * Plain `pnpm demo` waits for human GitHub 👍 / 👎 reactions.
+ * Passing `--auto-approve` uses test-only `HUMAN_TEST_TOKEN` for unattended runs.
  */
 
 const SEED = 42;
+const AUTO_APPROVE = process.argv.includes("--auto-approve");
 
 function resolveStatePath(): string {
   if (process.env.STATE_FILE_PATH) return process.env.STATE_FILE_PATH;
@@ -72,14 +74,57 @@ function readState(): any | null {
   }
 }
 
-async function waitForStep(targetStep: number, label: string) {
+async function postAutoReaction(
+  token: string,
+  repo: string,
+  commentId: number,
+  content: "+1" | "-1"
+): Promise<void> {
+  const res = await fetch(
+    `https://api.github.com/repos/${repo}/issues/comments/${commentId}/reactions`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ content }),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`Failed to post auto reaction ${content} (${res.status}): ${await res.text()}`);
+  }
+}
+
+async function waitForStep(
+  targetStep: number,
+  label: string,
+  autoCfg?: { token: string; repo: string; reacted: Set<number> }
+) {
   console.log(`\n=============================================================`);
-  console.log(`👉 PRESENTER CUE: 👍 now in the GitHub issue (${label})!`);
-  console.log(`Waiting for human approval via GitHub...`);
+  console.log(
+    autoCfg
+      ? `🤖 AUTO-APPROVE: posting 👍 via HUMAN_TEST_TOKEN (${label})...`
+      : `👉 PRESENTER CUE: 👍 now in the GitHub issue (${label})!`
+  );
+  console.log(`Waiting for approval via GitHub...`);
   console.log(`=============================================================\n`);
 
   while (true) {
     const s = readState();
+    if (
+      autoCfg &&
+      s?.decisionCommentId &&
+      !autoCfg.reacted.has(s.decisionCommentId) &&
+      (s.pendingDecision === "approve_step" || s.pendingDecision === "approve_plan") &&
+      (s.status === "waiting" || s.status === "running")
+    ) {
+      await postAutoReaction(autoCfg.token, autoCfg.repo, s.decisionCommentId, "+1");
+      autoCfg.reacted.add(s.decisionCommentId);
+      console.log(`  -> Posted 👍 on comment #${s.decisionCommentId} (${label})`);
+    }
     if (s && s.status === "running" && s.currentStep >= targetStep) {
       console.log(`✅ Step ${s.currentStep} active (${s.rolloutPercentage}% enrolled)!`);
       return;
@@ -88,13 +133,20 @@ async function waitForStep(targetStep: number, label: string) {
   }
 }
 
-async function waitForField(predicate: (s: any) => boolean, cue: string) {
+async function waitForField(
+  predicate: (s: any) => boolean,
+  cue: string,
+  onPoll?: (s: any) => Promise<void>
+) {
   console.log(`\n=============================================================`);
   console.log(`👉 ${cue}`);
   console.log(`=============================================================\n`);
 
   while (true) {
     const s = readState();
+    if (s && onPoll) {
+      await onPoll(s);
+    }
     if (s && predicate(s)) {
       return s;
     }
@@ -104,8 +156,20 @@ async function waitForField(predicate: (s: any) => boolean, cue: string) {
 
 async function main() {
   const t0 = Date.now();
-  console.log("=== NIGHTWATCH PRESENTER DEMO DRIVER (Seed: 42) ===");
+  console.log(
+    `=== NIGHTWATCH PRESENTER DEMO DRIVER (Seed: 42${AUTO_APPROVE ? ", --auto-approve" : ""}) ===`
+  );
   const origEnv = fs.existsSync(ENV_PATH) ? readEnvMap(fs.readFileSync(ENV_PATH, "utf8")) : {};
+
+  let autoCfg: { token: string; repo: string; reacted: Set<number> } | undefined;
+  if (AUTO_APPROVE) {
+    const token = (origEnv.HUMAN_TEST_TOKEN || process.env.HUMAN_TEST_TOKEN || "").trim();
+    const repo = (origEnv.GITHUB_REPO || process.env.GITHUB_REPO || "").trim();
+    if (!token || !repo) {
+      throw new Error("--auto-approve requires HUMAN_TEST_TOKEN and GITHUB_REPO in .env.");
+    }
+    autoCfg = { token, repo, reacted: new Set<number>() };
+  }
 
   try {
     setEnvKeys({
@@ -133,15 +197,15 @@ async function main() {
     }
 
     // Step 1: 5% treatment (10% enrolled -> 1200 users ensures >= 50 exposed per variant)
-    await waitForStep(1, "Step 1 — 5% treatment");
+    await waitForStep(1, "Step 1 — 5% treatment", autoCfg);
     run(`pnpm sim -- --users 1200 --rate 60 --scenario normal --seed ${SEED}`);
 
     // Step 2: 25% treatment (50% enrolled -> 400 users ensures >= 50 exposed per variant)
-    await waitForStep(2, "Step 2 — 25% treatment");
+    await waitForStep(2, "Step 2 — 25% treatment", autoCfg);
     run(`pnpm sim -- --users 400 --rate 50 --scenario normal --seed ${SEED + 1}`);
 
     // Step 3: 50% treatment -> switch to bug traffic
-    await waitForStep(3, "Step 3 — 50% treatment");
+    await waitForStep(3, "Step 3 — 50% treatment", autoCfg);
     const bugStart = Date.now();
     run(`pnpm sim -- --users 300 --rate 40 --scenario bug --guest-share 0.45 --seed ${SEED + 2}`);
 
@@ -154,7 +218,21 @@ async function main() {
 
     const killedState = await waitForField(
       (s) => s.status === "killed",
-      "👉 PRESENTER CUE: React 👎 now in GitHub to pull the kill switch!"
+      autoCfg
+        ? "🤖 AUTO-APPROVE: posting 👎 via HUMAN_TEST_TOKEN to pull kill switch..."
+        : "👉 PRESENTER CUE: React 👎 now in GitHub to pull the kill switch!",
+      async (s) => {
+        if (
+          autoCfg &&
+          s.pendingDecision === "kill_proposed" &&
+          s.decisionCommentId &&
+          !autoCfg.reacted.has(s.decisionCommentId)
+        ) {
+          await postAutoReaction(autoCfg.token, autoCfg.repo, s.decisionCommentId, "-1");
+          autoCfg.reacted.add(s.decisionCommentId);
+          console.log(`  -> Posted 👎 on comment #${s.decisionCommentId} (kill)`);
+        }
+      }
     );
 
     const totalSec = ((Date.now() - t0) / 1000).toFixed(1);
