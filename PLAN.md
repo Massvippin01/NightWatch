@@ -404,6 +404,21 @@ Audit against `PLAN.md` Sections 0, 2, and 7:
 
 ---
 
+## Phase 8C Product Evidence (Brand, Landing Page, GHCR Quickstart & Release v1.1.0)
+- **Consistent Brand Identity**:
+  - Name **Nightwatch**, tagline **Self-driving releases for Flagsmith**, Moon + Shield SVG logo (`docs/logo.svg`, `site/logo.svg`, `apps/dashboard/src/components/NightwatchLogo.tsx`, `apps/dashboard/src/app/icon.svg`), unified across Dashboard header, README, landing page, and GitHub comments/release reports (`github.ts`, `report.ts`).
+- **Landing Page Deployed on GitHub Pages (`/site`, `.github/workflows/pages.yml`)**:
+  - Live at `https://massvippin01.github.io/NightWatch/` (`HTTP 200`, verified light & dark modes, responsive layout, both onboarding & auto-stop GIFs, 3-step How It Works, safety boundary, measured results, Node/Python/REST SDK tabs, `"Get started in 5 minutes"` CTA).
+- **GHCR Docker Images & Single-File Quickstart (`docker-compose.quickstart.yml`, `.github/workflows/docker-publish.yml`)**:
+  - Published `ghcr.io/massvippin01/nightwatch-core` and `ghcr.io/massvippin01/nightwatch-dashboard` (`latest` + `v1.1.0`).
+  - Verified from an empty folder containing **only** `docker-compose.quickstart.yml`: anonymous GHCR pull succeeded, `nightwatch_readonly` role initialized cleanly (`SELECT` on `experimentation_sdkexperimentationevent`), `nightwatch-core` printed its one-time setup code, and `http://localhost:3001` opened `/setup`.
+- **README & Tag `v1.1.0`**:
+  - Updated `README.md` top (logo, tagline, landing page link, GIFs, single-file Quick Start), bumped `package.json` to `1.1.0`, documented release notes in `CHANGELOG.md`, pushed tag `v1.1.0`, and published GitHub Release `v1.1.0`.
+
+**PHASE 8C PRODUCT: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

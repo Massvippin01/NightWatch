@@ -38,13 +38,13 @@ services:
       - -c
       - |
         cat <<'SQL' > /docker-entrypoint-initdb.d/01-readonly.sql
-        DO $$
+        DO '
         BEGIN
-           IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'nightwatch_readonly') THEN
-              CREATE ROLE nightwatch_readonly WITH LOGIN PASSWORD 'nightwatch_readonly_secure_pass';
+           IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = ''nightwatch_readonly'') THEN
+              CREATE ROLE nightwatch_readonly WITH LOGIN PASSWORD ''nightwatch_readonly_secure_pass'';
            END IF;
         END
-        $$;
+        ';
         GRANT CONNECT ON DATABASE flagsmith TO nightwatch_readonly;
         GRANT USAGE ON SCHEMA public TO nightwatch_readonly;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO nightwatch_readonly;
