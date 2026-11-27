@@ -1,6 +1,6 @@
 import { FlagsmithApiClient, findTreatmentProbeIdentities, probeTreatmentStopped } from "@nightwatch/flagsmith-client";
 import { loadState, updateState, saveState, RolloutState, CorruptStateError, TimelineEntry } from "./state.js";
-import { buildStepConfig } from "./config.js";
+import { buildStepConfig, loadNightwatchConfig } from "./config.js";
 import { getBrakeEventsData, getKillErrorRows, BrakeEventData } from "./events.js";
 import { buildEvidenceReport } from "./evidence.js";
 import {
@@ -594,6 +594,11 @@ async function triggerPostKillEvidence(
     const treatmentErrors = metrics?.treatment.errors ?? state.treatmentErrors ?? rows.length;
     const sourceDir = process.env.APP_SOURCE_DIR?.trim() || undefined;
 
+    const latSum = state.latencySummary;
+    const latencySummaryLine = latSum
+      ? `p95 ${latSum.treatmentP95Ms} ms vs ${latSum.controlP95Ms} ms (${latSum.p95Ratio.toFixed(1)}×), mean ${latSum.treatmentMeanMs} ms vs ${latSum.controlMeanMs} ms`
+      : undefined;
+
     const evidence = buildEvidenceReport({
       rows,
       controlExposed,
@@ -604,6 +609,9 @@ async function triggerPostKillEvidence(
       rolloutPercentage: state.rolloutPercentage,
       stepStartedAt: state.stepStartedAt || state.startedAt,
       sourceDir,
+      detectorName: state.triggeredDetector?.name,
+      detectorHeadline: state.triggeredDetector?.headline,
+      latencySummaryLine,
     });
 
     updateState({ evidencePosted: true, evidence });
@@ -665,6 +673,14 @@ export async function executeBrakeCycle(
 ): Promise<BrakeDecision> {
   const actionHandlers = options?.handlers ?? defaultFlagsmithHandlers;
   const config = getDefaultRulesConfig();
+  try {
+    const fileCfg = loadNightwatchConfig();
+    if (fileCfg.detection) {
+      config.DETECTION = { ...fileCfg.detection, ...(config.DETECTION ?? {}) };
+    }
+  } catch {
+    // fallback safely to default thresholds if config file is missing/unreadable during brake cycle
+  }
   const isAutopilot = state.rolloutMode === "autopilot" && Boolean(state.planApproved);
   if (isAutopilot) {
     config.AUTO_KILL = true;
@@ -677,6 +693,8 @@ export async function executeBrakeCycle(
     guardrailEvents: state.guardrailEvents,
     successEvent: state.successEvent,
     viewEvent: state.viewEvent,
+    latencyEvent: config.DETECTION?.latencyEvent,
+    segmentTraits: config.DETECTION?.segmentTraits,
   };
   const data =
     options?.eventData ?? (await getBrakeEventsData(state.featureName, startedAt, envApiKey, evOpts));
@@ -688,6 +706,13 @@ export async function executeBrakeCycle(
       checkoutViews: data.checkoutViews,
       windows: data.windows,
       consecutiveKillBreaches: state.consecutiveKillBreaches || 0,
+      controlFingerprints: data.controlFingerprints,
+      treatmentFingerprints: data.treatmentFingerprints,
+      segmentStats: data.segmentStats,
+      controlLatencies: data.controlLatencies,
+      treatmentLatencies: data.treatmentLatencies,
+      browserErrorUsers: data.browserErrorUsers,
+      detectorBreaches: state.detectorBreaches,
     },
     config
   );
@@ -749,6 +774,9 @@ export async function executeBrakeCycle(
       }
       : undefined,
     gateChecklist: decision.details?.gateChecklist,
+    detectorBreaches: decision.details?.detectorBreaches,
+    ...(decision.details?.detector ? { triggeredDetector: decision.details.detector } : {}),
+    ...(decision.details?.latencySummary ? { latencySummary: decision.details.latencySummary } : {}),
     timeToDecisionMinutes: etaMinutes,
     firstBreachAt,
   });

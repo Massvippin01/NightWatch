@@ -1,5 +1,11 @@
 import pg from "pg";
 import { extractCohortLabel } from "./evidence.js";
+import {
+  ErrorFingerprintStat,
+  SegmentVariantStats,
+  fingerprintError,
+  getDefaultDetectorThresholds,
+} from "./detectors.js";
 
 const { Pool } = pg;
 
@@ -7,6 +13,7 @@ export interface VariantEventMetrics {
   exposed: number;
   errors: number;
   checkouts: number;
+  views?: number;
 }
 
 export interface WindowMetrics {
@@ -28,6 +35,12 @@ export interface BrakeEventData {
   checkoutViews: number;
   windows: WindowMetrics[];
   treatmentCohort?: CohortBreakdown;
+  controlFingerprints?: ErrorFingerprintStat[];
+  treatmentFingerprints?: ErrorFingerprintStat[];
+  segmentStats?: SegmentVariantStats[];
+  controlLatencies?: number[];
+  treatmentLatencies?: number[];
+  browserErrorUsers?: number;
 }
 
 let poolInstance: pg.Pool | null = null;
@@ -64,11 +77,29 @@ export interface EventNameConfig {
   guardrailEvents?: string[];
   successEvent?: string;
   viewEvent?: string;
+  latencyEvent?: string;
+  segmentTraits?: string[];
+}
+
+function parseJsonRecord(raw: unknown): Record<string, unknown> {
+  if (!raw) return {};
+  if (typeof raw === "object" && !Array.isArray(raw)) return raw as Record<string, unknown>;
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return {};
+    }
+  }
+  return {};
 }
 
 /**
  * Fetch raw event aggregates, post-exposure conversions/errors, 30-second windows,
- * and treatment cohort breakdown directly from Postgres using read-only credentials.
+ * error fingerprints, segment stats, latency samples, and cohort breakdown directly from Postgres.
  */
 export async function getBrakeEventsData(
   featureName: string,
@@ -77,12 +108,18 @@ export async function getBrakeEventsData(
   eventNames: EventNameConfig = {}
 ): Promise<BrakeEventData> {
   const pool = getEventsDbPool();
+  const defaults = getDefaultDetectorThresholds();
   const guardrailEvents =
     eventNames.guardrailEvents && eventNames.guardrailEvents.length > 0
       ? eventNames.guardrailEvents
       : ["error"];
   const successEvent = eventNames.successEvent || "checkout";
   const viewEvent = eventNames.viewEvent || "checkout_view";
+  const latencyEvent = eventNames.latencyEvent || defaults.latencyEvent || "latency_ms";
+  const segmentTraits =
+    eventNames.segmentTraits && eventNames.segmentTraits.length > 0
+      ? eventNames.segmentTraits
+      : defaults.segmentTraits;
 
   // 1. Distinct exposed identities per variant (using earliest exposure timestamp per user)
   const exposuresQuery = `
@@ -236,6 +273,100 @@ export async function getBrakeEventsData(
     guardrailEvents,
   ]);
 
+  // 7. Distinct exposed users + traits for per-segment scan
+  const exposedUsersQuery = `
+    SELECT DISTINCT ON (identifier) identifier, value as variant, traits
+    FROM experimentation_sdkexperimentationevent
+    WHERE event = '$flag_exposure'
+      AND feature_name = $1
+      AND timestamp >= $2
+      AND environment_key = $3
+    ORDER BY identifier, timestamp DESC;
+  `;
+  const exposedUsersRes = await pool.query<{ identifier: string; variant: string; traits: any }>(
+    exposedUsersQuery,
+    [featureName, startedAt, environmentKey]
+  );
+
+  // 8. Post-exposure error details (for fingerprinting, browser errors, and per-segment errors)
+  const errorDetailsQuery = `
+    WITH exposures AS (
+      SELECT identifier, value as variant, MIN(timestamp) as first_exposure_ts
+      FROM experimentation_sdkexperimentationevent
+      WHERE event = '$flag_exposure'
+        AND feature_name = $1
+        AND timestamp >= $2
+        AND environment_key = $3
+      GROUP BY identifier, value
+    )
+    SELECT e.variant, ev.identifier, ev.traits, ev.metadata
+    FROM exposures e
+    JOIN experimentation_sdkexperimentationevent ev
+      ON e.identifier = ev.identifier
+    WHERE ev.event = ANY($4)
+      AND ev.timestamp >= e.first_exposure_ts
+      AND ev.environment_key = $3;
+  `;
+  const errorDetailsRes = await pool.query<{
+    variant: string;
+    identifier: string;
+    traits: any;
+    metadata: any;
+  }>(errorDetailsQuery, [featureName, startedAt, environmentKey, guardrailEvents]);
+
+  // 9. Post-exposure per-variant checkout views (for completion drop-off rate per version)
+  const variantViewsQuery = `
+    WITH exposures AS (
+      SELECT identifier, value as variant, MIN(timestamp) as first_exposure_ts
+      FROM experimentation_sdkexperimentationevent
+      WHERE event = '$flag_exposure'
+        AND feature_name = $1
+        AND timestamp >= $2
+        AND environment_key = $3
+      GROUP BY identifier, value
+    )
+    SELECT e.variant, COUNT(DISTINCT ev.identifier)::int as count
+    FROM exposures e
+    JOIN experimentation_sdkexperimentationevent ev
+      ON e.identifier = ev.identifier
+    WHERE ev.event = $4
+      AND ev.timestamp >= e.first_exposure_ts
+      AND ev.environment_key = $3
+    GROUP BY e.variant;
+  `;
+  const variantViewsRes = await pool.query<{ variant: string; count: number }>(
+    variantViewsQuery,
+    [featureName, startedAt, environmentKey, viewEvent]
+  );
+
+  // 10. Post-exposure latency_ms numeric samples per variant
+  const latencyQuery = `
+    WITH exposures AS (
+      SELECT identifier, value as variant, MIN(timestamp) as first_exposure_ts
+      FROM experimentation_sdkexperimentationevent
+      WHERE event = '$flag_exposure'
+        AND feature_name = $1
+        AND timestamp >= $2
+        AND environment_key = $3
+      GROUP BY identifier, value
+    )
+    SELECT e.variant, ev.value::numeric as latency_ms
+    FROM exposures e
+    JOIN experimentation_sdkexperimentationevent ev
+      ON e.identifier = ev.identifier
+    WHERE ev.event = $4
+      AND ev.timestamp >= e.first_exposure_ts
+      AND ev.environment_key = $3
+      AND ev.value ~ '^[0-9]+(\\.[0-9]+)?$'
+    LIMIT 5000;
+  `;
+  const latencyRes = await pool.query<{ variant: string; latency_ms: string }>(latencyQuery, [
+    featureName,
+    startedAt,
+    environmentKey,
+    latencyEvent,
+  ]);
+
   const controlExposed = exposuresRes.rows.find((r) => r.variant === "control")?.count ?? 0;
   const treatmentExposed = exposuresRes.rows.find((r) => r.variant === "treatment")?.count ?? 0;
 
@@ -244,6 +375,9 @@ export async function getBrakeEventsData(
 
   const controlCheckouts = checkoutsRes.rows.find((r) => r.variant === "control")?.count ?? 0;
   const treatmentCheckouts = checkoutsRes.rows.find((r) => r.variant === "treatment")?.count ?? 0;
+
+  const controlViews = variantViewsRes.rows.find((r) => r.variant === "control")?.count ?? 0;
+  const treatmentViews = variantViewsRes.rows.find((r) => r.variant === "treatment")?.count ?? 0;
 
   const checkoutViews = checkoutViewsRes.rows[0]?.count ?? 0;
 
@@ -267,16 +401,142 @@ export async function getBrakeEventsData(
     else authenticatedErrors++;
   }
 
+  // Build user trait index from exposures + errors (errors can enrich user traits if omitted on exposure)
+  const userInfo = new Map<string, { variant: string; traits: Record<string, unknown> }>();
+  for (const row of exposedUsersRes.rows) {
+    userInfo.set(row.identifier, {
+      variant: row.variant,
+      traits: parseJsonRecord(row.traits),
+    });
+  }
+
+  // Error fingerprints + browser error tracking
+  const ctrlFpMap = new Map<string, { message: string; topFrame: string; users: Set<string>; count: number; browserUsers: Set<string> }>();
+  const trtFpMap = new Map<string, { message: string; topFrame: string; users: Set<string>; count: number; browserUsers: Set<string> }>();
+  const browserErrUsers = new Set<string>();
+  const errorTraitsByUser = new Map<string, Record<string, unknown>>();
+
+  for (const row of errorDetailsRes.rows) {
+    const meta = parseJsonRecord(row.metadata);
+    const errTraits = parseJsonRecord(row.traits);
+    if (Object.keys(errTraits).length > 0) {
+      errorTraitsByUser.set(row.identifier, errTraits);
+      const u = userInfo.get(row.identifier);
+      if (u) {
+        u.traits = { ...u.traits, ...errTraits };
+      }
+    }
+    const isBrowser =
+      String(meta.source || errTraits.source || "").toLowerCase() === "browser";
+    if (row.variant === "treatment" && isBrowser) {
+      browserErrUsers.add(row.identifier);
+    }
+
+    const { fingerprint, message, topFrame } = fingerprintError(
+      String(meta.message || meta.code || "Unknown error"),
+      String(meta.stack || meta.location || "")
+    );
+    const targetMap = row.variant === "control" ? ctrlFpMap : trtFpMap;
+    const entry = targetMap.get(fingerprint) ?? {
+      message,
+      topFrame,
+      users: new Set<string>(),
+      count: 0,
+      browserUsers: new Set<string>(),
+    };
+    entry.users.add(row.identifier);
+    entry.count++;
+    if (isBrowser) entry.browserUsers.add(row.identifier);
+    targetMap.set(fingerprint, entry);
+  }
+
+  const toFpStats = (
+    m: Map<string, { message: string; topFrame: string; users: Set<string>; count: number; browserUsers: Set<string> }>
+  ): ErrorFingerprintStat[] =>
+    Array.from(m.entries()).map(([fingerprint, entry]) => ({
+      fingerprint,
+      message: entry.message,
+      topFrame: entry.topFrame,
+      distinctUsers: entry.users.size,
+      count: entry.count,
+      browserUsers: entry.browserUsers.size,
+    }));
+
+  // Build per-segment variant stats across configured traits
+  const segMap = new Map<
+    string,
+    {
+      trait: string;
+      value: string;
+      ctrlUsers: Set<string>;
+      trtUsers: Set<string>;
+      ctrlErrUsers: Set<string>;
+      trtErrUsers: Set<string>;
+    }
+  >();
+
+  for (const [id, info] of userInfo.entries()) {
+    for (const trait of segmentTraits) {
+      const rawVal = info.traits[trait];
+      if (rawVal === undefined || rawVal === null || String(rawVal).trim() === "") continue;
+      const val = String(rawVal).trim();
+      const key = `${trait}::${val}`;
+      const bucket = segMap.get(key) ?? {
+        trait,
+        value: val,
+        ctrlUsers: new Set<string>(),
+        trtUsers: new Set<string>(),
+        ctrlErrUsers: new Set<string>(),
+        trtErrUsers: new Set<string>(),
+      };
+      if (info.variant === "control") bucket.ctrlUsers.add(id);
+      else if (info.variant === "treatment") bucket.trtUsers.add(id);
+      segMap.set(key, bucket);
+    }
+  }
+
+  for (const row of errorDetailsRes.rows) {
+    const traits = userInfo.get(row.identifier)?.traits ?? errorTraitsByUser.get(row.identifier) ?? {};
+    for (const trait of segmentTraits) {
+      const rawVal = traits[trait];
+      if (rawVal === undefined || rawVal === null || String(rawVal).trim() === "") continue;
+      const val = String(rawVal).trim();
+      const key = `${trait}::${val}`;
+      const bucket = segMap.get(key);
+      if (!bucket) continue;
+      if (row.variant === "control") bucket.ctrlErrUsers.add(row.identifier);
+      else if (row.variant === "treatment") bucket.trtErrUsers.add(row.identifier);
+    }
+  }
+
+  const segmentStats: SegmentVariantStats[] = Array.from(segMap.values()).map((b) => ({
+    trait: b.trait,
+    value: b.value,
+    control: { exposed: b.ctrlUsers.size, errors: b.ctrlErrUsers.size },
+    treatment: { exposed: b.trtUsers.size, errors: b.trtErrUsers.size },
+  }));
+
+  const controlLatencies: number[] = [];
+  const treatmentLatencies: number[] = [];
+  for (const r of latencyRes.rows) {
+    const val = Number(r.latency_ms);
+    if (!Number.isFinite(val)) continue;
+    if (r.variant === "control") controlLatencies.push(val);
+    else if (r.variant === "treatment") treatmentLatencies.push(val);
+  }
+
   return {
     control: {
       exposed: controlExposed,
       errors: controlErrors,
       checkouts: controlCheckouts,
+      views: controlViews,
     },
     treatment: {
       exposed: treatmentExposed,
       errors: treatmentErrors,
       checkouts: treatmentCheckouts,
+      views: treatmentViews,
     },
     checkoutViews,
     windows,
@@ -285,6 +545,12 @@ export async function getBrakeEventsData(
       authenticatedErrors,
       topErrorCode: null,
     },
+    controlFingerprints: toFpStats(ctrlFpMap),
+    treatmentFingerprints: toFpStats(trtFpMap),
+    segmentStats,
+    controlLatencies,
+    treatmentLatencies,
+    browserErrorUsers: browserErrUsers.size,
   };
 }
 

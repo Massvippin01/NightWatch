@@ -419,6 +419,65 @@ Audit against `PLAN.md` Sections 0, 2, and 7:
 
 ---
 
+## Spike: Flagsmith Targeting, Overrides, Audiences & Mean Metrics (`docs/spike/targeting/verify_targeting.mjs`)
+
+Verified live against self-hosted Flagsmith (`http://localhost:8000`) + `flagsmith_postgres` (`@flagsmith/nodejs` with `enableLocalEvaluation: true`, `environmentRefreshIntervalSeconds: 1`, `flushInterval: 400ms`). **No product code was modified.**
+
+### Measured Results
+1. **Segment Overrides & Evaluation Priority Order**:
+   - **Verified priority order (highest → lowest):**
+     1. **Identity override** (`environments/{envKey}/identities/{id}/featurestates/`) — always wins over all segments and experiments (`pin-internal-ctrl` with `is_internal: "true"` still received `"control"` while `Internal Team` served `"treatment"` and Experiment served 50/50).
+     2. **Segment overrides + Experiment rollout segment override (`experiment-<id>-rollout`), ordered by ascending `priority` integer (`0` beats `1`, `1` beats `2`)** — Flagsmith's `apply_experiment_rollout` implements the experiment rollout as a system-managed segment override (`SegmentManagedBy.EXPERIMENT`) assigned `get_next_segment_override_priority()` on creation, placing it **below** any pre-existing segment overrides.
+     3. **Environment default state** (when no identity or matching segment applies).
+   - **Observed proof:**
+     - `Internal Team` (`is_internal=true`, `priority: 0`) vs Experiment (`priority: 1`): **10/10** employees got `"treatment"` with `experiment.inExperiment === false` and **0** `$flag_exposure` rows in Postgres.
+     - Reordering priorities via `POST /api/v1/features/feature-segments/update-priorities/` (`exp` → `0`, `Internal Team` → `1`): **20/20** `is_internal=true` users entered the experiment (`13 control / 7 treatment`, `inExperiment: true`).
+2. **Identity Overrides While Experiment Runs & Exposures**:
+   - Pinned identities (`pin-trt`, `pin-ctrl`, `pin-internal-ctrl`) received their exact pinned values (`"treatment"` / `"control"`) while the experiment ran, returned `experiment: undefined` (`inExperiment: false`), and generated **0 `$flag_exposure` rows** in Postgres (`experimentation_sdkexperimentationevent` recorded only unpinned `regular-exp`). Pinned overrides never contaminate experiment statistics.
+3. **Experiment Audience Constraints & Staged Rollout Design**:
+   - Creating an experiment with 2 audience segments `[segBeta, segPro]` failed with **HTTP `400`** (`Ensure this field has no more than 1 elements.`).
+   - Mutating `audience.segment_ids` while rollout `enabled: true` (before start) returned **HTTP `400`** (`Cannot change the audience while the rollout is enabled and serving traffic. Disable the rollout first.`).
+   - Mutating `audience.segment_ids` after `/start/` returned **HTTP `400`** (`Cannot change the audience of a running experiment.`).
+   - Ramping `rollout_percentage` (`50% → 100%`) after `/start/` with `audience` omitted succeeded (**HTTP `200`**).
+4. **Live Partial Rollback (Higher-Priority Segment Override for Guest Cohort)**:
+   - Pre-rollback (`30` each): `17/30` `user_type=guest` and `14/30` `user_type=logged_in` received `"treatment"`.
+   - Added `Partial Rollback Guests` (`user_type == "guest"`, forcing `"control"` / `0%` MV) and set its `feature_segment` priority to `0` (`update-priorities/`, higher than `experiment-<id>-rollout`).
+   - Measured cutoff latency: **`287 ms`** (well below `2s`).
+   - Post-rollback (`30` each): **`0/30` guests received `"treatment"` and `0` guest `$flag_exposure` rows were recorded**, while **`16/30` logged-in users continued receiving `"treatment"` with `30/30` `$flag_exposure` rows**.
+5. **Mean Latency Metric (`lower is better`) & Event Traits Cohort Grouping**:
+   - Created `checkout_latency_ms` metric with `aggregation: "mean"`, `direction: "down"` (`expected_direction: "not_increase"`).
+   - Flagsmith official results (`GET /experiments/{id}/results/`) computed `control` (`n=62, sum=7532, mean=121.5ms`) vs `treatment` (`n=58, sum=13958, mean=240.7ms`), reporting `lift: +0.981` (`+98.1%`), `CI: [0.549, 1.413]`, **`chance_to_win: 0.00000436`** (confirming `direction: "down"` treats higher latency as regression).
+   - Postgres query note: both `traits` and `value` columns on `experimentation_sdkexperimentationevent` are `TEXT` and require casts (`(ev.traits::jsonb)->>'platform'`, `ev.value::numeric`). Grouping by `(variant, platform, user_type, country)` isolated the exact regressed cohort (`treatment | mobile_ios | guest | IN -> 636.3ms` vs `119.4ms–138.8ms`).
+
+### Recommended Design for Each Control
+- **Dogfood / Internal Allowlist (`is_internal=true`, `@company.com`)**: Create segment override with **priority `0`** (created *before* experiment or kept strictly lower integer than `experiment-<id>-rollout`). Serves `100%` new version to staff immediately without recording `$flag_exposure` events.
+- **Explicit Identity Pins (VIP opt-in / forced opt-out)**: Use environment identity featurestates (`identities/{id}/featurestates/`). Highest precedence — overrides both segments and active experiments cleanly with zero exposure pollution.
+- **Staged Audiences (Simplest Correct Design)**:
+  - Keep **one audience ring via Segment Overrides BEFORE experiment start** for non-measured dogfooders (Internal / Staff), **OR** run **one sequential Flagsmith Experiment per measured audience stage** (e.g., Stage 1 experiment scoped to `beta_users`, Stage 2 experiment scoped to `all_users` once Stage 1 passes). Never try to mutate `audience.segment_ids` mid-experiment.
+- **Cohort Partial Rollback (Surgical Stop)**: Instead of killing an entire rollout when forensics (`traits->>'user_type'` / `traits->>'platform'`) isolate a failure to one cohort, create a rollback segment override (`user_type == "guest"`) forcing `"control"` (`0%` treatment) and push it to `priority: 0` via `/api/v1/features/feature-segments/update-priorities/`. Preserves experiment velocity for unaffected cohorts with sub-second cutoff (`~287 ms`).
+- **Numeric Guardrail Metrics & Trait Forensics**: Define Flagsmith `Mean` metrics with `direction: "down"` + `expected_direction: "not_increase"`, pass `traits: { platform, user_type, country }` + numeric `value` in SDK `trackEvent()`, and cast `(traits::jsonb)` / `(value::numeric)` in Postgres SQL forensics queries.
+
+**SPIKE TARGETING: DONE**
+
+---
+
+## Phase 10A Detection Evidence (Multi-Signal Pure Bug Detectors)
+- **Pure Unit-Tested Detectors (`apps/nightwatch-core/src/detectors.ts`, `rules.ts`, `detectors.test.ts`)**:
+  - **New error types (`detectNewErrorType`, `fingerprintError`)**: Normalizes message + top non-internal stack frame; triggers `"new error type"` when seen in `0` control users and `>= 3` distinct new-version users across `>= 2` checks.
+  - **Per-segment scan (`detectFailingSegment`)**: Scans configurable trait values (`user_type`, `platform`, `country`) using Bonferroni-adjusted confidence (`1 - alpha / k`) across tested segments; surfaces human-readable headline (`"Only iOS users affected: 17.5% vs 0%"`).
+  - **Latency (`detectLatencyRegression`, `computePercentile`)**: Tracks `latency_ms` per checkout request; compares mean and p95 per version and stops when p95 is `>= 1.5x` and `>= 200 ms` worse across `>= 2` checks.
+  - **Drop-off (`detectDropoff`)**: Compares per-variant `checkout_view -> checkout` completion (`>= 99%` confidence, `>= 40%` relative drop); **pauses and asks humans (`PAUSE_CHECKOUT_DROP`, never auto-kills)**.
+  - **Browser JS errors (`apps/demo-shop/src/app/api/client-error/route.ts`, `CheckoutSubmitButton.tsx`)**: Captures client-side JS errors on `/checkout` as `"error"` events with `source=browser`.
+- **Thresholds Configurable in `nightwatch.yml` (`apps/nightwatch-core/src/config.ts`, `config.test.ts`)**: Added validated settings for all detector thresholds with safe defaults.
+- **Verification (`15s` brake interval / `0.5m` hold time)**:
+  - `pnpm build`, `pnpm test` (`13` test files / `61` tests in `@nightwatch/core` + `2/2` in `@nightwatch/stats`), and `pnpm nightwatch verify-safety` all pass.
+  - All 5 new scenarios verified live in `pnpm e2e`: `rare-new-error` (`18.1s`, `1,355` protected, `#65`), `ios-only` (`17.1s`, `1,548` protected, `#66`), `slow` (`16.7s`, `1,397` protected, `#67`), `wrong-price` (paused cleanly never killed, `1,504` protected, `#70`), `browser-crash` (`18.6s`, `1,448` protected, `#71`).
+  - Verified **0 false alarms** across **3 full normal rollout runs** (`autopilot-normal` #1–#3, issues `#72`, `#73`, `#74`).
+
+**PHASE 10A DETECTION: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

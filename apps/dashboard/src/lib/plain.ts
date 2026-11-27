@@ -47,6 +47,9 @@ export interface PlainEvidenceData {
   lastStepPercentage: number;
   firstErrorAt: string | null;
   errorOnsetSummary: string;
+  detectorName?: string;
+  detectorHeadline?: string;
+  latencySummaryLine?: string;
   markdown: string;
 }
 

@@ -44,6 +44,9 @@ export interface EvidenceReport {
   lastStepPercentage: number;
   firstErrorAt: string | null;
   errorOnsetSummary: string;
+  detectorName?: string;
+  detectorHeadline?: string;
+  latencySummaryLine?: string;
   markdown: string;
 }
 
@@ -309,6 +312,9 @@ export function buildEvidenceReport(params: {
   rolloutPercentage: number;
   stepStartedAt: string;
   sourceDir?: string;
+  detectorName?: string;
+  detectorHeadline?: string;
+  latencySummaryLine?: string;
   now?: Date;
 }): EvidenceReport {
   const {
@@ -422,6 +428,9 @@ export function buildEvidenceReport(params: {
     lastStepPercentage: rolloutPercentage,
     firstErrorAt,
     errorOnsetSummary,
+    ...(params.detectorName ? { detectorName: params.detectorName } : {}),
+    ...(params.detectorHeadline ? { detectorHeadline: params.detectorHeadline } : {}),
+    ...(params.latencySummaryLine ? { latencySummaryLine: params.latencySummaryLine } : {}),
   };
 
   return {
@@ -449,13 +458,22 @@ export function formatEvidenceMarkdown(report: Omit<EvidenceReport, "markdown">)
       }`
     : "No stack trace location captured";
 
-  return [
+  const detectorLine = report.detectorHeadline
+    ? `- **Detector triggered:** ${report.detectorName || "Safety detector"} — **${report.detectorHeadline}**`
+    : report.detectorName
+    ? `- **Detector triggered:** ${report.detectorName}`
+    : null;
+
+  const lines = [
     "### 🔎 Evidence",
     "",
+    ...(detectorLine ? [detectorLine] : []),
+    ...(report.latencySummaryLine ? [`- **Latency (new vs current version):** ${report.latencySummaryLine}`] : []),
     `- **Top error messages (new version):**\n${topErrLines}`,
     `- **Most common code location:** ${codeLocLine}`,
     `- **Cohort breakdown (event traits):** ${report.cohortSummary}`,
     `- **Error rate (current vs new version):** Current version **${report.oldErrorRatePct}%** (${report.oldErrors}/${report.oldExposed}) vs New version **${report.newErrorRatePct}%** (${report.newErrors}/${report.newExposed})`,
     `- **Error onset vs last ramp step:** ${report.errorOnsetSummary}`,
-  ].join("\n");
+  ];
+  return lines.join("\n");
 }

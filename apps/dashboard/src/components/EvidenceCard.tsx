@@ -11,6 +11,7 @@ export function EvidenceCard({ evidence }: { evidence?: PlainEvidenceData }) {
   }
 
   const headline =
+    evidence.detectorHeadline ||
     formatCauseOneLiner(evidence) ||
     `New version hit ${evidence.newErrorRatePct}% errors vs ${evidence.oldErrorRatePct}% on current version`;
 
@@ -19,7 +20,7 @@ export function EvidenceCard({ evidence }: { evidence?: PlainEvidenceData }) {
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-red-700 dark:text-red-300">
           <AlertCircle className="h-4 w-4" />
-          What went wrong
+          {evidence.detectorName ? `What went wrong · ${evidence.detectorName}` : "What went wrong"}
         </CardTitle>
         <span className="text-xs text-zinc-500 dark:text-slate-400">
           From Flagsmith data · no AI calls
@@ -29,6 +30,12 @@ export function EvidenceCard({ evidence }: { evidence?: PlainEvidenceData }) {
         <p className="text-base sm:text-lg font-semibold text-zinc-950 dark:text-white leading-snug">
           {headline}
         </p>
+
+        {evidence.latencySummaryLine && (
+          <div className="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/60 dark:bg-amber-500/10 px-4 py-2.5 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
+            <strong>Latency:</strong> {evidence.latencySummaryLine}
+          </div>
+        )}
 
         {evidence.topCodeLocation && (
           <div className="rounded-xl border border-zinc-200 dark:border-slate-800 bg-zinc-50 dark:bg-slate-950/70 p-4 space-y-2">

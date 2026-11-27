@@ -46,6 +46,25 @@ export interface RolloutState {
   startedAt: string;
   stepStartedAt: string;
   consecutiveKillBreaches: number;
+  detectorBreaches?: {
+    errorRate: number;
+    newErrorType: number;
+    segment: number;
+    latency: number;
+  };
+  triggeredDetector?: {
+    id: string;
+    name: string;
+    signal: string;
+    headline: string;
+  };
+  latencySummary?: {
+    controlMeanMs: number;
+    treatmentMeanMs: number;
+    controlP95Ms: number;
+    treatmentP95Ms: number;
+    p95Ratio: number;
+  };
   pauseReason?: string;
   lastBrakeCheck?: string;
   lastBrakeAction?: string;

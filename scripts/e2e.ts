@@ -14,7 +14,12 @@ type ScenarioName =
   | "autopilot-normal"
   | "autopilot-bug"
   | "outage"
-  | "python-app";
+  | "python-app"
+  | "rare-new-error"
+  | "ios-only"
+  | "slow"
+  | "wrong-price"
+  | "browser-crash";
 
 const ALL_SCENARIOS: ScenarioName[] = [
   "guarded-normal",
@@ -23,6 +28,11 @@ const ALL_SCENARIOS: ScenarioName[] = [
   "autopilot-bug",
   "outage",
   "python-app",
+  "rare-new-error",
+  "ios-only",
+  "slow",
+  "wrong-price",
+  "browser-crash",
 ];
 
 const HOLD_MINUTES = "0.5";
@@ -37,6 +47,7 @@ interface RunResult {
   scenario: ScenarioName;
   round: number;
   passed: boolean;
+  detector: string;
   issueUrl: string;
   timeToDetectSec: string;
   timeToKillSec: string;
@@ -366,7 +377,15 @@ async function runScenario(
   console.log(`=================================================================`);
 
   const mode =
-    scenario.startsWith("autopilot") || scenario === "python-app" ? "autopilot" : "guarded";
+    scenario.startsWith("autopilot") ||
+    scenario === "python-app" ||
+    scenario === "rare-new-error" ||
+    scenario === "ios-only" ||
+    scenario === "slow" ||
+    scenario === "wrong-price" ||
+    scenario === "browser-crash"
+      ? "autopilot"
+      : "guarded";
   const ship = scenario === "autopilot-normal" ? "auto" : "ask";
 
   const initState = await freshResetAndStart({
@@ -414,6 +433,7 @@ async function runScenario(
         scenario,
         round,
         passed: true,
+        detector: "none",
         issueUrl,
         timeToDetectSec: "—",
         timeToKillSec: "—",
@@ -457,6 +477,7 @@ async function runScenario(
         scenario,
         round,
         passed: true,
+        detector: killed.triggeredDetector?.name || "Overall error rate",
         issueUrl,
         timeToDetectSec: killed.timeToDetectMs !== undefined ? `${(killed.timeToDetectMs / 1000).toFixed(1)}s` : "—",
         timeToKillSec: killed.timeToKillMs !== undefined ? `${(killed.timeToKillMs / 1000).toFixed(1)}s` : "—",
@@ -488,6 +509,7 @@ async function runScenario(
         scenario,
         round,
         passed: true,
+        detector: "none",
         issueUrl,
         timeToDetectSec: "—",
         timeToKillSec: "—",
@@ -496,6 +518,116 @@ async function runScenario(
         brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
         holdTime: `${HOLD_MINUTES}m`,
         notes: "1 👍 plan approval -> 5->25->50%->auto-ship (zero extra clicks)",
+      };
+    }
+
+    if (
+      scenario === "rare-new-error" ||
+      scenario === "ios-only" ||
+      scenario === "slow" ||
+      scenario === "browser-crash"
+    ) {
+      await human.react(initState.decisionCommentId, "+1");
+      await waitForState("Autopilot Step 1", (s) => s.status === "running" && s.planApproved === true);
+      await verifyActiveGuardedDescription("healthy", issueUrl);
+
+      // Warm up cleanly to Step 2 (25% new version) so all cohorts and p95 samples gather rapidly
+      runCmd("pnpm sim -- --users 1350 --rate 85 --scenario normal --seed 42");
+      await waitForState("Autopilot Step 2", (s) => s.currentStep >= 2, 120_000);
+
+      const userCounts: Record<string, number> = {
+        "rare-new-error": 220,
+        "ios-only": 360,
+        slow: 180,
+        "browser-crash": 220,
+      };
+      const rate = scenario === "slow" ? 45 : 75;
+      runCmd(`pnpm sim -- --users ${userCounts[scenario]} --rate ${rate} --scenario ${scenario} --seed 52`);
+
+      const killed = await waitForState(
+        `Phase 10A detector stop (${scenario})`,
+        (s) =>
+          s.status === "killed" &&
+          s.killPropagationMs !== undefined &&
+          s.evidencePosted === true &&
+          Boolean(s.evidence),
+        120_000
+      );
+      await verifyReleaseReportAndRestore(human, issueNum);
+      const trtRemaining = await verifyNoTreatmentServed(20);
+      if (trtRemaining !== 0) {
+        throw new Error(`Expected 0/20 post-kill treatment responses in ${scenario}, saw ${trtRemaining}`);
+      }
+
+      const detId = killed.triggeredDetector?.id || "";
+      const detName = killed.triggeredDetector?.name || "";
+      const evidenceMd = String(killed.evidence?.markdown || "");
+      const expectedDetectorSubstr: Record<string, string> = {
+        "rare-new-error": "New error type",
+        "ios-only": "Only iOS users affected",
+        slow: "Latency regression",
+        "browser-crash": "Browser JS errors",
+      };
+      if (!evidenceMd.includes(expectedDetectorSubstr[scenario])) {
+        throw new Error(
+          `Expected Evidence card for ${scenario} to mention '${expectedDetectorSubstr[scenario]}' (detector=${detId}/${detName}), got:\n${evidenceMd}`
+        );
+      }
+
+      return {
+        scenario,
+        round,
+        passed: true,
+        detector: detName || expectedDetectorSubstr[scenario],
+        issueUrl,
+        timeToDetectSec:
+          killed.timeToDetectMs !== undefined ? `${(killed.timeToDetectMs / 1000).toFixed(1)}s` : "—",
+        timeToKillSec:
+          killed.timeToKillMs !== undefined ? `${(killed.timeToKillMs / 1000).toFixed(1)}s` : "0.0s",
+        killCutoffSec:
+          killed.killPropagationMs !== undefined ? `${(killed.killPropagationMs / 1000).toFixed(2)}s` : "—",
+        usersProtected: `${killed.usersProtected ?? 0} (${(killed.protectedPercentage ?? 0).toFixed(1)}%)`,
+        brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
+        holdTime: `${HOLD_MINUTES}m`,
+        notes: `${detName}: ${killed.triggeredDetector?.headline || ""}`.slice(0, 80),
+      };
+    }
+
+    if (scenario === "wrong-price") {
+      await human.react(initState.decisionCommentId, "+1");
+      await waitForState("Autopilot Step 1", (s) => s.status === "running" && s.planApproved === true);
+      await verifyActiveGuardedDescription("healthy", issueUrl);
+
+      runCmd("pnpm sim -- --users 1350 --rate 85 --scenario normal --seed 42");
+      await waitForState("Autopilot Step 2", (s) => s.currentStep >= 2, 120_000);
+
+      runCmd("pnpm sim -- --users 320 --rate 80 --scenario wrong-price --seed 55");
+      const paused = await waitForState(
+        "Drop-off pause (never auto-kill)",
+        (s) => s.status === "paused" && s.pauseReason === "checkout_drop",
+        120_000
+      );
+      if (paused.status === "killed") {
+        throw new Error("wrong-price triggered auto-kill instead of pausing for human review!");
+      }
+      await verifyActiveGuardedDescription("paused", issueUrl);
+      await human.comment(issueNum, "/abandon");
+      await waitForState("wrong-price abandoned cleanly", (s) => s.status === "completed");
+      await verifyReleaseReportAndRestore(human, issueNum);
+
+      return {
+        scenario,
+        round,
+        passed: true,
+        detector: "Checkout completion drop-off (paused)",
+        issueUrl,
+        timeToDetectSec: "—",
+        timeToKillSec: "paused (never auto-kill)",
+        killCutoffSec: "—",
+        usersProtected: `${paused.usersProtected ?? 0}`,
+        brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
+        holdTime: `${HOLD_MINUTES}m`,
+        notes: "checkout_view -> checkout drop-off paused rollout cleanly -> /abandon",
       };
     }
 
@@ -542,6 +674,7 @@ async function runScenario(
         scenario,
         round,
         passed: true,
+        detector: killed.triggeredDetector?.name || "Overall error rate",
         issueUrl,
         timeToDetectSec: killed.timeToDetectMs !== undefined ? `${(killed.timeToDetectMs / 1000).toFixed(1)}s` : "—",
         timeToKillSec: killed.timeToKillMs !== undefined ? `${(killed.timeToKillMs / 1000).toFixed(1)}s` : "0.0s",
@@ -591,6 +724,7 @@ async function runScenario(
         scenario,
         round,
         passed: true,
+        detector: killed.triggeredDetector?.name || "Overall error rate",
         issueUrl,
         timeToDetectSec: killed.timeToDetectMs !== undefined ? `${(killed.timeToDetectMs / 1000).toFixed(1)}s` : "—",
         timeToKillSec: killed.timeToKillMs !== undefined ? `${(killed.timeToKillMs / 1000).toFixed(1)}s` : "0.0s",
@@ -639,6 +773,7 @@ async function runScenario(
       scenario,
       round,
       passed: true,
+      detector: "Not-Your-Fault shield (paused)",
       issueUrl,
       timeToDetectSec: "—",
       timeToKillSec: "paused (no kill)",
@@ -743,6 +878,7 @@ async function main() {
     results.map((r) => ({
       Scenario: `${r.scenario} #${r.round}`,
       Pass: r.passed ? "PASS" : "FAIL",
+      Detector: r.detector,
       Detect: r.timeToDetectSec,
       Kill: r.timeToKillSec,
       Cutoff: r.killCutoffSec,

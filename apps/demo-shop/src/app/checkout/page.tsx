@@ -1,4 +1,5 @@
 import React from "react";
+import { headers, cookies } from "next/headers";
 import { getFlagsmith } from "@/lib/flagsmith";
 import { getOrCreateUserId } from "@/lib/identity";
 import { CheckoutSubmitButton } from "@/components/CheckoutSubmitButton";
@@ -7,17 +8,38 @@ export const dynamic = "force-dynamic";
 
 export default async function CheckoutPage() {
   const userId = getOrCreateUserId();
+  const hdrs = headers();
+  const cookieStore = cookies();
+  const isGuest = userId.startsWith("guest-");
 
-  // Evaluate feature flag ONLY on checkout server side
+  const platform = hdrs.get("x-nw-platform") || "web";
+  const userType = hdrs.get("x-nw-user-type") || (isGuest ? "guest" : "logged_in");
+  const country = hdrs.get("x-nw-country") || "US";
+  const scenario =
+    hdrs.get("x-nw-scenario") ||
+    cookieStore.get("nw_scenario")?.value ||
+    process.env.DEMO_SCENARIO ||
+    "";
+
+  const traits = {
+    user_type: userType,
+    platform,
+    country,
+    cohort: isGuest ? "guest" : "authenticated",
+  };
+
+  // Evaluate feature flag ONLY on checkout server side (passing traits for segment scan)
   const flagsmith = getFlagsmith();
   const flagName = process.env.FLAG_NAME || "new_checkout";
-  const flag = await flagsmith.getExperimentFlag(flagName, userId);
+  const flag = await flagsmith.getExperimentFlag(flagName, userId, traits);
   const variant = "variant" in flag ? (flag.variant as string | undefined) : undefined;
 
-  // Record checkout_view event
-  await flagsmith.trackEvent("checkout_view", { identifier: userId });
+  // Record checkout_view event with traits
+  await flagsmith.trackEvent("checkout_view", { identifier: userId, traits });
 
   const isTreatment = variant === "treatment";
+  const wrongPrice = isTreatment && (scenario === "wrong-price" || process.env.WRONG_PRICE_MODE === "true");
+  const browserCrash = isTreatment && (scenario === "browser-crash" || process.env.BROWSER_CRASH_MODE === "true");
 
   return (
     <div>
@@ -117,7 +139,14 @@ export default async function CheckoutPage() {
               />
             </div>
 
-            <CheckoutSubmitButton isTreatment={isTreatment} />
+            <CheckoutSubmitButton
+              isTreatment={isTreatment}
+              userId={userId}
+              platform={platform}
+              userType={userType}
+              country={country}
+              browserCrash={browserCrash}
+            />
           </form>
         </div>
 
@@ -125,13 +154,13 @@ export default async function CheckoutPage() {
           <h2 style={{ fontSize: "16px", marginTop: 0, marginBottom: "16px" }}>Order Summary</h2>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: "14px", marginBottom: "10px" }}>
             <span style={{ color: "#475569" }}>Mechanical Keyboard × 1</span>
-            <strong>$129.99</strong>
+            <strong>{wrongPrice ? "$999.99" : "$129.99"}</strong>
           </div>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: "14px", marginBottom: "10px" }}>
             <span style={{ color: "#475569" }}>Shipping</span>
             <span>{isTreatment ? "Free Express" : "Standard ($0.00)"}</span>
           </div>
-          {isTreatment && (
+          {isTreatment && !wrongPrice && (
             <div
               style={{
                 display: "flex",
@@ -157,8 +186,8 @@ export default async function CheckoutPage() {
             }}
           >
             <span>Total</span>
-            <span style={{ color: isTreatment ? "#1d4ed8" : "#0f172a" }}>
-              {isTreatment ? "$116.99" : "$129.99"}
+            <span style={{ color: wrongPrice ? "#dc2626" : isTreatment ? "#1d4ed8" : "#0f172a" }}>
+              {wrongPrice ? "$999.99" : isTreatment ? "$116.99" : "$129.99"}
             </span>
           </div>
         </aside>

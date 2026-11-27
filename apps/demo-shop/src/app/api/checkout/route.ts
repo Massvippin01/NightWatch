@@ -1,9 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getFlagsmith } from "@/lib/flagsmith";
 
+function simpleHash(str: string): number {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) {
+    h = (h * 31 + str.charCodeAt(i)) >>> 0;
+  }
+  return h;
+}
+
 export async function POST(req: NextRequest) {
+  const reqStart = performance.now();
   let userId = "guest";
   let variant = "";
+  let platform = req.headers.get("x-nw-platform") || "web";
+  let userType = req.headers.get("x-nw-user-type") || "";
+  let country = req.headers.get("x-nw-country") || "US";
+  let scenario = req.headers.get("x-nw-scenario") || process.env.DEMO_SCENARIO || "";
+  let triggerRare = false;
 
   try {
     const contentType = req.headers.get("content-type") || "";
@@ -11,19 +25,49 @@ export async function POST(req: NextRequest) {
       const json = await req.json();
       userId = json.userId || userId;
       variant = json.variant || variant;
+      platform = json.platform || platform;
+      userType = json.userType || userType;
+      country = json.country || country;
+      scenario = json.scenario || scenario;
+      triggerRare = Boolean(json.triggerRare);
     } else {
       const formData = await req.formData();
       userId = (formData.get("userId") as string) || userId;
       variant = (formData.get("variant") as string) || variant;
+      platform = (formData.get("platform") as string) || platform;
+      userType = (formData.get("userType") as string) || userType;
+      country = (formData.get("country") as string) || country;
+      scenario = (formData.get("scenario") as string) || scenario;
     }
   } catch {
     // default fallbacks
   }
 
   const flagsmith = getFlagsmith();
-
   const isGuest = userId.startsWith("guest-");
-  const cohort = isGuest ? "guest" : "authenticated";
+  const resolvedUserType = userType || (isGuest ? "guest" : "logged_in");
+  const cohort = resolvedUserType === "guest" ? "guest" : "authenticated";
+  const traits = {
+    cohort,
+    user_type: resolvedUserType,
+    platform,
+    country,
+  };
+
+  // Optional latency simulation for 'slow' scenario (or SLOW_MODE=true)
+  if (variant === "treatment" && (scenario === "slow" || process.env.SLOW_MODE === "true")) {
+    const delayMs = 310 + (simpleHash(userId) % 140);
+    await new Promise((r) => setTimeout(r, delayMs));
+  }
+
+  const emitLatency = async () => {
+    const elapsedMs = Math.max(1, Math.round(performance.now() - reqStart));
+    await flagsmith.trackEvent("latency_ms", {
+      identifier: userId,
+      value: elapsedMs,
+      traits,
+    });
+  };
 
   // 1. OUTAGE_MODE Check: simulates a platform-wide payment gateway outage (~35% failures across BOTH variants)
   if (process.env.OUTAGE_MODE === "true") {
@@ -32,33 +76,72 @@ export async function POST(req: NextRequest) {
       const outageErr = new Error("Payment Gateway Timeout: 504 Gateway Unavailable");
       await flagsmith.trackEvent("error", {
         identifier: userId,
-        traits: { cohort, user_type: cohort },
+        traits,
         metadata: {
           message: outageErr.message,
           stack: outageErr.stack?.split("\n").slice(0, 3).join("\n"),
           type: "OUTAGE",
         },
       });
+      await emitLatency();
       return NextResponse.json({ error: outageErr.message }, { status: 504 });
     }
   }
 
-  // 2. PLANTED BUG (demo): treatment reads discount.discount_code without a null check;
-  // discount is undefined for guest users, crashing checkout on the treatment branch.
+  // 2. Scenario bugs on treatment branch
   if (variant === "treatment") {
+    // 2a. Rare new error type (novel fingerprint affecting a small subset of treatment users)
+    if (scenario === "rare-new-error" && (triggerRare || userId.includes("-rare-"))) {
+      const errMsg = "RangeError: Loyalty tax bucket overflow for currency=JPY";
+      const stack =
+        "RangeError: Loyalty tax bucket overflow for currency=JPY\n    at computeLoyaltyTaxBucket (app/api/checkout/route.ts:68:9)";
+      await flagsmith.trackEvent("error", {
+        identifier: userId,
+        traits,
+        metadata: {
+          message: errMsg,
+          stack,
+          cohort,
+          code: "ERR_TAX_BUCKET_OVERFLOW",
+        },
+      });
+      await emitLatency();
+      return NextResponse.json({ error: errMsg, variant: "treatment", code: "ERR_TAX_BUCKET_OVERFLOW" }, { status: 500 });
+    }
+
+    // 2b. iOS-only regression (only mobile_ios treatment users crash)
+    if (scenario === "ios-only" && platform === "mobile_ios" && userId.includes("-iosbug-")) {
+      const errMsg = "TypeError: Cannot attach ApplePaySession token on iOS WebKit";
+      const stack =
+        "TypeError: Cannot attach ApplePaySession token on iOS WebKit\n    at attachApplePayToken (app/api/checkout/route.ts:86:11)";
+      await flagsmith.trackEvent("error", {
+        identifier: userId,
+        traits,
+        metadata: {
+          message: errMsg,
+          stack,
+          cohort,
+          code: "ERR_IOS_APPLEPAY",
+        },
+      });
+      await emitLatency();
+      return NextResponse.json({ error: errMsg, variant: "treatment", code: "ERR_IOS_APPLEPAY" }, { status: 500 });
+    }
+
+    // 2c. Original planted bug (demo): treatment reads discount.discount_code without null check for guests
     const bugActive = userId.includes("-bug-") || (process.env.PLANTED_BUG === "true" && isGuest);
     const discountConfig: { discount_code: string } | undefined = bugActive
       ? undefined
       : { discount_code: "LOYALTY10" };
 
     try {
-      // // PLANTED BUG (demo): missing null check on discountConfig for guest users
+      // PLANTED BUG (demo): missing null check on discountConfig for guest users
       const code = (discountConfig as any).discount_code;
       void code;
     } catch (err: any) {
       await flagsmith.trackEvent("error", {
         identifier: userId,
-        traits: { cohort, user_type: cohort },
+        traits,
         metadata: {
           message: err.message || "Cannot read properties of undefined (reading 'discount_code')",
           stack: err.stack
@@ -68,7 +151,7 @@ export async function POST(req: NextRequest) {
           code: "ERR_DISCOUNT_UNDEFINED",
         },
       });
-
+      await emitLatency();
       return NextResponse.json(
         {
           error: "Checkout Failed: " + (err.message || "Discount calculation failed"),
@@ -80,11 +163,13 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // 3. Successful conversion: record 'checkout' event
+  // 3. Successful conversion: record 'checkout' and 'latency_ms'
   await flagsmith.trackEvent("checkout", {
     identifier: userId,
     value: 129.99,
+    traits,
   });
+  await emitLatency();
 
   const orderId = `ORD-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
 

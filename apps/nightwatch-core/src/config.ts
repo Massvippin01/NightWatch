@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { FEATURE_NAME, METRIC_NAMES } from "@nightwatch/shared";
+import { DetectorThresholds, getDefaultDetectorThresholds } from "./detectors.js";
 
 export interface NightwatchConfig {
   configPath: string | null;
@@ -12,6 +13,7 @@ export interface NightwatchConfig {
   guardrailEvents: string[];
   successEvent: string;
   viewEvent: string;
+  detection?: DetectorThresholds;
 }
 
 export interface ConfigCliOverrides {
@@ -35,6 +37,21 @@ const ALLOWED_KEYS = new Set([
   "guardrail_events",
   "success_event",
   "view_event",
+  "new_error_min_users",
+  "new_error_min_consecutive",
+  "segment_traits",
+  "segment_min_exposed",
+  "segment_min_errors",
+  "segment_min_ratio",
+  "segment_alpha",
+  "latency_event",
+  "latency_min_samples",
+  "latency_p95_min_ratio",
+  "latency_p95_min_delta_ms",
+  "latency_min_consecutive",
+  "dropoff_min_views",
+  "dropoff_min_confidence",
+  "dropoff_min_rel_drop",
 ]);
 
 function stripComment(line: string): string {
@@ -222,6 +239,50 @@ function resolveGuardrailEvents(raw: unknown, sourceLabel: string): string[] {
   return Array.from(new Set(clean));
 }
 
+function resolvePositiveInt(raw: unknown, field: string, sourceLabel: string, min = 1): number {
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isInteger(n) || n < min) {
+    throw new Error(`${sourceLabel} '${field}' must be an integer >= ${min} (got '${raw}').`);
+  }
+  return n;
+}
+
+function resolveFloatRange(
+  raw: unknown,
+  field: string,
+  sourceLabel: string,
+  min: number,
+  max: number,
+  inclusiveMin = false
+): number {
+  const n = typeof raw === "number" ? raw : Number(raw);
+  const okMin = inclusiveMin ? n >= min : n > min;
+  if (!Number.isFinite(n) || !okMin || n >= max) {
+    throw new Error(
+      `${sourceLabel} '${field}' must be a finite number ${inclusiveMin ? ">=" : ">"} ${min} and < ${max} (got '${raw}').`
+    );
+  }
+  return n;
+}
+
+function resolveStringList(raw: unknown, field: string, sourceLabel: string): string[] {
+  const list = Array.isArray(raw)
+    ? raw
+    : typeof raw === "string"
+    ? raw.split(",").map((s) => s.trim())
+    : null;
+  if (!list || list.length === 0) {
+    throw new Error(`${sourceLabel} '${field}' must be a non-empty list of strings.`);
+  }
+  const clean = list.map((item) => {
+    if (typeof item !== "string" || !item.trim()) {
+      throw new Error(`${sourceLabel} '${field}' contains invalid entry '${String(item)}'.`);
+    }
+    return item.trim();
+  });
+  return Array.from(new Set(clean));
+}
+
 export function findNightwatchConfigPath(cwd = process.cwd(), explicitPath?: string): string | null {
   const envPath = explicitPath ?? process.env.NIGHTWATCH_CONFIG?.trim();
   if (envPath) {
@@ -271,6 +332,7 @@ export function loadNightwatchConfig(
   let guardrailEvents: string[] = [METRIC_NAMES.ERROR];
   let successEvent: string = METRIC_NAMES.CHECKOUT;
   let viewEvent: string = METRIC_NAMES.CHECKOUT_VIEW;
+  const detection = getDefaultDetectorThresholds();
 
   // 1. YAML overrides
   const yamlLabel = configPath ? path.basename(configPath) : "nightwatch.yml";
@@ -297,6 +359,101 @@ export function loadNightwatchConfig(
   }
   if (yamlData.view_event !== undefined) {
     viewEvent = resolveNonEmptyEvent(yamlData.view_event, "view_event", yamlLabel);
+  }
+  if (yamlData.new_error_min_users !== undefined) {
+    detection.newErrorMinUsers = resolvePositiveInt(yamlData.new_error_min_users, "new_error_min_users", yamlLabel, 1);
+  }
+  if (yamlData.new_error_min_consecutive !== undefined) {
+    detection.newErrorMinConsecutive = resolvePositiveInt(
+      yamlData.new_error_min_consecutive,
+      "new_error_min_consecutive",
+      yamlLabel,
+      1
+    );
+  }
+  if (yamlData.segment_traits !== undefined) {
+    detection.segmentTraits = resolveStringList(yamlData.segment_traits, "segment_traits", yamlLabel);
+  }
+  if (yamlData.segment_min_exposed !== undefined) {
+    detection.segmentMinExposed = resolvePositiveInt(
+      yamlData.segment_min_exposed,
+      "segment_min_exposed",
+      yamlLabel,
+      5
+    );
+  }
+  if (yamlData.segment_min_errors !== undefined) {
+    detection.segmentMinErrors = resolvePositiveInt(
+      yamlData.segment_min_errors,
+      "segment_min_errors",
+      yamlLabel,
+      1
+    );
+  }
+  if (yamlData.segment_min_ratio !== undefined) {
+    detection.segmentMinRatio = resolveFloatRange(yamlData.segment_min_ratio, "segment_min_ratio", yamlLabel, 1, 1000);
+  }
+  if (yamlData.segment_alpha !== undefined) {
+    detection.segmentAlpha = resolveFloatRange(yamlData.segment_alpha, "segment_alpha", yamlLabel, 0, 1);
+  }
+  if (yamlData.latency_event !== undefined) {
+    detection.latencyEvent = resolveNonEmptyEvent(yamlData.latency_event, "latency_event", yamlLabel);
+  }
+  if (yamlData.latency_min_samples !== undefined) {
+    detection.latencyMinSamples = resolvePositiveInt(
+      yamlData.latency_min_samples,
+      "latency_min_samples",
+      yamlLabel,
+      5
+    );
+  }
+  if (yamlData.latency_p95_min_ratio !== undefined) {
+    detection.latencyP95MinRatio = resolveFloatRange(
+      yamlData.latency_p95_min_ratio,
+      "latency_p95_min_ratio",
+      yamlLabel,
+      1,
+      1000
+    );
+  }
+  if (yamlData.latency_p95_min_delta_ms !== undefined) {
+    detection.latencyP95MinDeltaMs = resolveFloatRange(
+      yamlData.latency_p95_min_delta_ms,
+      "latency_p95_min_delta_ms",
+      yamlLabel,
+      0,
+      600000,
+      true
+    );
+  }
+  if (yamlData.latency_min_consecutive !== undefined) {
+    detection.latencyMinConsecutive = resolvePositiveInt(
+      yamlData.latency_min_consecutive,
+      "latency_min_consecutive",
+      yamlLabel,
+      1
+    );
+  }
+  if (yamlData.dropoff_min_views !== undefined) {
+    detection.dropoffMinViews = resolvePositiveInt(yamlData.dropoff_min_views, "dropoff_min_views", yamlLabel, 5);
+  }
+  if (yamlData.dropoff_min_confidence !== undefined) {
+    detection.dropoffMinConfidence = resolveFloatRange(
+      yamlData.dropoff_min_confidence,
+      "dropoff_min_confidence",
+      yamlLabel,
+      0.5,
+      1
+    );
+  }
+  if (yamlData.dropoff_min_rel_drop !== undefined) {
+    detection.dropoffMinRelDrop = resolveFloatRange(
+      yamlData.dropoff_min_rel_drop,
+      "dropoff_min_rel_drop",
+      yamlLabel,
+      0,
+      1
+    );
   }
 
   // 2. Environment variable overrides
@@ -346,6 +503,7 @@ export function loadNightwatchConfig(
     guardrailEvents,
     successEvent,
     viewEvent,
+    detection,
   };
 }
 

@@ -110,5 +110,49 @@ describe("nightwatch.yml Config Loading & Validation", () => {
     // Invalid hold_minutes
     fs.writeFileSync(badPath, "hold_minutes: 0\n", "utf8");
     expect(() => loadNightwatchConfig({}, tmpDir)).toThrow(/positive number > 0/);
+
+    // Invalid segment_alpha
+    fs.writeFileSync(badPath, "segment_alpha: 1.5\n", "utf8");
+    expect(() => loadNightwatchConfig({}, tmpDir)).toThrow(/segment_alpha/);
+  });
+
+  it("loads and validates custom Phase 10A detection thresholds from nightwatch.yml", () => {
+    const customPath = path.join(tmpDir, "nightwatch.yml");
+    fs.writeFileSync(
+      customPath,
+      [
+        "new_error_min_users: 4",
+        "new_error_min_consecutive: 3",
+        "segment_traits: [platform, country]",
+        "segment_min_exposed: 25",
+        "segment_min_errors: 4",
+        "segment_min_ratio: 2.5",
+        "segment_alpha: 0.01",
+        "latency_event: checkout_latency",
+        "latency_min_samples: 30",
+        "latency_p95_min_ratio: 1.8",
+        "latency_p95_min_delta_ms: 250",
+        "latency_min_consecutive: 2",
+        "dropoff_min_views: 60",
+        "dropoff_min_confidence: 0.98",
+        "dropoff_min_rel_drop: 0.3",
+      ].join("\n"),
+      "utf8"
+    );
+    const cfg = loadNightwatchConfig({}, tmpDir);
+    expect(cfg.detection?.newErrorMinUsers).toBe(4);
+    expect(cfg.detection?.newErrorMinConsecutive).toBe(3);
+    expect(cfg.detection?.segmentTraits).toEqual(["platform", "country"]);
+    expect(cfg.detection?.segmentMinExposed).toBe(25);
+    expect(cfg.detection?.segmentMinErrors).toBe(4);
+    expect(cfg.detection?.segmentMinRatio).toBe(2.5);
+    expect(cfg.detection?.segmentAlpha).toBe(0.01);
+    expect(cfg.detection?.latencyEvent).toBe("checkout_latency");
+    expect(cfg.detection?.latencyMinSamples).toBe(30);
+    expect(cfg.detection?.latencyP95MinRatio).toBe(1.8);
+    expect(cfg.detection?.latencyP95MinDeltaMs).toBe(250);
+    expect(cfg.detection?.dropoffMinViews).toBe(60);
+    expect(cfg.detection?.dropoffMinConfidence).toBe(0.98);
+    expect(cfg.detection?.dropoffMinRelDrop).toBe(0.3);
   });
 });

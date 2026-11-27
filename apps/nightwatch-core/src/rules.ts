@@ -5,11 +5,34 @@ import {
   VariantStats,
   Inference,
 } from "@nightwatch/stats";
+import {
+  ErrorFingerprintStat,
+  SegmentVariantStats,
+  DetectorThresholds,
+  getDefaultDetectorThresholds,
+  detectNewErrorType,
+  detectFailingSegment,
+  detectLatencyRegression,
+  detectDropoff,
+  fingerprintError,
+  computePercentile,
+} from "./detectors.js";
+
+export {
+  detectNewErrorType,
+  detectFailingSegment,
+  detectLatencyRegression,
+  detectDropoff,
+  fingerprintError,
+  computePercentile,
+};
+export type { ErrorFingerprintStat, SegmentVariantStats, DetectorThresholds };
 
 export interface VariantMetrics {
   exposed: number;
   errors: number;
   checkouts: number;
+  views?: number;
 }
 
 export interface WindowMetrics {
@@ -19,12 +42,33 @@ export interface WindowMetrics {
   errors: number;
 }
 
+export interface DetectorBreachCounters {
+  errorRate: number;
+  newErrorType: number;
+  segment: number;
+  latency: number;
+}
+
+export interface TriggeredDetectorInfo {
+  id: "error_rate" | "new_error_type" | "segment" | "latency" | "dropoff" | "browser_error";
+  name: string;
+  signal: string;
+  headline: string;
+}
+
 export interface BrakeRulesInput {
   control: VariantMetrics;
   treatment: VariantMetrics;
   checkoutViews: number;
   windows: WindowMetrics[];
   consecutiveKillBreaches: number;
+  controlFingerprints?: ErrorFingerprintStat[];
+  treatmentFingerprints?: ErrorFingerprintStat[];
+  segmentStats?: SegmentVariantStats[];
+  controlLatencies?: number[];
+  treatmentLatencies?: number[];
+  browserErrorUsers?: number;
+  detectorBreaches?: Partial<DetectorBreachCounters>;
 }
 
 export interface RulesConfig {
@@ -37,6 +81,7 @@ export interface RulesConfig {
   ACCEL_MAX_WORSE_CHANCE: number;
   HOLD_MINUTES: number;
   AUTO_KILL: boolean;
+  DETECTION?: Partial<DetectorThresholds>;
 }
 
 export function getDefaultRulesConfig(): RulesConfig {
@@ -50,6 +95,7 @@ export function getDefaultRulesConfig(): RulesConfig {
     ACCEL_MAX_WORSE_CHANCE: parseFloat(process.env.ACCEL_MAX_WORSE_CHANCE || "0.20"),
     HOLD_MINUTES: parseFloat(process.env.HOLD_MINUTES || "3.0"),
     AUTO_KILL: process.env.AUTO_KILL === "true",
+    DETECTION: getDefaultDetectorThresholds(),
   };
 }
 
@@ -82,6 +128,15 @@ export interface BrakeDecision {
     chanceTreatmentWorseOnCheckout?: number;
     latestControlWindowErrorRate?: number;
     gateChecklist?: GateChecklist;
+    detector?: TriggeredDetectorInfo;
+    detectorBreaches?: DetectorBreachCounters;
+    latencySummary?: {
+      controlMeanMs: number;
+      treatmentMeanMs: number;
+      controlP95Ms: number;
+      treatmentP95Ms: number;
+      p95Ratio: number;
+    };
   };
 }
 
@@ -244,59 +299,217 @@ export function evaluateBrakeRules(
     );
   }
 
-  const hasConfidence = chanceControlBeatsTreatment >= config.KILL_CONFIDENCE;
+  const detThresholds: DetectorThresholds = {
+    ...getDefaultDetectorThresholds(),
+    ...(config.DETECTION ?? {}),
+  };
+  const prevCounters: DetectorBreachCounters = {
+    errorRate: input.detectorBreaches?.errorRate ?? consecutiveKillBreaches,
+    newErrorType: input.detectorBreaches?.newErrorType ?? 0,
+    segment: input.detectorBreaches?.segment ?? 0,
+    latency: input.detectorBreaches?.latency ?? 0,
+  };
 
+  const hasConfidence = chanceControlBeatsTreatment >= config.KILL_CONFIDENCE;
   const killConditionMet = hasMinExposed && hasMinErrors && hasMinRatio && hasConfidence;
-  const pendingBreaches = killConditionMet ? consecutiveKillBreaches + 1 : 0;
+  const nextErrorRateBreaches = killConditionMet ? prevCounters.errorRate + 1 : 0;
 
   const gateChecklist: GateChecklist = {
     minExposed: hasMinExposed,
     minErrors: hasMinErrors,
     minRatio: hasMinRatio,
     minConfidence: hasConfidence,
-    consecutiveChecks: pendingBreaches,
+    consecutiveChecks: nextErrorRateBreaches,
   };
 
-  if (killConditionMet) {
-    const updatedBreaches = pendingBreaches;
-    if (updatedBreaches >= 2) {
-      return {
-        type: config.AUTO_KILL ? "KILL_TRIGGERED" : "KILL_PROPOSED",
-        message: config.AUTO_KILL
-          ? "KILL TRIGGERED: Treatment error rate breached threshold on 2 consecutive checks. Auto-kill executed."
-          : "KILL PROPOSED: Treatment error rate breached threshold on 2 consecutive checks. Proposing kill.",
-        consecutiveKillBreaches: updatedBreaches,
-        details: {
-          controlErrorRate: ctrlErrorRate,
-          treatmentErrorRate: trtErrorRate,
-          errorRateRatio: ratio,
-          chanceControlBeatsTreatmentOnError: chanceControlBeatsTreatment,
-          gateChecklist,
-        },
+  // Additional specialized kill detectors (pure, thresholded, consecutive-checked)
+  const newErrRes = detectNewErrorType(
+    {
+      controlFingerprints: input.controlFingerprints ?? [],
+      treatmentFingerprints: input.treatmentFingerprints ?? [],
+      consecutiveBreaches: prevCounters.newErrorType,
+    },
+    detThresholds
+  );
+
+  const segRes = detectFailingSegment(
+    {
+      segments: input.segmentStats ?? [],
+      consecutiveBreaches: prevCounters.segment,
+      zeroControlPosteriorFn: betaZeroControlBeatsTreatment,
+    },
+    detThresholds
+  );
+
+  const latRes = detectLatencyRegression(
+    {
+      controlLatencies: input.controlLatencies ?? [],
+      treatmentLatencies: input.treatmentLatencies ?? [],
+      consecutiveBreaches: prevCounters.latency,
+    },
+    detThresholds
+  );
+
+  const nextCounters: DetectorBreachCounters = {
+    errorRate: nextErrorRateBreaches,
+    newErrorType: newErrRes.consecutiveChecks,
+    segment: segRes.consecutiveChecks,
+    latency: latRes.consecutiveChecks,
+  };
+
+  const overallTriggered = nextErrorRateBreaches >= 2;
+  const anyTriggered =
+    overallTriggered || newErrRes.triggered || segRes.triggered || latRes.triggered;
+  const maxPendingBreaches = Math.max(
+    nextCounters.errorRate,
+    nextCounters.newErrorType,
+    nextCounters.segment,
+    nextCounters.latency
+  );
+
+  const latencySummary =
+    (input.controlLatencies?.length || 0) > 0 || (input.treatmentLatencies?.length || 0) > 0
+      ? {
+          controlMeanMs: latRes.controlMeanMs,
+          treatmentMeanMs: latRes.treatmentMeanMs,
+          controlP95Ms: latRes.controlP95Ms,
+          treatmentP95Ms: latRes.treatmentP95Ms,
+          p95Ratio: latRes.p95Ratio,
+        }
+      : undefined;
+
+  if (anyTriggered) {
+    let detector: TriggeredDetectorInfo;
+    const isBrowserMajority =
+      (input.browserErrorUsers ?? 0) > 0 &&
+      (input.browserErrorUsers ?? 0) >= Math.max(1, Math.ceil(treatment.errors * 0.5));
+
+    // Prefer surgical root-cause detectors when applicable
+    const segmentExplainsMajority =
+      Boolean(segRes.triggered && segRes.failingSegment) &&
+      (treatment.errors === 0 ||
+        segRes.failingSegment!.treatmentErrors / treatment.errors >= 0.6 ||
+        !overallTriggered);
+
+    if (segmentExplainsMajority && segRes.failingSegment) {
+      detector = {
+        id: "segment",
+        name: "Per-segment scan",
+        signal: segRes.signal || "problem only in segment",
+        headline: segRes.headline!,
+      };
+    } else if (isBrowserMajority) {
+      detector = {
+        id: "browser_error",
+        name: "Browser JS errors (source=browser)",
+        signal: newErrRes.triggered ? "new error type" : "browser error",
+        headline:
+          newErrRes.headline ||
+          `Browser JS errors (${input.browserErrorUsers} users, ${(trtErrorRate * 100).toFixed(1)}% vs ${(ctrlErrorRate * 100).toFixed(1)}%)`,
+      };
+    } else if (newErrRes.triggered && (!overallTriggered || treatment.errors < config.MIN_ERROR_IDENTITIES)) {
+      detector = {
+        id: "new_error_type",
+        name: "New error type",
+        signal: "new error type",
+        headline: newErrRes.headline!,
+      };
+    } else if (latRes.triggered) {
+      detector = {
+        id: "latency",
+        name: "Latency regression (p95)",
+        signal: "latency",
+        headline: latRes.headline!,
       };
     } else {
+      detector = {
+        id: "error_rate",
+        name: "Overall error rate",
+        signal: "error_rate",
+        headline: `New version error rate ${(trtErrorRate * 100).toFixed(1)}% vs ${(ctrlErrorRate * 100).toFixed(1)}%`,
+      };
+    }
+
+    return {
+      type: config.AUTO_KILL ? "KILL_TRIGGERED" : "KILL_PROPOSED",
+      message: config.AUTO_KILL
+        ? `KILL TRIGGERED [${detector.name}]: ${detector.headline}`
+        : `KILL PROPOSED [${detector.name}]: ${detector.headline}`,
+      consecutiveKillBreaches: maxPendingBreaches,
+      details: {
+        controlErrorRate: ctrlErrorRate,
+        treatmentErrorRate: trtErrorRate,
+        errorRateRatio: ratio,
+        chanceControlBeatsTreatmentOnError: chanceControlBeatsTreatment,
+        gateChecklist,
+        detector,
+        detectorBreaches: nextCounters,
+        latencySummary,
+      },
+    };
+  }
+
+  if (maxPendingBreaches > 0) {
+    const firstSignal = segRes.conditionMet
+      ? segRes.headline
+      : newErrRes.conditionMet
+      ? newErrRes.headline
+      : latRes.conditionMet
+      ? latRes.headline
+      : "Overall error threshold met on 1st check.";
+    return {
+      type: "NONE",
+      message: `Kill condition met on 1st check (${firstSignal}). Awaiting confirmation on 2nd consecutive check.`,
+      consecutiveKillBreaches: maxPendingBreaches,
+      details: {
+        controlErrorRate: ctrlErrorRate,
+        treatmentErrorRate: trtErrorRate,
+        errorRateRatio: ratio,
+        chanceControlBeatsTreatmentOnError: chanceControlBeatsTreatment,
+        gateChecklist,
+        detectorBreaches: nextCounters,
+        latencySummary,
+      },
+    };
+  }
+
+  // 4. Checkout drop check (view -> checkout completion per version; ALWAYS pause-and-ask, never auto-kill)
+  const hasPerVariantViews =
+    typeof control.views === "number" && typeof treatment.views === "number";
+  if (hasPerVariantViews) {
+    const dropRes = detectDropoff(
+      {
+        controlViews: control.views!,
+        controlCheckouts: control.checkouts,
+        treatmentViews: treatment.views!,
+        treatmentCheckouts: treatment.checkouts,
+      },
+      detThresholds
+    );
+    if (dropRes.triggered) {
       return {
-        type: "NONE",
-        message: "Kill condition met on 1st check. Awaiting confirmation on 2nd consecutive check.",
-        consecutiveKillBreaches: updatedBreaches,
+        type: "PAUSE_CHECKOUT_DROP",
+        message: dropRes.headline || "Checkout drop: significant conversion drop in new version. Pausing for human review.",
+        consecutiveKillBreaches: 0,
         details: {
-          controlErrorRate: ctrlErrorRate,
-          treatmentErrorRate: trtErrorRate,
-          errorRateRatio: ratio,
-          chanceControlBeatsTreatmentOnError: chanceControlBeatsTreatment,
+          chanceTreatmentWorseOnCheckout: dropRes.chanceTreatmentWorse,
           gateChecklist,
+          detector: {
+            id: "dropoff",
+            name: "Checkout completion drop-off",
+            signal: "dropoff",
+            headline: dropRes.headline!,
+          },
+          detectorBreaches: nextCounters,
+          latencySummary,
         },
       };
     }
-  }
-
-  // 4. Checkout drop check (only if error kill condition not breached and minimum identities reached)
-  // Chance treatment is worse on checkout >= 0.95 -> pause and ask (never auto-kill on checkout)
-  if (hasMinExposed && control.checkouts > 0) {
+  } else if (hasMinExposed && control.checkouts > 0) {
     const ctrlCheckoutStats: VariantStats = {
       n: control.exposed,
       sum: control.checkouts,
-      sum_squares: control.checkouts, // binary event: x^2 = x
+      sum_squares: control.checkouts,
     };
     const trtCheckoutStats: VariantStats = {
       n: treatment.exposed,
@@ -328,6 +541,8 @@ export function evaluateBrakeRules(
       errorRateRatio: ratio,
       chanceControlBeatsTreatmentOnError: chanceControlBeatsTreatment,
       gateChecklist,
+      detectorBreaches: nextCounters,
+      latencySummary,
     },
   };
 }
