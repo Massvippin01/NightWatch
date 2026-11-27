@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as dotenv from "dotenv";
+import { FlagsmithApiClient } from "@nightwatch/flagsmith-client";
 import { loadNightwatchConfig } from "./config.js";
 import {
   bootstrapMasterApiKey,
@@ -79,18 +80,17 @@ function writeMergedEnvFile(filePath: string, updates: Record<string, string>): 
 }
 
 async function waitForFlagsmithReady(apiUrl: string, timeoutMs = 60_000): Promise<void> {
-  const healthUrl = `${new URL(apiUrl).origin}/health`;
+  const client = new FlagsmithApiClient({ apiUrl });
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try {
-      const res = await fetch(healthUrl);
-      if (res.ok) return;
+      if (await client.checkHealth()) return;
     } catch {
       // Flagsmith container or DB migration still starting
     }
     await new Promise((r) => setTimeout(r, 2000));
   }
-  throw new Error(`Timed out waiting for Flagsmith health endpoint at ${healthUrl}`);
+  throw new Error(`Timed out waiting for Flagsmith health endpoint at ${apiUrl}`);
 }
 
 async function main() {

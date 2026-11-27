@@ -72,6 +72,7 @@ describe("Autopilot Mode (ROLLOUT_MODE=autopilot)", () => {
   beforeEach(() => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nw-autopilot-test-"));
     process.env.STATE_FILE_PATH = path.join(tempDir, ".nightwatch-state.json");
+    process.env.REPORTS_DIR = path.join(tempDir, "reports");
     process.env.FLAGSMITH_CLIENT_KEY = "env_key";
     process.env.FLAGSMITH_MV_OPTION_ID = "1";
     process.env.HOLD_MINUTES = "1";
@@ -80,6 +81,7 @@ describe("Autopilot Mode (ROLLOUT_MODE=autopilot)", () => {
 
   afterEach(() => {
     delete process.env.STATE_FILE_PATH;
+    delete process.env.REPORTS_DIR;
     delete process.env.HOLD_MINUTES;
     delete process.env.AUTO_KILL;
     fs.rmSync(tempDir, { recursive: true, force: true });
