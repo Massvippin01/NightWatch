@@ -78,9 +78,25 @@ function writeMergedEnvFile(filePath: string, updates: Record<string, string>): 
   fs.writeFileSync(filePath, merged, "utf8");
 }
 
+async function waitForFlagsmithReady(apiUrl: string, timeoutMs = 60_000): Promise<void> {
+  const healthUrl = `${new URL(apiUrl).origin}/health`;
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(healthUrl);
+      if (res.ok) return;
+    } catch {
+      // Flagsmith container or DB migration still starting
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  throw new Error(`Timed out waiting for Flagsmith health endpoint at ${healthUrl}`);
+}
+
 async function main() {
   console.log("=== NIGHTWATCH CLI-BACKED FLAGSMITH SETUP ===");
   console.log(`Connecting to Flagsmith API: ${API_BASE}`);
+  await waitForFlagsmithReady(API_BASE);
 
   // 1 & 2. Bootstrap user, Organisation 'Nightwatch', and Master API Key for Flagsmith CLI
   console.log(`[1/7] Authenticating admin user (${ADMIN_EMAIL}) & ensuring Organisation 'Nightwatch'...`);

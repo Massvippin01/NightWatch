@@ -20,12 +20,13 @@ Nightwatch turns every Flagsmith feature rollout into an asymmetric guarded stat
 | **GitHub Action (on PR merge)** | Yes (`nightwatch-start` issue only) | No | **No — never** |
 | **Repo collaborator (`admin` / `maintain` / `write`)** | Yes | Yes (`👎` / `/pause` / `/kill`) | **Yes (`👍` on GitHub issue)** |
 
-Run it end-to-end in 4 commands:
+Run it end-to-end in 4 steps:
 
 ```bash
-docker compose up -d && pnpm run setup
-pnpm nightwatch init                 # creates metrics + runs 9-point doctor check
-pnpm e2e                             # runs guarded, autopilot, bug, outage & Python scenarios
+cp .env.example .env && docker compose up -d postgres flagsmith flagsmith-task-processor
+pnpm install && pnpm build && pnpm run setup && docker compose up -d
+pnpm sim -- --users 25 --rate 2 && pnpm nightwatch init   # sends events, sets up metrics & runs 9-point doctor
+pnpm e2e                                                   # runs guarded, autopilot, bug, outage & Python scenarios
 # Open http://localhost:3001 (Nightwatch Dashboard) and http://localhost:8000 (Flagsmith UI)
 ```
 
@@ -47,8 +48,8 @@ pnpm e2e                             # runs guarded, autopilot, bug, outage & Py
 1. **PR merged** → GitHub Action detects `getExperimentFlag("<flag>")` (or `get_experiment_flag("<flag>")` / label `nightwatch:<flag>`) and opens a `nightwatch-start` issue (no public webhook URL needed).
 2. **Issue picked up** → Nightwatch Core resolves or creates the Flagsmith flag, sets `🌙 Guarded by Nightwatch · step 0/3 · healthy`, and posts the Autopilot plan.
 3. **One `👍` from a human collaborator** → Rollout begins on autopilot (`5% → 25% → 50%` treatment split; `10% → 50% → 100%` enrolled).
-4. **Fast brake vs careful accelerator** → Every `30s`, Nightwatch checks raw Flagsmith Postgres events for regressions or platform outages; every `5m`, Flagsmith official results gate forward promotion.
-5. **Auto-kill or ship** → If treatment errors breach 5 statistical gates on 2 consecutive checks, Nightwatch cuts treatment back to `0%` in **~1s live cutoff**, probes `/checkout` every `100ms` to measure real user cutoff, and posts a deterministic **`🔎 Evidence`** card. Otherwise it ships cleanly at `100%`.
+4. **Fast brake vs careful accelerator** → By default every `30s`, Nightwatch checks raw Flagsmith Postgres events for regressions or platform outages; every `5m` (configurable hold & accelerator interval), Flagsmith official results gate forward promotion.
+5. **Auto-kill or ship** → If treatment errors breach 5 statistical gates on 2 consecutive checks, Nightwatch cuts treatment back to `0%` (`18.2s–18.5s` detect and `0.85s–1.71s` live user cutoff verified at `15s` brake interval / `0.5m` hold time), probes `/checkout` every `100ms`, and posts a deterministic **`🔎 Evidence`** card. Otherwise it ships cleanly at `100%`.
 6. **Release report closes the issue** → Nightwatch posts the closing report on GitHub, archives `reports/<flag>-<YYYY-MM-DD-HHMM>-issue<N>.md`, restores the original Flagsmith flag description, and closes the issue.
 
 ---
@@ -56,12 +57,12 @@ pnpm e2e                             # runs guarded, autopilot, bug, outage & Py
 ## Quick Start
 
 ```bash
-cp .env.example .env                 # set GITHUB_TOKEN (bot account) and GITHUB_REPO=owner/repo
-docker compose up -d                 # start Postgres, Flagsmith, Task Processor, Demo Shop, Core, Dashboard
-pnpm install && pnpm build
-pnpm run setup                       # bootstrap Flagsmith project, metrics, read-only SQL check & CLI keys
-pnpm nightwatch doctor               # 9-point pre-flight verification (exits 1 with exact fix on any ❌)
-pnpm demo                            # run guided interactive autopilot demo (or pnpm e2e for full suite)
+cp .env.example .env                                              # set GITHUB_TOKEN (bot account), GITHUB_REPO=owner/repo (plus HUMAN_TEST_TOKEN for pnpm e2e)
+docker compose up -d postgres flagsmith flagsmith-task-processor   # start Postgres & Flagsmith first
+pnpm install && pnpm build && pnpm run setup                      # build & write Flagsmith keys/metrics into .env
+docker compose up -d                                              # start demo-shop, nightwatch-core & dashboard with real keys
+pnpm sim -- --users 25 --rate 2 && pnpm nightwatch doctor         # generate events (~12s flush) & pass all 9 doctor checks
+pnpm demo                                                         # run guided interactive demo (or pnpm e2e for full automated suite)
 ```
 
 ---
@@ -142,8 +143,8 @@ Measured live against self-hosted Flagsmith Docker containers (from [PLAN.md](PL
 | `autopilot-bug` (Round 1) | `15s` | `0.5m` | `18.5s` | `0.0s` (auto-kill) | `1.71s` | `1,314` (`93.9%`, `~611` err prevented) | [#29](https://github.com/Massvippin01/Test/issues/29) |
 | `autopilot-bug` (Round 2) | `15s` | `0.5m` | `18.2s` | `0.0s` (auto-kill) | `0.85s` | `1,235` (`94.4%`, `~524` err prevented) | [#30](https://github.com/Massvippin01/Test/issues/30) |
 | `guarded-bug` (Round 1) | `15s` | `0.5m` | `17.5s` | `17.5s` (human `👎`) | `0.89s` | `127` (`48.8%`, `~53` err prevented) | [#25](https://github.com/Massvippin01/Test/issues/25) |
-| `python-app` (Flask/HTTP bug) | `15s` | `0.5m` | `18.9s` | `0.0s` (auto-kill) | `0.24s` | `1,400+` (`guest` cohort `app.py:30`) | [#45](https://github.com/Massvippin01/Test/issues/45) |
-| `outage` (Not-Your-Fault Shield) | `15s` | `0.5m` | `~15–30s` | **Paused (no false kill)** | — | `195` | [#32](https://github.com/Massvippin01/Test/issues/32) |
+| `python-app` (Flask/HTTP bug) | `15s` | `0.5m` | `18.9s` | `0.0s` (auto-kill) | `0.24s` | `1,414` (`89.2%`, `guest` `app.py:30`) | [#45](https://github.com/Massvippin01/Test/issues/45) |
+| `outage` (Not-Your-Fault Shield) | `15s` | `0.5m` | Detected in `15s` poll | **Paused (no false kill)** | — | `195` | [#32](https://github.com/Massvippin01/Test/issues/32) |
 | `PR Auto-Start` (`checkout_v2`) | `15s` | `0.5m` | Clean (`0` err) | Shipped `100%` | — | `674` exposed (`114` vs `150` chk) | [#47](https://github.com/Massvippin01/Test/issues/47) |
 
 ---
