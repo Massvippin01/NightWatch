@@ -162,14 +162,18 @@ describe("Flagsmith CLI Write Enforcement & Timeout Safety", () => {
           }),
           closeEventsDbPool: vi.fn(),
         }));
-        vi.doMock("./flagsmith.js", () => ({
-          startExperiment: vi.fn().mockResolvedValue({}),
-          patchRollout: vi.fn().mockResolvedValue({}),
-          killExperiment: vi.fn().mockRejectedValue(new Error("Flagsmith CLI timed out after 10000ms")),
-          pauseExperiment: vi.fn().mockRejectedValue(new Error("CLI failure")),
-          completeExperiment: vi.fn().mockResolvedValue({}),
-          refreshExperimentResults: vi.fn().mockResolvedValue({}),
-        }));
+        vi.doMock("./flagsmith.js", async (importOriginal) => {
+          const actual = await importOriginal<typeof import("./flagsmith.js")>();
+          return {
+            ...actual,
+            startExperiment: vi.fn().mockResolvedValue({}),
+            patchRollout: vi.fn().mockResolvedValue({}),
+            killExperiment: vi.fn().mockRejectedValue(new Error("Flagsmith CLI timed out after 10000ms")),
+            pauseExperiment: vi.fn().mockRejectedValue(new Error("CLI failure")),
+            completeExperiment: vi.fn().mockResolvedValue({}),
+            refreshExperimentResults: vi.fn().mockResolvedValue({}),
+          };
+        });
 
         const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
         const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});

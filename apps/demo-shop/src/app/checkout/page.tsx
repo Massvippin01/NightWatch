@@ -10,7 +10,8 @@ export default async function CheckoutPage() {
 
   // Evaluate feature flag ONLY on checkout server side
   const flagsmith = getFlagsmith();
-  const flag = await flagsmith.getExperimentFlag("new_checkout", userId);
+  const flagName = process.env.FLAG_NAME || "new_checkout";
+  const flag = await flagsmith.getExperimentFlag(flagName, userId);
   const variant = "variant" in flag ? (flag.variant as string | undefined) : undefined;
 
   // Record checkout_view event

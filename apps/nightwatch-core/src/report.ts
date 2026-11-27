@@ -180,13 +180,18 @@ export function resolveReportsDir(cwd = process.cwd()): string {
 export function saveReleaseReportFile(
   featureName: string,
   markdown: string,
-  options: { reportsDir?: string; date?: Date } = {}
+  options: { reportsDir?: string; date?: Date; issueNumber?: number } = {}
 ): string {
   const dir = options.reportsDir ?? resolveReportsDir();
   fs.mkdirSync(dir, { recursive: true });
   const safeFlag = featureName.replace(/[^a-zA-Z0-9._-]/g, "_");
-  const dateStr = (options.date ?? new Date()).toISOString().slice(0, 10);
-  const filePath = path.join(dir, `${safeFlag}-${dateStr}.md`);
+  const tsStr = (options.date ?? new Date())
+    .toISOString()
+    .slice(0, 16)
+    .replace("T", "-")
+    .replace(":", "");
+  const issuePart = options.issueNumber !== undefined ? `-issue${options.issueNumber}` : "-issue0";
+  const filePath = path.join(dir, `${safeFlag}-${tsStr}${issuePart}.md`);
   fs.writeFileSync(filePath, markdown + "\n", "utf8");
   return filePath;
 }

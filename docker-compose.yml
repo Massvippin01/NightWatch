@@ -83,6 +83,7 @@ services:
     environment:
       - FLAGSMITH_API_URL=http://flagsmith:8000/api/v1/
       - FLAGSMITH_SERVER_SIDE_KEY=${FLAGSMITH_SERVER_SIDE_KEY}
+      - FLAG_NAME=${FLAG_NAME:-new_checkout}
       - OUTAGE_MODE=${OUTAGE_MODE:-false}
     depends_on:
       - flagsmith

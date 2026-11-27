@@ -80,7 +80,7 @@ describe("Flagsmith Guarded Description & Release Report", () => {
     ).toBe(`🌙 Guarded by Nightwatch · step 3/3 · shipped · ${url}`);
   });
 
-  it("renders shipped, killed (with Evidence + Flagsmith results), and abandoned reports and saves reports/<flag>-<date>.md", () => {
+  it("renders shipped, killed (with Evidence + Flagsmith results), and abandoned reports and saves reports/<flag>-<YYYY-MM-DD-HHMM>-issue<N>.md", () => {
     const shippedMd = renderReleaseReport({
       state: sampleState(),
       outcome: "shipped",
@@ -155,9 +155,19 @@ describe("Flagsmith Guarded Description & Release Report", () => {
     const saved = saveReleaseReportFile("new_checkout", killedMd, {
       reportsDir: tmpDir,
       date: new Date("2026-11-27T10:01:10.000Z"),
+      issueNumber: 37,
     });
-    expect(path.basename(saved)).toBe("new_checkout-2026-11-27.md");
+    expect(path.basename(saved)).toBe("new_checkout-2026-11-27-1001-issue37.md");
     expect(fs.readFileSync(saved, "utf8")).toContain("Nightwatch Release Report");
+
+    const savedSecond = saveReleaseReportFile("new_checkout", shippedMd, {
+      reportsDir: tmpDir,
+      date: new Date("2026-11-27T10:01:10.000Z"),
+      issueNumber: 38,
+    });
+    expect(path.basename(savedSecond)).toBe("new_checkout-2026-11-27-1001-issue38.md");
+    expect(fs.existsSync(saved)).toBe(true);
+    expect(fs.existsSync(savedSecond)).toBe(true);
   });
 
   it("updates Flagsmith description only on state changes and restores original when rollout ends", async () => {

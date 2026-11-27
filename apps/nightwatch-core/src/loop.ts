@@ -35,6 +35,7 @@ import {
   formatStatusComment,
   formatDecisionComment,
 } from "./github.js";
+import { drainNextQueuedStart, pollAndHandleAutoStartIssues } from "./autostart.js";
 
 export interface WatchLoopOptions {
   runOnce?: boolean;
@@ -121,10 +122,17 @@ export async function finalizeRolloutRelease(
   try {
     savedPath = saveReleaseReportFile(latest.featureName, markdown, {
       reportsDir: options?.reportsDir,
+      issueNumber: latest.issueNumber,
     });
   } catch (err: any) {
     console.error("[REPORT] Failed to save release report file:", err.message);
   }
+
+  latest = updateState({
+    releaseReport: markdown,
+    releaseReportPath: savedPath,
+    releaseReportPosted: true,
+  });
 
   if (githubClient && latest.issueNumber) {
     try {
@@ -139,11 +147,13 @@ export async function finalizeRolloutRelease(
     }
   }
 
-  latest = updateState({
-    releaseReport: markdown,
-    releaseReportPath: savedPath,
-    releaseReportPosted: true,
-  });
+  if (githubClient && latest.queuedStarts && latest.queuedStarts.length > 0) {
+    try {
+      await drainNextQueuedStart(githubClient);
+    } catch (err: any) {
+      console.error("[AUTOSTART] Failed to start next queued rollout:", err.message);
+    }
+  }
 
   return latest;
 }
@@ -245,7 +255,7 @@ export async function applyGithubActionsCycle(
             `🤖✅ Autopilot plan approved by @${action.username}. Starting **Step 1/3 (${step1.expectedTreatmentShare}% treatment)** · ship policy: \`${state.shipMode ?? "ask"}\`. Nightwatch will auto-advance on passing rules and auto-kill on brake breaches.`
           );
           if (handlers.setFeatureDescription) {
-            await syncFlagsmithDescription(state, "healthy", handlers.setFeatureDescription).catch(() => {});
+            await syncFlagsmithDescription(state, "healthy", handlers.setFeatureDescription).catch(() => { });
           }
         } else {
           await githubClient.postComment(
@@ -281,7 +291,7 @@ export async function applyGithubActionsCycle(
             `✅ Approved by @${action.username}. Starting Step 1/${(state.steps || [10, 50, 100]).length} (${step1.expectedTreatmentShare}% of users see the new version).`
           );
           if (handlers.setFeatureDescription) {
-            await syncFlagsmithDescription(state, "healthy", handlers.setFeatureDescription).catch(() => {});
+            await syncFlagsmithDescription(state, "healthy", handlers.setFeatureDescription).catch(() => { });
           }
         } else if (state.status === "running" && state.currentStep < (state.steps || [10, 50, 100]).length) {
           const stepsArr = state.steps || [10, 50, 100];
@@ -310,7 +320,7 @@ export async function applyGithubActionsCycle(
             `✅ Approved by @${action.username}. Moving to ${nextStep.expectedTreatmentShare}% of users seeing the new version (Step ${nextStepNum}/${stepsArr.length}).`
           );
           if (handlers.setFeatureDescription) {
-            await syncFlagsmithDescription(state, "healthy", handlers.setFeatureDescription).catch(() => {});
+            await syncFlagsmithDescription(state, "healthy", handlers.setFeatureDescription).catch(() => { });
           }
         } else {
           await githubClient.postComment(
@@ -329,11 +339,11 @@ export async function applyGithubActionsCycle(
           const probePromise =
             shopBase && preKillIds.length > 0
               ? probeTreatmentStopped(`${shopBase}/checkout`, {
-                  treatmentIds: preKillIds,
-                  startedAtMs: patchReturnedAt,
-                  pollIntervalMs: 100,
-                  timeoutMs: 8000,
-                })
+                treatmentIds: preKillIds,
+                startedAtMs: patchReturnedAt,
+                pollIntervalMs: 100,
+                timeoutMs: 8000,
+              })
               : null;
           const nowKillIso = new Date(patchReturnedAt).toISOString();
           state.status = "killed";
@@ -390,7 +400,7 @@ export async function applyGithubActionsCycle(
               : `⏸️ Paused by @${action.username}.`
           );
           if (handlers.setFeatureDescription) {
-            await syncFlagsmithDescription(state, "paused", handlers.setFeatureDescription).catch(() => {});
+            await syncFlagsmithDescription(state, "paused", handlers.setFeatureDescription).catch(() => { });
           }
         } else {
           await githubClient.postComment(
@@ -416,7 +426,7 @@ export async function applyGithubActionsCycle(
             `▶️ Resumed by @${action.username} at Step ${state.currentStep}/3.`
           );
           if (handlers.setFeatureDescription) {
-            await syncFlagsmithDescription(state, "healthy", handlers.setFeatureDescription).catch(() => {});
+            await syncFlagsmithDescription(state, "healthy", handlers.setFeatureDescription).catch(() => { });
           }
         } else {
           await githubClient.postComment(
@@ -535,11 +545,11 @@ async function triggerPostKillPropagationProbe(
     const secs = (probe.elapsedMs / 1000).toFixed(2);
     const timeline = current
       ? appendTimeline(current, {
-          actor: "nightwatch-probe",
-          source: "brake",
-          action: "kill_verified_live",
-          details: `Treatment stopped reaching live checkout in ${secs}s`,
-        })
+        actor: "nightwatch-probe",
+        source: "brake",
+        action: "kill_verified_live",
+        details: `Treatment stopped reaching live checkout in ${secs}s`,
+      })
       : undefined;
 
     updateState({
@@ -686,7 +696,7 @@ export async function executeBrakeCycle(
   const impact = computeImpactMetrics(data.checkoutViews, data.treatment.exposed, trtErrRate);
   const cohortInfo =
     data.treatmentCohort &&
-    (data.treatmentCohort.guestErrors > 0 || data.treatmentCohort.authenticatedErrors > 0)
+      (data.treatmentCohort.guestErrors > 0 || data.treatmentCohort.authenticatedErrors > 0)
       ? ` | Cohort Errors: guest=${data.treatmentCohort.guestErrors}, auth=${data.treatmentCohort.authenticatedErrors}`
       : "";
 
@@ -733,9 +743,9 @@ export async function executeBrakeCycle(
     estimatedErrorsPrevented: impact.estimatedErrorsPrevented,
     cohortBreakdown: data.treatmentCohort
       ? {
-          guestErrors: data.treatmentCohort.guestErrors,
-          authenticatedErrors: data.treatmentCohort.authenticatedErrors,
-        }
+        guestErrors: data.treatmentCohort.guestErrors,
+        authenticatedErrors: data.treatmentCohort.authenticatedErrors,
+      }
       : undefined,
     gateChecklist: decision.details?.gateChecklist,
     timeToDecisionMinutes: etaMinutes,
@@ -754,11 +764,11 @@ export async function executeBrakeCycle(
       const probePromise =
         shopBase && preKillIds.length > 0
           ? probeTreatmentStopped(`${shopBase}/checkout`, {
-              treatmentIds: preKillIds,
-              startedAtMs: patchReturnedAt,
-              pollIntervalMs: 100,
-              timeoutMs: 8000,
-            })
+            treatmentIds: preKillIds,
+            startedAtMs: patchReturnedAt,
+            pollIntervalMs: 100,
+            timeoutMs: 8000,
+          })
           : null;
       const killIso = new Date(patchReturnedAt).toISOString();
       const timeToDetectMs = firstBreachAt
@@ -786,9 +796,9 @@ export async function executeBrakeCycle(
       if (githubClient && latestState.issueNumber) {
         const msg = isAutopilot
           ? [
-              `🛑 **Autopilot Auto-Killed** (treatment set to **0%**, control gets 100%)`,
-              `Evidence: Treatment errors ${(trtErrRate * 100).toFixed(1)}% (${data.treatment.errors}/${data.treatment.exposed}) vs Control ${(ctrlErrRate * 100).toFixed(1)}% (${data.control.errors}/${data.control.exposed}) · ${confPct}% confidence · 2/2 consecutive breaches · Users protected: ${impact.usersProtected.toLocaleString("en-US")} (${impact.protectedPercentage.toFixed(1)}%).`,
-            ].join("\n")
+            `🛑 **Autopilot Auto-Killed** (treatment set to **0%**, control gets 100%)`,
+            `Evidence: Treatment errors ${(trtErrRate * 100).toFixed(1)}% (${data.treatment.errors}/${data.treatment.exposed}) vs Control ${(ctrlErrRate * 100).toFixed(1)}% (${data.control.errors}/${data.control.exposed}) · ${confPct}% confidence · 2/2 consecutive breaches · Users protected: ${impact.usersProtected.toLocaleString("en-US")} (${impact.protectedPercentage.toFixed(1)}%).`,
+          ].join("\n")
           : `🛑 Auto-killed by Nightwatch Brake (AUTO_KILL=true): treatment weight set to 0%. Reply \`/abandon\` to complete on control.`;
         await githubClient.postComment(latestState.issueNumber, msg);
       }
@@ -881,7 +891,7 @@ export async function executeBrakeCycle(
         }),
       });
       if (actionHandlers.setFeatureDescription) {
-        await syncFlagsmithDescription(latestState, "paused", actionHandlers.setFeatureDescription).catch(() => {});
+        await syncFlagsmithDescription(latestState, "paused", actionHandlers.setFeatureDescription).catch(() => { });
         latestState = updateState({ lastFlagDescription: latestState.lastFlagDescription });
       }
     } catch (err: any) {
@@ -1016,8 +1026,8 @@ export async function executeAcceleratorCycle(
     options?.officialMetrics !== undefined
       ? options.officialMetrics
       : rawReady
-      ? await fetchOfficialFlagsmithMetrics(envApiKey, state.experimentId)
-      : null;
+        ? await fetchOfficialFlagsmithMetrics(envApiKey, state.experimentId)
+        : null;
 
   const officialPopulated =
     official && (official.control.exposed > 0 || official.treatment.exposed > 0) ? official : null;
@@ -1071,7 +1081,7 @@ export async function executeAcceleratorCycle(
         }),
       });
       if (actionHandlers.setFeatureDescription) {
-        await syncFlagsmithDescription(advanced, "healthy", actionHandlers.setFeatureDescription).catch(() => {});
+        await syncFlagsmithDescription(advanced, "healthy", actionHandlers.setFeatureDescription).catch(() => { });
         advanced = updateState({ lastFlagDescription: advanced.lastFlagDescription });
       }
       console.log(
@@ -1207,6 +1217,24 @@ export async function runWatchLoop(options: WatchLoopOptions = {}): Promise<void
         throw err;
       }
 
+      const now = Date.now();
+
+      // 1. Poll GitHub every 30s (auto-start nightwatch-start issues + active rollout commands)
+      if (githubClient && now - lastGithubPollTime >= githubPollIntervalMs) {
+        try {
+          const pickedUp = await pollAndHandleAutoStartIssues(githubClient);
+          if (pickedUp) {
+            state = pickedUp;
+          }
+          if (state && state.issueNumber && state.status !== "completed") {
+            state = await applyGithubActionsCycle(state, githubClient);
+          }
+          lastGithubPollTime = Date.now();
+        } catch (err: any) {
+          console.error("[LOOP] Error during GitHub poll:", err.message);
+        }
+      }
+
       if (!state) {
         if (lastLoggedIdleStatus !== "NO_STATE") {
           console.log("[LOOP] No active rollout state found in state file. Waiting...");
@@ -1215,23 +1243,6 @@ export async function runWatchLoop(options: WatchLoopOptions = {}): Promise<void
         if (options.runOnce) break;
         await new Promise((r) => setTimeout(r, 5000));
         continue;
-      }
-
-      const now = Date.now();
-
-      // 1. Poll GitHub every 30s (active for waiting, running, paused, killed — so /approve, /resume, /kill, /abandon all respond!)
-      if (
-        githubClient &&
-        state.issueNumber &&
-        state.status !== "completed" &&
-        now - lastGithubPollTime >= githubPollIntervalMs
-      ) {
-        try {
-          state = await applyGithubActionsCycle(state, githubClient);
-          lastGithubPollTime = Date.now();
-        } catch (err: any) {
-          console.error("[LOOP] Error during GitHub poll:", err.message);
-        }
       }
 
       if (state.status !== "running") {
@@ -1246,38 +1257,38 @@ export async function runWatchLoop(options: WatchLoopOptions = {}): Promise<void
 
       lastLoggedIdleStatus = null;
 
-    // 2. Run 30s Brake cycle
-    if (now - lastBrakeTime >= brakeIntervalMs) {
-      try {
-        lastBrakeDecision = await executeBrakeCycle(state, githubClient);
-        lastBrakeTime = Date.now();
-      } catch (err: any) {
-        console.error("[LOOP] Error during brake cycle:", err.message);
-      }
-    }
-
-    // 3. Run Accelerator cycle (5m in guarded mode; matches brake cadence in autopilot so hold windows advance promptly)
-    const effectiveAccelIntervalMs =
-      state.rolloutMode === "autopilot" && !options.acceleratorIntervalMs
-        ? Math.min(accelIntervalMs, brakeIntervalMs)
-        : accelIntervalMs;
-    if (now - lastAccelTime >= effectiveAccelIntervalMs) {
-      try {
-        const refreshed = loadState();
-        if (refreshed && refreshed.status === "running") {
-          await executeAcceleratorCycle(refreshed, lastBrakeDecision, githubClient);
+      // 2. Run 30s Brake cycle
+      if (now - lastBrakeTime >= brakeIntervalMs) {
+        try {
+          lastBrakeDecision = await executeBrakeCycle(state, githubClient);
+          lastBrakeTime = Date.now();
+        } catch (err: any) {
+          console.error("[LOOP] Error during brake cycle:", err.message);
         }
-        lastAccelTime = Date.now();
-      } catch (err: any) {
-        console.error("[LOOP] Error during accelerator cycle:", err.message);
       }
-    }
 
-    if (options.runOnce) {
-      break;
-    }
+      // 3. Run Accelerator cycle (5m in guarded mode; matches brake cadence in autopilot so hold windows advance promptly)
+      const effectiveAccelIntervalMs =
+        state.rolloutMode === "autopilot" && !options.acceleratorIntervalMs
+          ? Math.min(accelIntervalMs, brakeIntervalMs)
+          : accelIntervalMs;
+      if (now - lastAccelTime >= effectiveAccelIntervalMs) {
+        try {
+          const refreshed = loadState();
+          if (refreshed && refreshed.status === "running") {
+            await executeAcceleratorCycle(refreshed, lastBrakeDecision, githubClient);
+          }
+          lastAccelTime = Date.now();
+        } catch (err: any) {
+          console.error("[LOOP] Error during accelerator cycle:", err.message);
+        }
+      }
 
-    await new Promise((r) => setTimeout(r, 2000));
+      if (options.runOnce) {
+        break;
+      }
+
+      await new Promise((r) => setTimeout(r, 2000));
     }
   } finally {
     if (apiServer) {

@@ -101,7 +101,9 @@ export function createReadOnlyApiServer(): http.Server {
     }
 
     if (urlPath.startsWith("/api/rollouts/")) {
-      const id = decodeURIComponent(urlPath.slice("/api/rollouts/".length));
+      const rest = urlPath.slice("/api/rollouts/".length);
+      const isReportDownload = rest.endsWith("/report");
+      const id = decodeURIComponent(isReportDownload ? rest.slice(0, -"/report".length) : rest);
       let target: RolloutState | undefined;
       let resolvedId: string | undefined;
       if (state && (state.featureName === id || String(state.experimentId) === id)) {
@@ -120,6 +122,19 @@ export function createReadOnlyApiServer(): http.Server {
       if (!target) {
         res.statusCode = 404;
         res.end(JSON.stringify({ error: `Rollout '${id}' not found` }));
+        return;
+      }
+      if (isReportDownload) {
+        if (!target.releaseReport) {
+          res.statusCode = 404;
+          res.end(JSON.stringify({ error: `Release report not available for rollout '${id}'` }));
+          return;
+        }
+        const filename = (target.releaseReportPath || `${target.featureName}-report.md`).split(/[\\/]/).pop() || `${target.featureName}-report.md`;
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "text/markdown; charset=utf-8");
+        res.setHeader("Content-Disposition", `inline; filename="${filename}"`);
+        res.end(target.releaseReport + "\n");
         return;
       }
       res.statusCode = 200;

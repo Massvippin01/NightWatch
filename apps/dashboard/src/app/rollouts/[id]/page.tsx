@@ -529,7 +529,11 @@ export default function RolloutDetailPage({ params }: { params: { id: string } }
         <EvidenceCard evidence={rollout.evidence} />
       </div>
 
-      <ReleaseReportCard report={rollout.releaseReport} reportPath={rollout.releaseReportPath} />
+      <ReleaseReportCard
+        rolloutId={rollout.id}
+        report={rollout.releaseReport}
+        reportPath={rollout.releaseReportPath}
+      />
     </div>
   );
 }

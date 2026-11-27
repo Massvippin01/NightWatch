@@ -1,0 +1,106 @@
+name: Nightwatch Auto-Start Rollout
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+
+jobs:
+  nightwatch-auto-start:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Detect new experiment flags & open rollout issue (start-only)
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const { owner, repo } = context.repo;
+
+            // 1. Collect flags from `nightwatch:<flag>` PR labels
+            const flags = new Set();
+            for (const lbl of pr.labels || []) {
+              const m = String(lbl.name || "").match(/^nightwatch:([a-zA-Z0-9_.:-]+)$/);
+              if (m && m[1]) flags.add(m[1]);
+            }
+
+            // 2. Scan added lines in PR diff for getExperimentFlag("<flag>") / get_experiment_flag("<flag>")
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner,
+              repo,
+              pull_number: pr.number,
+              per_page: 100,
+            });
+
+            const jsPattern = /\bgetExperimentFlag\s*\(\s*["']([a-zA-Z0-9_.:-]+)["']/g;
+            const pyPattern = /\bget_experiment_flag\s*\(\s*["']([a-zA-Z0-9_.:-]+)["']/g;
+            const touchedFiles = [];
+
+            for (const file of files) {
+              if (!file.patch) continue;
+              const addedLines = file.patch
+                .split("\n")
+                .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
+                .map((line) => line.slice(1))
+                .join("\n");
+
+              let matchedFile = false;
+              for (const regex of [jsPattern, pyPattern]) {
+                regex.lastIndex = 0;
+                let match;
+                while ((match = regex.exec(addedLines)) !== null) {
+                  flags.add(match[1]);
+                  matchedFile = true;
+                }
+              }
+              if (matchedFile) touchedFiles.push(file.filename);
+            }
+
+            if (flags.size === 0) {
+              core.info(`PR #${pr.number} added no getExperimentFlag/get_experiment_flag calls or nightwatch:<flag> labels.`);
+              return;
+            }
+
+            // Ensure required labels exist (idempotent)
+            const ensureLabel = async (name, color, description) => {
+              try {
+                await github.rest.issues.getLabel({ owner, repo, name });
+              } catch {
+                await github.rest.issues.createLabel({ owner, repo, name, color, description }).catch(() => {});
+              }
+            };
+            await ensureLabel("nightwatch-start", "0ea5e9", "Pending Nightwatch Core auto-start pickup");
+            await ensureLabel("nightwatch", "6366f1", "Nightwatch guarded rollout control plane");
+
+            // 3. Open one start-only issue per detected flag (Action can NEVER approve or ship)
+            for (const flag of flags) {
+              const title = `[Nightwatch] Guarded Rollout: ${flag}`;
+              const hypothesis = `PR #${pr.number} (${pr.title}) enables '${flag}' safely without raising errors`;
+              const body = [
+                `<!-- nightwatch-flag:${flag} -->`,
+                `<!-- nightwatch-hypothesis:${hypothesis} -->`,
+                "",
+                `### 🌙 Nightwatch Auto-Start Rollout`,
+                "",
+                `- **Flag:** \`${flag}\``,
+                `- **Source PR:** #${pr.number} (${pr.html_url}) merged by @${pr.user?.login || "unknown"}`,
+                ...(touchedFiles.length > 0 ? [`- **Detected in:** ${touchedFiles.map((f) => `\`${f}\``).join(", ")}`] : []),
+                `- **Hypothesis:** ${hypothesis}`,
+                "",
+                `> **Start-only boundary:** This GitHub Action can only open this \`nightwatch-start\` issue. It can never approve, advance, or ship. Nightwatch Core will pick it up on its next poll and post the autopilot rollout plan for a human maintainer's single 👍.`,
+              ].join("\n");
+
+              const created = await github.rest.issues.create({
+                owner,
+                repo,
+                title,
+                body,
+                labels: ["nightwatch-start", "nightwatch"],
+              });
+
+              core.info(`Opened start-only Nightwatch issue #${created.data.number} for flag '${flag}': ${created.data.html_url}`);
+            }

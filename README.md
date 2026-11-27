@@ -53,7 +53,14 @@ Flagsmith Task Processor   ──[5m official results/refresh]──────
 - **Live Bug Detection to `KILL PROPOSED`** (`sim --scenario bug`, Step 3, 10s loop interval in Audit 2A): **`~38 s`** after traffic start (2 consecutive breaches past 50 users/variant)
 - *(End-to-end GitHub reaction timings and live dashboard kill GIF pending Phase 2B/3A live capture once `GITHUB_TOKEN` and `GITHUB_REPO` are configured.)*
 
+## PR-Merge Auto-Start (No Public URL Required)
+
+Copy [`examples/github-action/nightwatch.yml`](examples/github-action/nightwatch.yml) to `.github/workflows/nightwatch.yml` in your application repository.
+
+When a merged PR adds a `getExperimentFlag("<flag>")` (Node) or `get_experiment_flag("<flag>")` (Python) call — or carries a `nightwatch:<flag>` label — GitHub Actions opens a rollout issue labelled `nightwatch-start`. Nightwatch Core detects it on its next GitHub poll, provisions the Flagsmith experiment at **0%**, posts the autopilot plan, and waits for a single human 👍 (if another rollout is already active, the new one queues automatically). The GitHub Action can only start — it can never approve or ship. See [examples/github-action/README.md](examples/github-action/README.md).
+
 ## Documentation & Security
+- [PR Auto-Start GitHub Action](examples/github-action/README.md)
 - [Runbook (Normal / Bug / Outage)](docs/runbook.md)
 - [Using Nightwatch in Your App](docs/using-it-in-your-app.md)
 - [Configuration Reference](docs/configuration.md)

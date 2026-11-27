@@ -19,6 +19,14 @@ export interface TimelineEntry {
   details?: string;
 }
 
+export interface QueuedRolloutStart {
+  issueNumber: number;
+  issueUrl: string;
+  featureName: string;
+  hypothesis: string;
+  queuedAt: string;
+}
+
 export interface RolloutState {
   featureName: string;
   featureId?: number;
@@ -87,6 +95,8 @@ export interface RolloutState {
   releaseReportPosted?: boolean;
   releaseReportPath?: string;
   releaseReport?: string;
+  queuedStarts?: QueuedRolloutStart[];
+  handledStartIssueNumbers?: number[];
   history?: RolloutState[];
   updatedAt: string;
 }
@@ -163,12 +173,28 @@ export function archiveAndStartNewRollout(newState: RolloutState): RolloutState 
   let nextHistory = [...prevHistory];
 
   if (previous && (previous.status === "killed" || previous.status === "completed")) {
-    const { history: _ignored, lastStatusBody: _body, ...snapshot } = previous;
+    const {
+      history: _ignored,
+      lastStatusBody: _body,
+      queuedStarts: _q,
+      handledStartIssueNumbers: _h,
+      ...snapshot
+    } = previous;
     nextHistory = [snapshot as RolloutState, ...prevHistory].slice(0, 20);
   }
 
+  const mergedHandled = Array.from(
+    new Set([
+      ...(previous?.handledStartIssueNumbers ?? []),
+      ...(newState.handledStartIssueNumbers ?? []),
+      ...(newState.issueNumber ? [newState.issueNumber] : []),
+    ])
+  );
+
   const nextState: RolloutState = {
     ...newState,
+    queuedStarts: newState.queuedStarts ?? previous?.queuedStarts,
+    handledStartIssueNumbers: mergedHandled,
     history: nextHistory,
   };
   saveState(nextState);

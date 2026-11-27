@@ -408,6 +408,28 @@ export async function resolveFeatureAndTreatmentOption(
 }
 
 /**
+ * Resolve a feature and its keyed 'treatment' multivariate option, or create them automatically via Flagsmith CLI.
+ */
+export async function ensureFeatureReady(
+  projectId: number,
+  featureName: string,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<{ featureId: number; mvOptionId: number }> {
+  try {
+    return await resolveFeatureAndTreatmentOption(projectId, featureName, cliOpts);
+  } catch {
+    const featureId = await getOrCreateFeature(projectId, featureName, "", cliOpts);
+    const mvOptionId = await getOrCreateMultivariateOption(
+      projectId,
+      featureId,
+      { stringValue: "treatment", key: "treatment", allocation: 50.0 },
+      cliOpts
+    );
+    return { featureId, mvOptionId };
+  }
+}
+
+/**
  * Start an experiment through the Flagsmith CLI.
  */
 export async function startExperiment(envApiKey: string, expId: number): Promise<any> {

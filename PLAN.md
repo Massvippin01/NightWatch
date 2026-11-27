@@ -318,6 +318,26 @@ Audit against `PLAN.md` Sections 0, 2, and 7:
 
 ---
 
+## Phase 5B Auto-Start Evidence (Housekeeping + PR-Merge Auto-Start + Queueing)
+- **Housekeeping (Report Naming & Dashboard Link)**:
+  - Updated `saveReleaseReportFile` (`apps/nightwatch-core/src/report.ts`) and `finalizeRolloutRelease` (`apps/nightwatch-core/src/loop.ts`) so reports are named `reports/<flag>-<YYYY-MM-DD-HHMM>-issue<N>.md` and never overwrite each other.
+  - Added read-only `GET /api/rollouts/:id/report` endpoint (`apps/nightwatch-core/src/api.ts`), Next.js proxy route `apps/dashboard/src/app/api/rollouts/[id]/report/route.ts`, and clickable Markdown link in `apps/dashboard/src/components/ReleaseReportCard.tsx`.
+- **Core Auto-Start & Queueing (`autostart.ts`, `flagsmith.ts`, `github.ts`, `state.ts`, `loop.ts`)**:
+  - Added `pollAndHandleAutoStartIssues` and `drainNextQueuedStart` (`apps/nightwatch-core/src/autostart.ts`), plus `ensureFeatureReady` (`apps/nightwatch-core/src/flagsmith.ts`) and `listAutoStartIssues` / `swapAutoStartIssueLabels` / flag extraction helpers (`apps/nightwatch-core/src/github.ts`).
+  - `runWatchLoop` polls open `nightwatch-start` issues even when idle/completed/killed, provisions any newly-merged Flagsmith flag + metrics + experiment at 0%, sets the guarded Flagsmith description, and posts the autopilot plan awaiting one human `👍`. If a rollout is already active, additional `nightwatch-start` issues queue (`nightwatch-queued` + comment) and start automatically when the active rollout finishes.
+- **GitHub Action (`.github/workflows/nightwatch.yml` in `Massvippin01/Test` & `examples/github-action/nightwatch.yml`)**:
+  - Triggers strictly on merged PRs (`pull_request: [closed]` with `merged == true`), detects added `getExperimentFlag("<flag>")` / `get_experiment_flag("<flag>")` calls or `nightwatch:<flag>` labels, and opens a start-only `nightwatch-start` issue (can never approve or ship).
+  - Documented in `examples/github-action/README.md` and `README.md`.
+- **Live E2E Verification (`checkout_v2`)**:
+  - Merged PR: https://github.com/Massvippin01/Test/pull/46 (added `getExperimentFlag("checkout_v2", userId)`)
+  - Auto-created Rollout Issue: https://github.com/Massvippin01/Test/issues/47
+  - Behavior: GitHub Action opened Issue #47 automatically -> Nightwatch Core created `checkout_v2` in Flagsmith at 0% and posted the Autopilot plan -> one human `👍` started the ramp -> autopilot ramped Steps 1->2->3 (`10% -> 50% -> 100%`) -> auto-shipped (`674` exposed users, `114` vs `150` checkouts, `0` errors) -> posted closing release report, saved `reports/checkout_v2-2026-11-27-1258-issue47.md`, restored Flagsmith description, and closed Issue #47.
+- **Unit Tests**: `52/52` (`@nightwatch/core`, incl. `autostart.test.ts` & updated `report.test.ts`) + `2/2` (`@nightwatch/stats`) passing.
+
+**PHASE 5B AUTO-START: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

@@ -334,26 +334,31 @@ export class GithubRolloutClient {
     }
   }
 
-  async ensureNightwatchLabel(): Promise<void> {
+  async ensureLabel(name: string, color: string, description: string): Promise<void> {
+    if (typeof this.octokit.rest.issues.getLabel !== "function") return;
     try {
       await this.octokit.rest.issues.getLabel({
         owner: this.owner,
         repo: this.repo,
-        name: "nightwatch",
+        name,
       });
     } catch {
       try {
         await this.octokit.rest.issues.createLabel({
           owner: this.owner,
           repo: this.repo,
-          name: "nightwatch",
-          color: "6366f1",
-          description: "Nightwatch guarded rollout control plane",
+          name,
+          color,
+          description,
         });
       } catch {
         // Ignore label race/permission errors; issue creation still works
       }
     }
+  }
+
+  async ensureNightwatchLabel(): Promise<void> {
+    await this.ensureLabel("nightwatch", "6366f1", "Nightwatch guarded rollout control plane");
   }
 
   async createRolloutIssue(
@@ -499,6 +504,111 @@ export class GithubRolloutClient {
 
     return actions.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
+
+  async listAutoStartIssues(): Promise<
+    Array<{
+      issueNumber: number;
+      issueUrl: string;
+      title: string;
+      body: string;
+      labels: string[];
+    }>
+  > {
+    const listForRepo = (this.octokit.rest.issues as any).listForRepo;
+    if (typeof listForRepo !== "function") return [];
+
+    const res = await listForRepo.call(this.octokit.rest.issues, {
+      owner: this.owner,
+      repo: this.repo,
+      state: "open",
+      labels: "nightwatch-start",
+      sort: "created",
+      direction: "asc",
+      per_page: 20,
+    });
+
+    return (res.data || [])
+      .filter((issue: any) => !issue.pull_request)
+      .map((issue: any) => ({
+        issueNumber: issue.number,
+        issueUrl: issue.html_url,
+        title: issue.title || "",
+        body: issue.body || "",
+        labels: (issue.labels || []).map((l: any) => (typeof l === "string" ? l : l?.name || "")).filter(Boolean),
+      }));
+  }
+
+  async swapAutoStartIssueLabels(
+    issueNumber: number,
+    targetLabel: "nightwatch" | "nightwatch-queued",
+    removeLabels: string[] = ["nightwatch-start"]
+  ): Promise<void> {
+    await this.ensureNightwatchLabel();
+    if (targetLabel === "nightwatch-queued") {
+      await this.ensureLabel("nightwatch-queued", "f59e0b", "Queued behind an active Nightwatch rollout");
+    }
+
+    const issuesApi = this.octokit.rest.issues as any;
+    if (typeof issuesApi.addLabels === "function") {
+      const toAdd = targetLabel === "nightwatch" ? ["nightwatch"] : ["nightwatch", targetLabel];
+      await issuesApi.addLabels
+        .call(issuesApi, {
+          owner: this.owner,
+          repo: this.repo,
+          issue_number: issueNumber,
+          labels: toAdd,
+        })
+        .catch(() => {});
+    }
+
+    if (typeof issuesApi.removeLabel === "function") {
+      for (const lbl of removeLabels) {
+        await issuesApi.removeLabel
+          .call(issuesApi, {
+            owner: this.owner,
+            repo: this.repo,
+            issue_number: issueNumber,
+            name: lbl,
+          })
+          .catch(() => {});
+      }
+    }
+  }
+}
+
+export function extractFlagFromAutoStartIssue(issue: {
+  title: string;
+  body?: string | null;
+  labels?: Array<string | { name?: string }>;
+}): string | null {
+  const body = issue.body || "";
+  const markerMatch = body.match(/<!--\s*nightwatch-flag:([a-zA-Z0-9_.:-]+)\s*-->/);
+  if (markerMatch?.[1]) return markerMatch[1];
+
+  const labels = (issue.labels || []).map((l) => (typeof l === "string" ? l : l?.name || ""));
+  for (const lbl of labels) {
+    const labelMatch = lbl.match(/^nightwatch:([a-zA-Z0-9_.:-]+)$/);
+    if (labelMatch?.[1]) return labelMatch[1];
+  }
+
+  const bodyFlagMatch = body.match(/(?:\*\*Flag:\*\*|Flag:)\s*`?([a-zA-Z0-9_.:-]+)`?/i);
+  if (bodyFlagMatch?.[1]) return bodyFlagMatch[1];
+
+  const titleMatch = (issue.title || "").match(/Rollout:\s*`?([a-zA-Z0-9_.:-]+)`?/i);
+  if (titleMatch?.[1]) return titleMatch[1];
+
+  return null;
+}
+
+export function extractHypothesisFromAutoStartIssue(issue: {
+  body?: string | null;
+}): string | undefined {
+  const body = issue.body || "";
+  const markerMatch = body.match(/<!--\s*nightwatch-hypothesis:([\s\S]*?)-->/);
+  if (markerMatch?.[1]?.trim()) return markerMatch[1].trim();
+  const lineMatch = body.match(/(?:\*\*Hypothesis:\*\*|Hypothesis:)\s*(.+)/i);
+  if (lineMatch?.[1]?.trim()) return lineMatch[1].trim();
+  return undefined;
 }
 
 export function createGithubClientFromEnv(): GithubRolloutClient | null {

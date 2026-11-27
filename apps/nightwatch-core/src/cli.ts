@@ -41,6 +41,7 @@ import {
   formatStatusComment,
 } from "./github.js";
 import { runWatchLoop, finalizeRolloutRelease } from "./loop.js";
+import { provisionFlagsmithForRollout } from "./autostart.js";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 
@@ -101,40 +102,15 @@ async function cmdStart(
   const rulesCfg = { ...getDefaultRulesConfig(), HOLD_MINUTES: cfg.holdMinutes };
   const hypText = hypothesis || `Treatment ${featureName} increases ${cfg.successEvent} without increasing ${cfg.guardrailEvents.join("/")}`;
 
-  // 0. Dynamically resolve feature, original description, & keyed multivariate option via Flagsmith CLI
-  const { featureId, mvOptionId } = await resolveFeatureAndTreatmentOption(projectId, featureName);
-  const originalFlagDescription = await getFeatureDescription(projectId, featureId).catch(() => "");
-
-  // 1. Ensure metrics from configured event names via Flagsmith CLI
-  const guardrailMetricIds: number[] = [];
-  for (const gEvent of cfg.guardrailEvents) {
-    const id = await getOrCreateMetric(envApiKey, {
-      name: gEvent,
-      aggregation: "occurrence",
-      direction: "down",
-      event: gEvent,
+  // Provision feature, keyed option, configured metrics, and experiment via Flagsmith CLI
+  const { featureId, mvOptionId, originalFlagDescription, experiment: exp } =
+    await provisionFlagsmithForRollout({
+      envApiKey,
+      projectId,
+      featureName,
+      hypothesis: hypText,
+      cfg,
     });
-    guardrailMetricIds.push(id);
-  }
-  const errorMetricId = guardrailMetricIds[0];
-  const checkoutMetricId = await getOrCreateMetric(envApiKey, {
-    name: cfg.successEvent,
-    aggregation: "occurrence",
-    direction: "up",
-    event: cfg.successEvent,
-  });
-
-  // 2. Create experiment in waiting state (0% rollout) via Flagsmith CLI
-  const expName = featureName === FEATURE_NAME ? EXPERIMENT_NAME : `${featureName}_experiment`;
-  const exp = await getOrCreateExperiment(envApiKey, {
-    featureId,
-    name: expName,
-    hypothesis: hypText,
-    errorMetricId,
-    checkoutMetricId,
-    mvOptionId,
-    rolloutPercentage: 0,
-  });
 
   const nowIso = new Date().toISOString();
   const state: RolloutState = {
