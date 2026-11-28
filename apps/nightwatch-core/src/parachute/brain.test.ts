@@ -14,7 +14,7 @@ function httpJson(
   port: number,
   method: string,
   reqPath: string,
-  options: { key?: string; body?: any } = {}
+  options: { key?: string; body?: any; headers?: Record<string, string> } = {}
 ): Promise<{ status: number; body: any }> {
   return new Promise((resolve, reject) => {
     const payload = options.body !== undefined ? JSON.stringify(options.body) : undefined;
@@ -25,10 +25,12 @@ function httpJson(
         path: reqPath,
         method,
         headers: {
+          Host: `localhost:${port}`,
           ...(payload
             ? { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(payload)) }
             : {}),
           ...(options.key ? { "x-parachute-key": options.key } : {}),
+          ...(options.headers || {}),
         },
       },
       (res) => {
@@ -45,10 +47,33 @@ function httpJson(
   });
 }
 
+async function approveSettings(
+  port: number,
+  flag: string,
+  approver: string,
+  settings: Record<string, unknown>,
+  key?: string
+) {
+  const conf = await httpJson(
+    port,
+    "POST",
+    `/api/parachute/releases/${encodeURIComponent(flag)}/confirmations`,
+    { key, body: { approver, action: "settings_patch", settings } }
+  );
+  if (conf.status !== 201) {
+    throw new Error(`Confirmation step failed: ${conf.status} ${JSON.stringify(conf.body)}`);
+  }
+  return httpJson(port, "POST", `/api/parachute/releases/${encodeURIComponent(flag)}/settings`, {
+    key,
+    body: { approver, confirmationToken: conf.body.confirmationToken, settings },
+  });
+}
+
 describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All Planted Bug E2E", () => {
   let tmpDir = "";
   let server: http.Server;
   let port = 0;
+  let browserKey = "";
   let ingestKey = "";
   let agentKey = "";
   let adminKey = "";
@@ -128,6 +153,7 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
     healthUpdates.length = 0;
 
     const db = loadParachuteDb();
+    browserKey = createApiKeyRecord(db, "sdk-browser", "browser").rawKey;
     ingestKey = createApiKeyRecord(db, "sdk-ingest", "ingest").rawKey;
     agentKey = createApiKeyRecord(db, "parachute-agent", "agent").rawKey;
     adminKey = createApiKeyRecord(db, "human-admin", "admin").rawKey;
@@ -149,28 +175,65 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("enforces per-project scoped API keys and G5 (agent keys can ONLY lower risk)", async () => {
-    // 1. Seed a flag in shadow mode via human admin
-    const initRes = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/settings", {
+  it("enforces per-project scoped API keys, Dashboard Approve confirmationToken (no admin key alone), and G5", async () => {
+    // 0. Admin key ALONE (even with approver name, without Dashboard Approve confirmationToken) -> 403!
+    const adminAloneSettings = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/settings", {
       key: adminKey,
       body: { approver: "alice", settings: { mode: "live", timeoutMs: 300 } },
+    });
+    expect(adminAloneSettings.status).toBe(403);
+    expect(adminAloneSettings.body.error).toContain("confirmationToken");
+
+    const adminAlonePromote = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/actions", {
+      key: adminKey,
+      body: { action: "promote", approver: "alice", targetMode: "released" },
+    });
+    expect(adminAlonePromote.status).toBe(403);
+    expect(adminAlonePromote.body.error).toContain("confirmationToken");
+
+    // 1. Two-step Dashboard Approve flow previews 'what changes, for whom' and mints one-time token -> 200!
+    const confRes = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/confirmations", {
+      body: { approver: "alice", action: "settings_patch", settings: { mode: "live", timeoutMs: 300 } },
+    });
+    expect(confRes.status).toBe(201);
+    expect(confRes.body.summary).toContain("off -> live");
+    expect(confRes.body.confirmationToken).toMatch(/^pconf_/);
+
+    const initRes = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/settings", {
+      body: {
+        approver: "alice",
+        confirmationToken: confRes.body.confirmationToken,
+        settings: { mode: "live", timeoutMs: 300 },
+      },
     });
     expect(initRes.status).toBe(200);
     expect(initRes.body.settings.version).toBe(2);
     expect(JSON.parse(pushedConfigs.get("pay_v2")!).mode).toBe("live");
 
-    // 2. Unauthenticated or ingest key cannot modify actions or settings
+    // Reusing the same one-time confirmationToken must fail -> 403!
+    const reuseRes = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/settings", {
+      body: {
+        approver: "alice",
+        confirmationToken: confRes.body.confirmationToken,
+        settings: { mode: "released" },
+      },
+    });
+    expect(reuseRes.status).toBe(403);
+
+    // 2. Unauthenticated, browser, or ingest key cannot modify actions or settings
     expect(
       (await httpJson(port, "POST", "/api/parachute/ingest", { body: { events: [] } })).status
     ).toBe(401);
-    expect(
-      (
-        await httpJson(port, "POST", "/api/parachute/releases/pay_v2/actions", {
-          key: ingestKey,
-          body: { action: "lower_mode" },
-        })
-      ).status
-    ).toBe(403);
+    for (const k of [browserKey, ingestKey]) {
+      expect(
+        (
+          await httpJson(port, "POST", "/api/parachute/releases/pay_v2/actions", {
+            key: k,
+            body: { action: "lower_mode" },
+          })
+        ).status
+      ).toBe(403);
+    }
 
     // 3. Agent key CANNOT raise risk (promote / raise_risk / live->released / unquarantine / loosen threshold)
     for (const attempt of [
@@ -184,14 +247,7 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
       expect(blocked.body.error).toContain("G5 violation");
     }
 
-    // 4. Admin without human approver cannot raise risk either
-    const missingApprover = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/settings", {
-      key: adminKey,
-      body: { settings: { mode: "released" } },
-    });
-    expect(missingApprover.status).toBe(403);
-
-    // 5. Agent key CAN lower risk (live -> shadow) & undo works for admin
+    // 4. Agent key CAN lower risk (live -> shadow); undo to raise back requires Dashboard confirmationToken
     const lowerRes = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/actions", {
       key: agentKey,
       body: { action: "lower_mode", reason: "agent detected anomaly" },
@@ -200,10 +256,21 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
     expect(lowerRes.body.release.settings.mode).toBe("shadow");
     expect(lowerRes.body.release.healthStatus).toBe("unhealthy");
 
-    // Undo restores version 2 (live)
+    // Admin alone cannot undo back to live without confirmationToken -> 403
+    expect(
+      (
+        await httpJson(port, "POST", "/api/parachute/releases/pay_v2/settings/undo", {
+          key: adminKey,
+          body: { approver: "alice" },
+        })
+      ).status
+    ).toBe(403);
+
+    const undoConf = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/confirmations", {
+      body: { approver: "alice", action: "settings_undo", targetMode: "live" },
+    });
     const undoRes = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/settings/undo", {
-      key: adminKey,
-      body: { approver: "alice" },
+      body: { approver: "alice", confirmationToken: undoConf.body.confirmationToken },
     });
     expect(undoRes.status).toBe(200);
     expect(undoRes.body.settings.mode).toBe("live");
@@ -211,23 +278,17 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
   });
 
   it("E2E Bug 1 (guest crash) + G6 (both_failed) + telemetry metrics", async () => {
-    await httpJson(port, "POST", "/api/parachute/releases/checkout_v2/settings", {
-      key: adminKey,
-      body: {
-        approver: "alice",
-        settings: {
-          mode: "live",
-          timeoutMs: 300,
-          autoActions: {
-            confirmedUsers: 3,
-            regressionRatePct: 5,
-            minRateSamples: 20,
-            mismatchRatePct: 20,
-            quarantineTtlSeconds: 86400,
-            quarantineCap: 1000,
-            segmentTraits: ["user_type", "platform"],
-          },
-        },
+    await approveSettings(port, "checkout_v2", "alice", {
+      mode: "live",
+      timeoutMs: 300,
+      autoActions: {
+        confirmedUsers: 3,
+        regressionRatePct: 5,
+        minRateSamples: 20,
+        mismatchRatePct: 20,
+        quarantineTtlSeconds: 86400,
+        quarantineCap: 1000,
+        segmentTraits: ["user_type", "platform"],
       },
     });
 
@@ -310,9 +371,10 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
 
   it("E2E Bugs 2-5 (wrong-price shadow w/ 5 diffs, slow timeout, post-commit no double charge, React crash)", async () => {
     // 1. Wrong price in shadow mode: 0 harmed, groups by trait combo, caps at 5 diffs, records noise
-    await httpJson(port, "POST", "/api/parachute/releases/pricing_v2/settings", {
-      key: adminKey,
-      body: { approver: "alice", settings: { mode: "shadow", shadowSample: 1, calibrationSample: 1 } },
+    await approveSettings(port, "pricing_v2", "alice", {
+      mode: "shadow",
+      shadowSample: 1,
+      calibrationSample: 1,
     });
 
     const sdk = new ParachuteClient({
@@ -348,10 +410,7 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
     expect(String(shRel.shadowAnalytics.mismatchGroups[0].traits.secretEmail)).toContain("[REDACTED");
 
     // 2. Slow bug: timeoutMs AbortSignal falls back to current()
-    await httpJson(port, "POST", "/api/parachute/releases/slow_api/settings", {
-      key: adminKey,
-      body: { approver: "alice", settings: { mode: "live", timeoutMs: 25 } },
-    });
+    await approveSettings(port, "slow_api", "alice", { mode: "live", timeoutMs: 25 });
     const tSlow0 = performance.now();
     const slowOut = await sdk.release(
       "slow_api",
@@ -379,11 +438,16 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
     expect(slowRel.metrics.usersHarmed).toBe(0);
 
     // 3. Post-commit failure: charge runs ONCE, throws, quarantines, feeds escalation
-    await httpJson(port, "POST", "/api/parachute/releases/charge_v2/settings", {
-      key: adminKey,
-      body: {
-        approver: "alice",
-        settings: { mode: "live", autoActions: { confirmedUsers: 2, regressionRatePct: 50, minRateSamples: 20, mismatchRatePct: 20, quarantineTtlSeconds: 60, quarantineCap: 1000, segmentTraits: [] } },
+    await approveSettings(port, "charge_v2", "alice", {
+      mode: "live",
+      autoActions: {
+        confirmedUsers: 2,
+        regressionRatePct: 50,
+        minRateSamples: 20,
+        mismatchRatePct: 20,
+        quarantineTtlSeconds: 60,
+        quarantineCap: 1000,
+        segmentTraits: [],
       },
     });
     let chargeCount = 0;
@@ -415,10 +479,7 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
     expect(pcRel.settings.mode).toBe("shadow"); // lowered mode live -> shadow when no single segment isolated
 
     // 4. React crash -> ReleaseErrorBoundary reports ui_crash_recovered
-    await httpJson(port, "POST", "/api/parachute/releases/banner_ui/settings", {
-      key: adminKey,
-      body: { approver: "alice", settings: { mode: "live" } },
-    });
+    await approveSettings(port, "banner_ui", "alice", { mode: "live" });
     const tUi0 = performance.now();
     const instance = new ReleaseErrorBoundary({
       flag: "banner_ui",
@@ -443,22 +504,16 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
   });
 
   it("handles async_post_return_error + regressionRatePct rate escalation + expiry cleanup sweep", async () => {
-    await httpJson(port, "POST", "/api/parachute/releases/async_flag/settings", {
-      key: adminKey,
-      body: {
-        approver: "alice",
-        settings: {
-          mode: "live",
-          autoActions: {
-            confirmedUsers: 50,
-            regressionRatePct: 10,
-            minRateSamples: 10,
-            mismatchRatePct: 20,
-            quarantineTtlSeconds: -1, // already expired upon next sweep
-            quarantineCap: 1000,
-            segmentTraits: ["user_type"],
-          },
-        },
+    await approveSettings(port, "async_flag", "alice", {
+      mode: "live",
+      autoActions: {
+        confirmedUsers: 50,
+        regressionRatePct: 10,
+        minRateSamples: 10,
+        mismatchRatePct: 20,
+        quarantineTtlSeconds: -1, // already expired upon next sweep
+        quarantineCap: 1000,
+        segmentTraits: ["user_type"],
       },
     });
 
@@ -505,22 +560,16 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
   });
 
   it("enforces quarantine expiry cleanup and per-flag override cap escalation + droppedEvents warning", async () => {
-    await httpJson(port, "POST", "/api/parachute/releases/cap_flag/settings", {
-      key: adminKey,
-      body: {
-        approver: "alice",
-        settings: {
-          mode: "live",
-          autoActions: {
-            confirmedUsers: 99,
-            regressionRatePct: 99,
-            minRateSamples: 999,
-            mismatchRatePct: 20,
-            quarantineTtlSeconds: 1,
-            quarantineCap: 3,
-            segmentTraits: ["user_type"],
-          },
-        },
+    await approveSettings(port, "cap_flag", "alice", {
+      mode: "live",
+      autoActions: {
+        confirmedUsers: 99,
+        regressionRatePct: 99,
+        minRateSamples: 999,
+        mismatchRatePct: 20,
+        quarantineTtlSeconds: 1,
+        quarantineCap: 3,
+        segmentTraits: ["user_type"],
       },
     });
 
@@ -547,5 +596,109 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
     const rolloutsRes = await httpJson(port, "GET", "/api/rollouts");
     expect(rolloutsRes.status).toBe(200);
     expect(rolloutsRes.body.totalDroppedEvents).toBe(4);
+  });
+
+  it("Gap 1 Trust Boundary: forged browser events from 500 fake identities cause 0 segment/global actions + rate limit + project ownership", async () => {
+    await approveSettings(port, "browser_ui_flag", "alice", {
+      mode: "live",
+      autoActions: {
+        confirmedUsers: 3,
+        regressionRatePct: 5,
+        minRateSamples: 10,
+        mismatchRatePct: 20,
+        quarantineTtlSeconds: 86400,
+        quarantineCap: 1000,
+        segmentTraits: ["user_type"],
+      },
+    });
+
+    // 1. Send 500 forged browser ui_crash_recovered events across 500 distinct fake identities (guest trait)
+    for (let b = 0; b < 5; b++) {
+      const batch = Array.from({ length: 100 }, (_, i) => ({
+        flag: "browser_ui_flag",
+        kind: "ui_crash_recovered",
+        mode: "live",
+        identity: `fake-browser-${b * 100 + i}`,
+        traits: { user_type: "guest" },
+        errorMessage: "forged UI error",
+      }));
+      const bRes = await httpJson(port, "POST", "/api/parachute/ingest", {
+        key: browserKey,
+        body: { events: batch },
+      });
+      expect(bRes.status).toBe(200);
+      expect(bRes.body.trustLevel).toBe("browser");
+    }
+
+    let rel = (await httpJson(port, "GET", "/api/parachute/releases/browser_ui_flag")).body.release;
+    // Quarantined only per-identity; ZERO segment stops and mode STILL live (0 global actions)!
+    expect(rel.quarantines).toHaveLength(500);
+    expect(rel.segmentStops).toHaveLength(0);
+    expect(rel.settings.mode).toBe("live");
+    expect(rel.metrics.browserOnlyEvents).toBe(500);
+
+    // 2. When a corroborating server-side regression hits the SAME flag within 10m -> escalates cleanly!
+    const corrRes = await httpJson(port, "POST", "/api/parachute/ingest", {
+      key: ingestKey,
+      body: {
+        events: [
+          {
+            flag: "browser_ui_flag",
+            kind: "regression_recovered",
+            mode: "live",
+            identity: "srv-guest-1",
+            traits: { user_type: "guest" },
+            errorMessage: "server crash matching flag",
+          },
+        ],
+      },
+    });
+    expect(corrRes.status).toBe(200);
+    rel = (await httpJson(port, "GET", "/api/parachute/releases/browser_ui_flag")).body.release;
+    expect(rel.segmentStops.length + (rel.settings.mode === "shadow" ? 1 : 0)).toBeGreaterThan(0);
+
+    // 3. Per-identity rate limit (30 events/min/identity): 31st event for same identity -> 429
+    const floodOk = await httpJson(port, "POST", "/api/parachute/ingest", {
+      key: browserKey,
+      body: {
+        events: Array.from({ length: 30 }, () => ({
+          flag: "browser_ui_flag",
+          kind: "execution",
+          identity: "flood-user-1",
+        })),
+      },
+    });
+    expect(floodOk.status).toBe(200);
+    const floodBlocked = await httpJson(port, "POST", "/api/parachute/ingest", {
+      key: browserKey,
+      body: {
+        events: [{ flag: "browser_ui_flag", kind: "execution", identity: "flood-user-1" }],
+      },
+    });
+    expect(floodBlocked.status).toBe(429);
+    expect(floodBlocked.body.rateLimited).toBe(true);
+
+    // 4. Project ownership & allowedFlags isolation -> 403 Forbidden
+    const proj2KeyRes = await httpJson(port, "POST", "/api/parachute/keys", {
+      key: adminKey,
+      body: { name: "other-project", scope: "ingest", projectId: 2 },
+    });
+    expect(proj2KeyRes.status).toBe(201);
+    const crossProj = await httpJson(port, "POST", "/api/parachute/ingest", {
+      key: proj2KeyRes.body.secret,
+      body: { events: [{ flag: "browser_ui_flag", kind: "execution", identity: "u1" }] },
+    });
+    expect(crossProj.status).toBe(403);
+
+    const restrictedKeyRes = await httpJson(port, "POST", "/api/parachute/keys", {
+      key: adminKey,
+      body: { name: "single-flag", scope: "ingest", projectId: 1, allowedFlags: ["only_this_flag"] },
+    });
+    expect(restrictedKeyRes.status).toBe(201);
+    const wrongFlag = await httpJson(port, "POST", "/api/parachute/ingest", {
+      key: restrictedKeyRes.body.secret,
+      body: { events: [{ flag: "browser_ui_flag", kind: "execution", identity: "u1" }] },
+    });
+    expect(wrongFlag.status).toBe(403);
   });
 });

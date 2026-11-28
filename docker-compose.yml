@@ -86,6 +86,9 @@ services:
       - FLAG_NAME=${FLAG_NAME:-new_checkout}
       - OUTAGE_MODE=${OUTAGE_MODE:-false}
       - PLANTED_BUG=${PLANTED_BUG:-false}
+      - PARACHUTE_INGEST_URL=${PARACHUTE_INGEST_URL:-http://nightwatch-core:4000/api/parachute/ingest}
+      - PARACHUTE_INGEST_KEY=${PARACHUTE_INGEST_KEY:-}
+      - PARACHUTE_BROWSER_KEY=${PARACHUTE_BROWSER_KEY:-}
     volumes:
       - ./.nightwatch-data:/data:ro
     depends_on:
@@ -98,6 +101,8 @@ services:
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    ports:
+      - "4000:4000"
     expose:
       - "4000"
     volumes:

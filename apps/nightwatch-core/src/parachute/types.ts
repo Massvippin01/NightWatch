@@ -1,14 +1,29 @@
-export type ParachuteKeyScope = "ingest" | "agent" | "admin";
+export type ParachuteKeyScope = "browser" | "ingest" | "agent" | "admin";
 export type ParachuteMode = "off" | "shadow" | "live" | "released";
+export type IngestTrustLevel = "browser" | "server";
 
 export interface ParachuteApiKeyRecord {
   id: string;
   name: string;
   scope: ParachuteKeyScope;
+  projectId: number;
+  allowedFlags?: string[];
   keyHash: string;
   prefix: string;
   createdAt: string;
   revokedAt?: string;
+}
+
+export interface ConfirmationTokenRecord {
+  token: string;
+  flag: string;
+  approver: string;
+  actionType: string;
+  targetMode?: ParachuteMode;
+  summary: string;
+  createdAt: string;
+  expiresAt: string;
+  consumedAt?: string;
 }
 
 export interface AutoActionConfig {
@@ -56,9 +71,19 @@ export interface QuarantineRecord {
   identityId?: number;
   featureStateId?: number;
   reason: string;
+  source?: IngestTrustLevel;
   traits?: Record<string, string | number | boolean>;
   createdAt: string;
   expiresAt: string;
+}
+
+export interface PendingBrowserEvent {
+  identity: string;
+  reason: string;
+  errorMessage?: string;
+  location?: string;
+  traits?: Record<string, string | number | boolean>;
+  timestamp: string;
 }
 
 export interface SegmentStopRecord {
@@ -111,9 +136,11 @@ export interface ReleaseMetricsSummary {
   quarantined: number;
   mismatchRate: number;
   droppedEvents: number;
+  rateLimitedEvents: number;
   bothFailedCount: number;
   postCommitCount: number;
   asyncPostReturnCount: number;
+  browserOnlyEvents: number;
   nextExecutions: number;
 }
 
@@ -146,6 +173,7 @@ export interface FailureFingerprintRecord {
 
 export interface ReleaseRecord {
   flag: string;
+  projectId: number;
   featureId?: number;
   mvOptionId?: number;
   experimentId?: number;
@@ -162,15 +190,19 @@ export interface ReleaseRecord {
     bothFailedCount: number;
     postCommitCount: number;
     asyncPostReturnCount: number;
+    browserOnlyEvents: number;
     shadowMatches: number;
     shadowMismatches: number;
     shadowErrors: number;
     droppedEvents: number;
+    rateLimitedEvents: number;
   };
   confirmedUserIds: string[];
   harmedUserIds: string[];
   savedUserIds: string[];
   postCommitUserIds: string[];
+  lastServerRegressionAt?: string;
+  pendingBrowserEvents: PendingBrowserEvent[];
   quarantines: QuarantineRecord[];
   segmentStops: SegmentStopRecord[];
   mismatchGroups: Record<string, MismatchGroup>;
@@ -183,6 +215,7 @@ export interface ReleaseRecord {
 
 export interface ParachuteDbState {
   apiKeys: ParachuteApiKeyRecord[];
+  confirmations: ConfirmationTokenRecord[];
   releases: Record<string, ReleaseRecord>;
   updatedAt: string;
 }

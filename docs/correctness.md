@@ -1,6 +1,6 @@
 # Parachute Correctness Matrix (`docs/correctness.md`)
 
-> Verified against [docs/SPEC.md](./SPEC.md) · **148/148** automated tests green (`@parachute-dev/sdk`: `37/37`, `sdk-python`: `6/6`, `@parachute-dev/core`: `98/98`, `@parachute-dev/ai`: `5/5`, `@parachute-dev/stats`: `2/2`).
+> Verified against [docs/SPEC.md](./SPEC.md) · **149/149** automated tests green (`@parachute-dev/sdk`: `37/37`, `sdk-python`: `6/6`, `@parachute-dev/core`: `99/99`, `@parachute-dev/ai`: `5/5`, `@parachute-dev/stats`: `2/2`).
 
 ---
 
@@ -80,3 +80,30 @@
 - **Phase P2 Scoped Auth (`G5`), Escalation & Planted-Bug E2E (`apps/nightwatch-core/src/parachute/brain.test.ts`)**:
   - Per-project keys (`ingest`, `agent`, `admin`): `agent` keys strictly enforced server-side to risk-lowering actions only (`403 G5 violation` on promote/raise/unquarantine/loosen); `both_failed` counts `0` (**G6**).
   - `guest-crash`: **`0` harmed**, `guest-1` quarantined & 3rd distinct guest isolated `user_type=guest` only (`30.1 ms`); `wrong-price`: **`0` harmed** in shadow with `5` redacted diffs & trait groups (`40.0 ms`); `slow`: **`0` harmed** (`54.0 ms`); `post-commit`: `0` double-charges, mode lowered `live -> shadow`, **`2` harmed** (`12.3 ms`); `react-crash`: **`0` harmed** (`18.3 ms`); `both-failed`: **`0` harmed** (`48.9 ms`).
+
+---
+
+## 6. P2.1 Trust Boundaries, Human Confirmation Flow & Live Docker Compose E2E
+
+- **Ingest Trust Boundary (`browser` scope, rate limiting, project ownership)**:
+  - `browser` keys can only quarantine that single identity (`0` segment/global escalation across **500 forged fake browser identities** in [brain.test.ts](file:///C:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/brain.test.ts)), unless corroborated by a server-side failure on the same flag within `10 minutes`.
+  - Per-identity (`30 events/min/identity` → `429`) and per-key (`2,000 events/min/key`) rate limiting plus `projectId` / `allowedFlags` flag-ownership checks (`403`) enforced on `/api/parachute/ingest`.
+- **Human Confirmation Boundary (`admin` key alone → `403`)**:
+  - Raising risk (setting/promoting mode, loosening safety thresholds, unquarantine, or risk-raising undo) is rejected `403` for **any** API key alone — including `admin`. Requires the two-step Dashboard `Approve` flow (`/confirmations` previewing "what changes, for whom" + one-time `confirmationToken`, tested both in `brain.test.ts` and against live Docker containers).
+
+### Live Docker Compose Results Table (Flagsmith + Postgres + Demo Shop + Dashboard + Core)
+
+| Scenario | Unit / In-Memory Outcome | Live Docker HTTP E2E Outcome | Users Harmed (Live) | Live Time |
+|---|---|---|---:|---:|
+| **`guest crash`** (`pricing_v2`) | Guest #1 quarantined, #3 → stopped `user_type=guest` only | `live-auth-1` → `next`; `guest-1..3` → `current` (`200`), 3 identity overrides + `parachute_stop_pricing_v2_user_type_guest` segment stop + Feature Health `unhealthy` visible in Flagsmith UI; unseen `guest-4` → `current` | **0** | **3,031 ms** |
+| **`wrong price`** (`pricing_v2` shadow) | Shadow `current()` (`$116.99`), `5` diffs captured | `POST /api/checkout` returned `116.99` (`current`, `200`), `1` mismatch group captured (`mismatchRate: 1`) | **0** | **182 ms** |
+| **`slow`** (`slow_live_flag`) | `AbortSignal` triggers `current()` fallback | `POST /api/checkout` aborted `next` at `250ms` timeout, returned `current` (`200`) | **0** | **938 ms** |
+| **`post-commit`** (`checkout_commit`) | `commit()` ran once; rethrew; quarantined | `POST /api/checkout` returned `500` with **`chargesCount: 1`** (single charge), quarantined `live-pc-1` | **1** | **1,430 ms** |
+| **`React crash`** (`checkout_ui_banner`) | `<ReleaseErrorBoundary>` rendered `<Current />` | `GET /checkout` returned `200` rendering `<OldExpressBanner />`; `/api/client-error` (`browser` key) quarantined `live-rc-user-1` with **`0`** segment/global escalations | **0** | **1,383 ms** |
+| **`both failed`** (**G6**, `both_fail_flag`) | Rethrew caller error; `0` regressions counted | `POST /api/checkout` returned `500`, `bothFailedCount: 1`, `usersSaved: 0`, `quarantined: 0` | **0** | **23 ms** |
+
+- **Captured Live UI Screenshots**:
+  - [flagsmith-health-ui.png](./flagsmith-health-ui.png) — Flagsmith `pricing_v2` Health tab showing `Unhealthy Events` (`Parachute Escalation`: `"Only guest users affected: 100% vs 0% (User_type=guest)"`)
+  - [flagsmith-quarantine-ui.png](./flagsmith-quarantine-ui.png) — Flagsmith `Segment Overrides` (`parachute_stop_pricing_v2_user_type_guest`)
+  - [flagsmith-identity-overrides.png](./flagsmith-identity-overrides.png) — Flagsmith `Identity Overrides` (`live-guest-1`, `live-guest-2`, `live-guest-3` quarantined)
+  - [parachute-dashboard-approve.png](./parachute-dashboard-approve.png) — Parachute Dashboard Overview showing the `Parachute Release Protection & Human Approve Flow` card

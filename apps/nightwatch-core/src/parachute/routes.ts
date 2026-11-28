@@ -1,5 +1,12 @@
 import type * as http from "node:http";
-import { ParachuteAuthError, extractParachuteKey, requireScopedKey } from "./auth.js";
+import { isLocalhostRequest } from "../wizard.js";
+import {
+  IngestRateLimiter,
+  ParachuteAuthError,
+  assertKeyOwnsFlag,
+  extractParachuteKey,
+  requireScopedKey,
+} from "./auth.js";
 import {
   buildReleaseApiView,
   cleanupExpiredQuarantines,
@@ -13,11 +20,16 @@ import {
   type FlagsmithSyncAdapter,
 } from "./flagsmith_sync.js";
 import {
+  buildWhatChangesSummary,
   createApiKeyRecord,
+  createConfirmationToken,
+  ensureReleaseRecord,
   loadParachuteDb,
   saveParachuteDb,
 } from "./store.js";
-import type { ParachuteKeyScope } from "./types.js";
+import type { ParachuteKeyScope, ParachuteMode } from "./types.js";
+
+const sharedRateLimiter = new IngestRateLimiter();
 
 function readJsonBodyLimited(req: http.IncomingMessage, maxBytes = 1_048_576): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -51,8 +63,9 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
 }
 
 /**
- * Handles all /api/parachute/* requests with per-project scoped keys and G5 enforcement.
- * Returns true if the URL matched /api/parachute/*, false otherwise.
+ * Handles all /api/parachute/* requests with:
+ * - Scoped keys (browser, ingest, agent, admin) + per-project flag ownership + per-key/identity rate limits
+ * - Human Dashboard 'Approve' confirmation flow for risk-raising changes (never any API key alone)
  */
 export async function handleParachuteRoutes(
   req: http.IncomingMessage,
@@ -69,7 +82,6 @@ export async function handleParachuteRoutes(
     const db = loadParachuteDb();
     const rawKey = extractParachuteKey(req);
 
-    // 1. Read endpoints (allow unauthenticated GET for local dashboard polling or any valid key)
     if (method === "GET" && urlPath === "/api/parachute/health") {
       sendJson(res, 200, { ok: true, releases: Object.keys(db.releases).length });
       return true;
@@ -99,6 +111,8 @@ export async function handleParachuteRoutes(
         id: k.id,
         name: k.name,
         scope: k.scope,
+        projectId: k.projectId,
+        allowedFlags: k.allowedFlags,
         prefix: k.prefix,
         createdAt: k.createdAt,
         revokedAt: k.revokedAt,
@@ -107,7 +121,6 @@ export async function handleParachuteRoutes(
       return true;
     }
 
-    // 2. Write endpoints
     if (method !== "POST") {
       sendJson(res, 405, { error: "Method Not Allowed" });
       return true;
@@ -118,17 +131,24 @@ export async function handleParachuteRoutes(
     if (urlPath === "/api/parachute/keys") {
       requireScopedKey(db, rawKey, ["admin"]);
       const scope = body?.scope as ParachuteKeyScope;
-      if (scope !== "ingest" && scope !== "agent" && scope !== "admin") {
-        sendJson(res, 400, { error: "Invalid key scope (expected 'ingest', 'agent', or 'admin')." });
+      if (scope !== "browser" && scope !== "ingest" && scope !== "agent" && scope !== "admin") {
+        sendJson(res, 400, {
+          error: "Invalid key scope (expected 'browser', 'ingest', 'agent', or 'admin').",
+        });
         return true;
       }
-      const created = createApiKeyRecord(db, String(body?.name || scope), scope);
+      const created = createApiKeyRecord(db, String(body?.name || scope), scope, {
+        projectId: typeof body?.projectId === "number" ? body.projectId : 1,
+        allowedFlags: Array.isArray(body?.allowedFlags) ? body.allowedFlags.map(String) : undefined,
+      });
       saveParachuteDb(db);
       sendJson(res, 201, {
         key: {
           id: created.record.id,
           name: created.record.name,
           scope: created.record.scope,
+          projectId: created.record.projectId,
+          allowedFlags: created.record.allowedFlags,
           prefix: created.record.prefix,
           createdAt: created.record.createdAt,
         },
@@ -138,10 +158,48 @@ export async function handleParachuteRoutes(
     }
 
     if (urlPath === "/api/parachute/ingest") {
-      requireScopedKey(db, rawKey, ["ingest", "admin"]);
-      const result = await processIngestEvents(db, syncAdapter, body);
+      const keyRecord = requireScopedKey(db, rawKey, ["browser", "ingest", "admin"]);
+      const events = Array.isArray(body?.events) ? body.events : [];
+
+      // Enforce per-project / allowedFlags ownership + count per-identity batches for rate limit
+      const identityCountsByFlag = new Map<string, Map<string, number>>();
+      for (const ev of events) {
+        if (!ev || !ev.flag) continue;
+        const flagName = String(ev.flag);
+        const existingRel = db.releases[flagName];
+        assertKeyOwnsFlag(keyRecord, flagName, existingRel?.projectId);
+
+        let idMap = identityCountsByFlag.get(flagName);
+        if (!idMap) {
+          idMap = new Map<string, number>();
+          identityCountsByFlag.set(flagName, idMap);
+        }
+        const id = String(ev.identity || "anonymous");
+        idMap.set(id, (idMap.get(id) ?? 0) + 1);
+      }
+
+      for (const [flagName, idMap] of identityCountsByFlag.entries()) {
+        const rateRes = sharedRateLimiter.checkAndConsume({
+          keyId: keyRecord.id,
+          flag: flagName,
+          identityCounts: idMap,
+        });
+        if (!rateRes.allowed) {
+          const rel = ensureReleaseRecord(db, flagName, keyRecord.projectId);
+          rel.metrics.rateLimitedEvents = (rel.metrics.rateLimitedEvents ?? 0) + events.length;
+          saveParachuteDb(db);
+          sendJson(res, 429, { error: rateRes.reason, rateLimited: true });
+          return true;
+        }
+      }
+
+      const trustLevel = keyRecord.scope === "browser" ? "browser" : "server";
+      const result = await processIngestEvents(db, syncAdapter, body, {
+        trustLevel,
+        projectId: keyRecord.projectId,
+      });
       saveParachuteDb(db);
-      sendJson(res, 200, { ok: true, ...result });
+      sendJson(res, 200, { ok: true, trustLevel, ...result });
       return true;
     }
 
@@ -159,15 +217,65 @@ export async function handleParachuteRoutes(
 
     if (urlPath.startsWith("/api/parachute/releases/")) {
       const rest = urlPath.slice("/api/parachute/releases/".length);
+
+      // Dashboard 'Approve' step 1: preview 'what changes, for whom' + mint one-time confirmationToken
+      if (rest.endsWith("/confirmations")) {
+        const flag = decodeURIComponent(rest.slice(0, -"/confirmations".length));
+        const approver = typeof body?.approver === "string" ? body.approver.trim() : "";
+        if (!approver) {
+          sendJson(res, 400, { error: "Human 'approver' name is required to prepare confirmation." });
+          return true;
+        }
+        const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["admin", "agent"]) : null;
+        if (!keyRecord && !isLocalhostRequest(req)) {
+          sendJson(res, 403, { error: "Dashboard Approve confirmation is only reachable from localhost." });
+          return true;
+        }
+        if (keyRecord?.scope === "agent") {
+          sendJson(res, 403, { error: "G5 violation: agent keys cannot mint human approval confirmations." });
+          return true;
+        }
+        const rel = ensureReleaseRecord(db, flag, keyRecord?.projectId ?? 1);
+        const actionType = String(body?.action || "settings_patch");
+        const targetMode = (body?.targetMode ?? body?.settings?.mode) as ParachuteMode | undefined;
+        const preview = buildWhatChangesSummary({
+          rel,
+          targetMode,
+          actionType,
+          nextShadowSample: body?.settings?.shadowSample,
+        });
+        const conf = createConfirmationToken(db, {
+          flag,
+          approver,
+          actionType,
+          targetMode: preview.toMode,
+          summary: preview.summary,
+        });
+        saveParachuteDb(db);
+        sendJson(res, 201, {
+          confirmationToken: conf.token,
+          approver: conf.approver,
+          expiresAt: conf.expiresAt,
+          ...preview,
+        });
+        return true;
+      }
+
       if (rest.endsWith("/settings/undo")) {
         const flag = decodeURIComponent(rest.slice(0, -"/settings/undo".length));
-        const keyRecord = requireScopedKey(db, rawKey, ["admin"]);
+        const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["admin"]) : null;
+        if (!keyRecord && !isLocalhostRequest(req)) {
+          sendJson(res, 401, { error: "Missing API key or localhost human session." });
+          return true;
+        }
         const reverted = await undoReleaseSettings({
           db,
           sync: syncAdapter,
           flag,
           keyRecord,
           approver: typeof body?.approver === "string" ? body.approver : undefined,
+          confirmationToken:
+            typeof body?.confirmationToken === "string" ? body.confirmationToken : undefined,
         });
         saveParachuteDb(db);
         if (!reverted) {
@@ -177,9 +285,17 @@ export async function handleParachuteRoutes(
         sendJson(res, 200, { ok: true, settings: reverted });
         return true;
       }
+
       if (rest.endsWith("/settings")) {
         const flag = decodeURIComponent(rest.slice(0, -"/settings".length));
-        const keyRecord = requireScopedKey(db, rawKey, ["agent", "admin"]);
+        const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["agent", "admin"]) : null;
+        if (!keyRecord && !isLocalhostRequest(req)) {
+          sendJson(res, 401, { error: "Missing API key or localhost human session." });
+          return true;
+        }
+        if (keyRecord) {
+          assertKeyOwnsFlag(keyRecord, flag, db.releases[flag]?.projectId);
+        }
         const settings = await updateReleaseSettings({
           db,
           sync: syncAdapter,
@@ -187,14 +303,24 @@ export async function handleParachuteRoutes(
           patch: body?.settings ?? body ?? {},
           keyRecord,
           approver: typeof body?.approver === "string" ? body.approver : undefined,
+          confirmationToken:
+            typeof body?.confirmationToken === "string" ? body.confirmationToken : undefined,
         });
         saveParachuteDb(db);
         sendJson(res, 200, { ok: true, settings });
         return true;
       }
+
       if (rest.endsWith("/actions")) {
         const flag = decodeURIComponent(rest.slice(0, -"/actions".length));
-        const keyRecord = requireScopedKey(db, rawKey, ["agent", "admin"]);
+        const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["agent", "admin"]) : null;
+        if (!keyRecord && !isLocalhostRequest(req)) {
+          sendJson(res, 401, { error: "Missing API key or localhost human session." });
+          return true;
+        }
+        if (keyRecord) {
+          assertKeyOwnsFlag(keyRecord, flag, db.releases[flag]?.projectId);
+        }
         const action = String(body?.action || "");
         const allowed = new Set([
           "lower_mode",
@@ -215,6 +341,8 @@ export async function handleParachuteRoutes(
           action: action as any,
           keyRecord,
           approver: typeof body?.approver === "string" ? body.approver : undefined,
+          confirmationToken:
+            typeof body?.confirmationToken === "string" ? body.confirmationToken : undefined,
           reason: typeof body?.reason === "string" ? body.reason : undefined,
           identity: typeof body?.identity === "string" ? body.identity : undefined,
           trait: typeof body?.trait === "string" ? body.trait : undefined,

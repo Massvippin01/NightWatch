@@ -39,5 +39,19 @@ export async function POST(req: NextRequest) {
     },
   });
 
+  // Forward browser telemetry events using the low-trust 'browser' key scope
+  const ingestUrl = (process.env.PARACHUTE_INGEST_URL || "").trim();
+  const browserKey = (process.env.PARACHUTE_BROWSER_KEY || process.env.PARACHUTE_INGEST_KEY || "").trim();
+  if (ingestUrl && browserKey && payload.parachuteEvent) {
+    await fetch(ingestUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-parachute-key": browserKey,
+      },
+      body: JSON.stringify({ events: [payload.parachuteEvent] }),
+    }).catch(() => {});
+  }
+
   return NextResponse.json({ recorded: true, source: "browser" });
 }

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { getStateFilePath } from "../state.js";
 import type {
+  ConfirmationTokenRecord,
   IncomingParachuteEvent,
   MismatchGroup,
   ParachuteApiKeyRecord,
@@ -55,21 +56,22 @@ export function createDefaultSettings(mode: ParachuteMode = "off"): ParachuteSet
 
 export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState {
   if (!fs.existsSync(dbPath)) {
-    return { apiKeys: [], releases: {}, updatedAt: new Date().toISOString() };
+    return { apiKeys: [], confirmations: [], releases: {}, updatedAt: new Date().toISOString() };
   }
   try {
     const raw = fs.readFileSync(dbPath, "utf8");
     if (!raw.trim()) {
-      return { apiKeys: [], releases: {}, updatedAt: new Date().toISOString() };
+      return { apiKeys: [], confirmations: [], releases: {}, updatedAt: new Date().toISOString() };
     }
     const parsed = JSON.parse(raw) as Partial<ParachuteDbState>;
     return {
       apiKeys: Array.isArray(parsed.apiKeys) ? parsed.apiKeys : [],
+      confirmations: Array.isArray(parsed.confirmations) ? parsed.confirmations : [],
       releases: parsed.releases && typeof parsed.releases === "object" ? parsed.releases : {},
       updatedAt: parsed.updatedAt || new Date().toISOString(),
     };
   } catch {
-    return { apiKeys: [], releases: {}, updatedAt: new Date().toISOString() };
+    return { apiKeys: [], confirmations: [], releases: {}, updatedAt: new Date().toISOString() };
   }
 }
 
@@ -89,7 +91,8 @@ export function hashApiKey(rawKey: string): string {
 export function createApiKeyRecord(
   db: ParachuteDbState,
   name: string,
-  scope: ParachuteKeyScope
+  scope: ParachuteKeyScope,
+  opts: { projectId?: number; allowedFlags?: string[] } = {}
 ): { record: ParachuteApiKeyRecord; rawKey: string } {
   const randomPart = crypto.randomBytes(18).toString("hex");
   const rawKey = `pk_${scope}_${randomPart}`;
@@ -97,8 +100,10 @@ export function createApiKeyRecord(
     id: crypto.randomUUID(),
     name: name.trim() || `${scope}-key`,
     scope,
+    projectId: opts.projectId ?? 1,
+    ...(opts.allowedFlags && opts.allowedFlags.length > 0 ? { allowedFlags: opts.allowedFlags } : {}),
     keyHash: hashApiKey(rawKey),
-    prefix: rawKey.slice(0, 14),
+    prefix: rawKey.slice(0, 15),
     createdAt: new Date().toISOString(),
   };
   db.apiKeys.push(record);
@@ -117,10 +122,11 @@ export function authenticateApiKey(
   return match ?? null;
 }
 
-export function ensureReleaseRecord(db: ParachuteDbState, flag: string): ReleaseRecord {
+export function ensureReleaseRecord(db: ParachuteDbState, flag: string, projectId = 1): ReleaseRecord {
   if (!db.releases[flag]) {
     db.releases[flag] = {
       flag,
+      projectId,
       settings: createDefaultSettings("off"),
       settingsHistory: [],
       healthStatus: "healthy",
@@ -133,15 +139,18 @@ export function ensureReleaseRecord(db: ParachuteDbState, flag: string): Release
         bothFailedCount: 0,
         postCommitCount: 0,
         asyncPostReturnCount: 0,
+        browserOnlyEvents: 0,
         shadowMatches: 0,
         shadowMismatches: 0,
         shadowErrors: 0,
         droppedEvents: 0,
+        rateLimitedEvents: 0,
       },
       confirmedUserIds: [],
       harmedUserIds: [],
       savedUserIds: [],
       postCommitUserIds: [],
+      pendingBrowserEvents: [],
       quarantines: [],
       segmentStops: [],
       mismatchGroups: {},
@@ -157,6 +166,109 @@ export function ensureReleaseRecord(db: ParachuteDbState, flag: string): Release
 
 export function getActiveQuarantines(rel: ReleaseRecord, nowMs = Date.now()): QuarantineRecord[] {
   return rel.quarantines.filter((q) => new Date(q.expiresAt).getTime() > nowMs);
+}
+
+export function buildWhatChangesSummary(params: {
+  rel: ReleaseRecord;
+  targetMode?: ParachuteMode;
+  actionType: string;
+  nextShadowSample?: number;
+}): {
+  summary: string;
+  fromMode: ParachuteMode;
+  toMode: ParachuteMode;
+  activeQuarantinesCount: number;
+  activeSegmentStopsCount: number;
+  audienceImpact: string;
+} {
+  const { rel, targetMode, actionType, nextShadowSample } = params;
+  const fromMode = rel.settings.mode;
+  const toMode = targetMode ?? fromMode;
+  const activeQ = getActiveQuarantines(rel).length;
+  const activeSegStops = rel.segmentStops.filter((s) => s.active).length;
+
+  let audienceImpact = "All traffic evaluating this flag";
+  if (toMode === "shadow") {
+    const pct = Math.round((nextShadowSample ?? rel.settings.shadowSample) * 100);
+    audienceImpact = `All users still receive current() cleanly; ${pct}% sampled in background shadow.`;
+  } else if (toMode === "live") {
+    audienceImpact =
+      activeSegStops > 0
+        ? `Users run next() with Parachute protection (except ${activeSegStops} stopped segment(s) & ${activeQ} quarantined user(s)).`
+        : `Users run next() with Parachute protection (${activeQ} quarantined user(s) stay on current()).`;
+  } else if (toMode === "released") {
+    audienceImpact = `Users run next() until code cleanup; clears ${activeQ} active user quarantine(s).`;
+  } else if (actionType === "unquarantine") {
+    audienceImpact = `Restores next() execution for the selected identity.`;
+  }
+
+  const summary =
+    fromMode !== toMode
+      ? `Change '${rel.flag}' mode: ${fromMode} -> ${toMode}. ${audienceImpact}`
+      : `Update '${rel.flag}' (${actionType}). ${audienceImpact}`;
+
+  return {
+    summary,
+    fromMode,
+    toMode,
+    activeQuarantinesCount: activeQ,
+    activeSegmentStopsCount: activeSegStops,
+    audienceImpact,
+  };
+}
+
+export function createConfirmationToken(
+  db: ParachuteDbState,
+  params: {
+    flag: string;
+    approver: string;
+    actionType: string;
+    targetMode?: ParachuteMode;
+    summary: string;
+    ttlSeconds?: number;
+  }
+): ConfirmationTokenRecord {
+  const nowMs = Date.now();
+  // Prune old expired/consumed confirmations to keep DB compact
+  db.confirmations = db.confirmations
+    .filter((c) => !c.consumedAt && new Date(c.expiresAt).getTime() > nowMs)
+    .slice(-100);
+
+  const rec: ConfirmationTokenRecord = {
+    token: `pconf_${crypto.randomBytes(20).toString("hex")}`,
+    flag: params.flag,
+    approver: params.approver.trim(),
+    actionType: params.actionType,
+    ...(params.targetMode ? { targetMode: params.targetMode } : {}),
+    summary: params.summary,
+    createdAt: new Date(nowMs).toISOString(),
+    expiresAt: new Date(nowMs + (params.ttlSeconds ?? 300) * 1000).toISOString(),
+  };
+  db.confirmations.push(rec);
+  return rec;
+}
+
+export function consumeConfirmationToken(
+  db: ParachuteDbState,
+  params: { token: string; flag: string; approver?: string; targetMode?: ParachuteMode }
+): ConfirmationTokenRecord | null {
+  const nowMs = Date.now();
+  const rec = db.confirmations.find(
+    (c) =>
+      c.token === params.token &&
+      !c.consumedAt &&
+      c.flag === params.flag &&
+      new Date(c.expiresAt).getTime() > nowMs
+  );
+  if (!rec) return null;
+  if (params.approver && params.approver.trim().toLowerCase() !== rec.approver.toLowerCase()) {
+    return null;
+  }
+  if (params.targetMode && rec.targetMode && rec.targetMode !== params.targetMode) {
+    return null;
+  }
+  rec.consumedAt = new Date(nowMs).toISOString();
+  return rec;
 }
 
 export function pushSettingsVersion(
@@ -295,9 +407,11 @@ export function computeReleaseMetrics(rel: ReleaseRecord, nowMs = Date.now()): R
     quarantined: activeQuarantines.length,
     mismatchRate: shadow.mismatchRate,
     droppedEvents: rel.metrics.droppedEvents,
+    rateLimitedEvents: rel.metrics.rateLimitedEvents ?? 0,
     bothFailedCount: rel.metrics.bothFailedCount,
     postCommitCount: rel.metrics.postCommitCount,
     asyncPostReturnCount: rel.metrics.asyncPostReturnCount,
+    browserOnlyEvents: rel.metrics.browserOnlyEvents ?? 0,
     nextExecutions: rel.metrics.nextExecutions,
   };
 }

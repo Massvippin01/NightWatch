@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Release } from "@parachute-dev/sdk/react";
 import type { ParachuteMode } from "@parachute-dev/sdk";
 
@@ -24,9 +24,16 @@ function OldExpressBanner() {
 }
 
 function NewExpressBanner({ shouldCrash }: { shouldCrash: boolean }) {
-  if (shouldCrash) {
-    // Planted React render crash bug (caught by Parachute <Release> ErrorBoundary)
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
+  if (shouldCrash && hydrated) {
+    // Planted React client-render crash bug (caught by Parachute <Release> ErrorBoundary)
     throw new Error("React UI crash: NewExpressBanner failed on missing promo props");
+  }
+  if (shouldCrash) {
+    return <OldExpressBanner />;
   }
   return (
     <div
@@ -62,6 +69,15 @@ export function ExpressBanner({
       identity={identity}
       current={<OldExpressBanner />}
       next={<NewExpressBanner shouldCrash={reactCrash} />}
+      onEvent={(ev) => {
+        if (typeof window !== "undefined") {
+          void fetch("/api/client-error", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ userId: ev.identity, parachuteEvent: ev }),
+          }).catch(() => {});
+        }
+      }}
     />
   );
 }

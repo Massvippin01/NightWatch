@@ -16,7 +16,11 @@ export function getDemoParachute(): { client: ParachuteClient; recentEvents: Par
     globalForParachute.__parachuteClient = new ParachuteClient({
       ingestUrl: process.env.PARACHUTE_INGEST_URL || undefined,
       apiKey: process.env.PARACHUTE_INGEST_KEY || undefined,
+      localEvaluation: true,
       flagsmith: {
+        enableLocalEvaluation: true,
+        getEnvironmentFlags: () => fs.getEnvironmentFlags(),
+        getIdentityFlags: (id, traits) => fs.getIdentityFlags(id, traits as any),
         trackEvent: (eventName, opts) => fs.trackEvent(eventName, opts as any),
       },
       onEvent: (ev) => {
@@ -51,33 +55,50 @@ export async function quoteDemoCheckoutPrice(params: {
   scenario: string;
   mode: ParachuteMode;
   timeoutMs?: number;
+  flagName?: string;
+  useFlagsmithConfig?: boolean;
 }): Promise<{ quote: PricingQuote; events: ParachuteEvent[] }> {
   const { client, recentEvents } = getDemoParachute();
   const captured: ParachuteEvent[] = [];
   const startLen = recentEvents.length;
+  const flag = params.flagName || "pricing_v2";
 
-  client.configStore.setStaticConfig("pricing_v2", {
-    mode: params.mode,
-    shadowSample: 1.0,
-    calibrationSample: 0,
-    shadowKind: "refactor",
-    timeoutMs: params.timeoutMs ?? 250,
-    validators: { requiredFields: ["total"], nonNegativeFields: ["total"] },
-  });
+  if (!params.useFlagsmithConfig) {
+    client.configStore.setStaticConfig(flag, {
+      mode: params.mode,
+      shadowSample: 1.0,
+      calibrationSample: 0,
+      shadowKind: "refactor",
+      timeoutMs: params.timeoutMs ?? 250,
+      validators: { requiredFields: ["total"], nonNegativeFields: ["total"] },
+    });
+  } else {
+    // Ensure no lingering static override blocks live Flagsmith local-eval overrides
+    delete (client.configStore as any).staticConfigs?.[flag];
+  }
 
   const basePrice = 129.99;
   const hasCoupon = params.coupon === "LOYALTY10";
+  const isBothFailed = params.scenario === "both-failed";
   const quote = await client.release<PricingQuote>(
-    "pricing_v2",
+    flag,
     {
       sideEffects: "none",
-      current: () => ({
-        total: hasCoupon ? 116.99 : basePrice,
-        discount: hasCoupon ? 13.0 : 0,
-        couponCode: hasCoupon ? "LOYALTY10" : null,
-        source: "current",
-      }),
+      current: () => {
+        if (isBothFailed) {
+          throw new Error("Invalid cart payload (both_failed)");
+        }
+        return {
+          total: hasCoupon ? 116.99 : basePrice,
+          discount: hasCoupon ? 13.0 : 0,
+          couponCode: hasCoupon ? "LOYALTY10" : null,
+          source: "current",
+        };
+      },
       next: async (ctx) => {
+        if (isBothFailed) {
+          throw new Error("Invalid cart payload in next (both_failed)");
+        }
         // Planted bug 1: Guest-only crash
         if ((params.scenario === "guest-crash" || process.env.PLANTED_BUG === "true") && params.isGuest) {
           const discountCfg: any = undefined;

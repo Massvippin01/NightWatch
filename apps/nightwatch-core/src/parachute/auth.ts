@@ -1,5 +1,5 @@
 import type * as http from "node:http";
-import { MODE_RISK_RANK, authenticateApiKey } from "./store.js";
+import { MODE_RISK_RANK, authenticateApiKey, consumeConfirmationToken } from "./store.js";
 import type {
   ParachuteApiKeyRecord,
   ParachuteDbState,
@@ -47,6 +47,102 @@ export function requireScopedKey(
     );
   }
   return rec;
+}
+
+export function assertKeyOwnsFlag(
+  keyRecord: ParachuteApiKeyRecord,
+  flag: string,
+  releaseProjectId?: number
+): void {
+  if (keyRecord.allowedFlags && keyRecord.allowedFlags.length > 0 && !keyRecord.allowedFlags.includes(flag)) {
+    throw new ParachuteAuthError(
+      403,
+      `Forbidden: API key '${keyRecord.name}' is not authorized for flag '${flag}'.`
+    );
+  }
+  if (releaseProjectId !== undefined && keyRecord.projectId !== releaseProjectId) {
+    throw new ParachuteAuthError(
+      403,
+      `Forbidden: API key belongs to project #${keyRecord.projectId}, cannot ingest/modify flag '${flag}' owned by project #${releaseProjectId}.`
+    );
+  }
+}
+
+interface RateBucket {
+  windowStartMs: number;
+  count: number;
+}
+
+export class IngestRateLimiter {
+  private readonly keyBuckets = new Map<string, RateBucket>();
+  private readonly identityBuckets = new Map<string, RateBucket>();
+  private readonly windowMs = 60_000;
+
+  checkAndConsume(params: {
+    keyId: string;
+    flag: string;
+    identityCounts: Map<string, number>;
+    maxPerKeyPerMin?: number;
+    maxPerIdentityPerMin?: number;
+    nowMs?: number;
+  }): { allowed: boolean; reason?: string } {
+    const now = params.nowMs ?? Date.now();
+    const maxKey =
+      params.maxPerKeyPerMin ?? parseInt(process.env.PARACHUTE_MAX_EVENTS_PER_KEY_PER_MIN || "2000", 10);
+    const maxId =
+      params.maxPerIdentityPerMin ?? parseInt(process.env.PARACHUTE_MAX_EVENTS_PER_IDENTITY_PER_MIN || "30", 10);
+
+    // Bounded cleanup if maps grow
+    if (this.identityBuckets.size > 20_000) {
+      for (const [k, b] of this.identityBuckets.entries()) {
+        if (now - b.windowStartMs >= this.windowMs) this.identityBuckets.delete(k);
+      }
+      if (this.identityBuckets.size > 20_000) this.identityBuckets.clear();
+    }
+
+    let totalIncoming = 0;
+    for (const c of params.identityCounts.values()) totalIncoming += c;
+
+    const kb = this.keyBuckets.get(params.keyId);
+    const activeKeyCount = kb && now - kb.windowStartMs < this.windowMs ? kb.count : 0;
+    if (activeKeyCount + totalIncoming > maxKey) {
+      return {
+        allowed: false,
+        reason: `Ingest rate limit exceeded for key (${activeKeyCount + totalIncoming}/${maxKey} events/min).`,
+      };
+    }
+
+    for (const [identity, inc] of params.identityCounts.entries()) {
+      const ik = `${params.keyId}:${params.flag}:${identity}`;
+      const ib = this.identityBuckets.get(ik);
+      const activeIdCount = ib && now - ib.windowStartMs < this.windowMs ? ib.count : 0;
+      if (activeIdCount + inc > maxId) {
+        return {
+          allowed: false,
+          reason: `Ingest rate limit exceeded for identity '${identity}' (${activeIdCount + inc}/${maxId} events/min).`,
+        };
+      }
+    }
+
+    // Commit consumed counts
+    if (!kb || now - kb.windowStartMs >= this.windowMs) {
+      this.keyBuckets.set(params.keyId, { windowStartMs: now, count: totalIncoming });
+    } else {
+      kb.count += totalIncoming;
+    }
+
+    for (const [identity, inc] of params.identityCounts.entries()) {
+      const ik = `${params.keyId}:${params.flag}:${identity}`;
+      const ib = this.identityBuckets.get(ik);
+      if (!ib || now - ib.windowStartMs >= this.windowMs) {
+        this.identityBuckets.set(ik, { windowStartMs: now, count: inc });
+      } else {
+        ib.count += inc;
+      }
+    }
+
+    return { allowed: true };
+  }
 }
 
 export function lowerModeOneLevel(mode: ParachuteMode): ParachuteMode {
@@ -99,13 +195,16 @@ export function isRiskRaisingPatch(
 }
 
 /**
- * Enforces SPEC Mechanism 7 / G5:
+ * Enforces SPEC Mechanism 7 / G5 + P2.1 Human Session / Confirmation Boundary:
+ * - Browser & ingest keys cannot modify release controls.
  * - Agent keys can ONLY lower risk (lower_mode, quarantine, stop_segment, sweep).
- * - Any risk-raising settings update or action is rejected with 403 for agent keys,
- *   and requires admin scope + human approver identity.
+ * - Raising risk requires a human confirmation flow (one-time confirmationToken from Dashboard
+ *   Approve modal showing 'what changes, for whom'); NEVER an API key of any scope alone (including admin).
  */
 export function enforceAsymmetricRiskControl(params: {
-  keyRecord: ParachuteApiKeyRecord;
+  db: ParachuteDbState;
+  flag: string;
+  keyRecord: ParachuteApiKeyRecord | null;
   actionType:
     | "settings_patch"
     | "settings_undo"
@@ -118,54 +217,77 @@ export function enforceAsymmetricRiskControl(params: {
   currentSettings?: ParachuteSettings;
   nextSettingsPatch?: Partial<ParachuteSettings>;
   approverHuman?: string;
-}): void {
-  const { keyRecord, actionType, currentSettings, nextSettingsPatch, approverHuman } = params;
+  confirmationToken?: string;
+}): { isRiskRaising: boolean; confirmedByHuman?: string } {
+  const { db, flag, keyRecord, actionType, currentSettings, nextSettingsPatch, approverHuman, confirmationToken } =
+    params;
 
-  if (keyRecord.scope === "ingest") {
-    throw new ParachuteAuthError(403, "G5 violation: ingest keys cannot modify release controls.");
+  if (keyRecord && (keyRecord.scope === "ingest" || keyRecord.scope === "browser")) {
+    throw new ParachuteAuthError(
+      403,
+      `G5 violation: '${keyRecord.scope}' keys cannot modify release controls.`
+    );
   }
 
-  if (keyRecord.scope === "agent") {
-    if (actionType === "raise_risk" || actionType === "unquarantine" || actionType === "promote") {
-      throw new ParachuteAuthError(
-        403,
-        `G5 violation: agent keys can only lower risk ('${actionType}' rejected; human approver required).`
-      );
-    }
-    if (actionType === "settings_undo") {
-      throw new ParachuteAuthError(
-        403,
-        "G5 violation: agent keys cannot undo settings blindly; only lower-risk actions are permitted."
-      );
-    }
-    if (actionType === "settings_patch" && currentSettings && nextSettingsPatch) {
-      const check = isRiskRaisingPatch(currentSettings, nextSettingsPatch);
-      if (check.raising) {
-        throw new ParachuteAuthError(
-          403,
-          `G5 violation: agent keys can only lower risk. ${check.reason}`
-        );
-      }
-    }
-    return;
-  }
+  let isRiskRaising =
+    actionType === "raise_risk" || actionType === "unquarantine" || actionType === "promote";
+  let raisingReason = `Action '${actionType}' increases release risk.`;
+  let targetMode: ParachuteMode | undefined = nextSettingsPatch?.mode;
 
-  // Admin scope: raising risk also requires an explicit human actor name
-  if (actionType === "raise_risk" || actionType === "promote") {
-    if (!approverHuman || !approverHuman.trim()) {
-      throw new ParachuteAuthError(
-        403,
-        "G5 violation: raising risk requires a logged-in human approver (approver)."
-      );
-    }
-  }
-  if (actionType === "settings_patch" && currentSettings && nextSettingsPatch) {
+  if ((actionType === "settings_patch" || actionType === "settings_undo") && currentSettings && nextSettingsPatch) {
     const check = isRiskRaisingPatch(currentSettings, nextSettingsPatch);
-    if (check.raising && (!approverHuman || !approverHuman.trim())) {
-      throw new ParachuteAuthError(
-        403,
-        `G5 violation: ${check.reason} Human 'approver' identity is required.`
-      );
+    if (check.raising) {
+      isRiskRaising = true;
+      raisingReason = check.reason || raisingReason;
     }
   }
+
+  if (keyRecord?.scope === "agent" && isRiskRaising) {
+    throw new ParachuteAuthError(
+      403,
+      `G5 violation: agent keys can only lower risk. ${raisingReason}`
+    );
+  }
+  if (keyRecord?.scope === "agent" && actionType === "settings_undo" && !nextSettingsPatch) {
+    throw new ParachuteAuthError(
+      403,
+      "G5 violation: agent keys cannot undo settings blindly."
+    );
+  }
+
+  if (!isRiskRaising) {
+    if (!keyRecord) {
+      throw new ParachuteAuthError(401, "Missing API key.");
+    }
+    return { isRiskRaising: false };
+  }
+
+  // Risk-raising path: NEVER allowed with any API key alone (even admin)!
+  // Must present an unconsumed one-time confirmationToken minted by Dashboard 'Approve' flow.
+  if (!approverHuman || !approverHuman.trim()) {
+    throw new ParachuteAuthError(
+      403,
+      `G5 violation: ${raisingReason} Raising risk requires Dashboard Approve flow with human 'approver' and one-time 'confirmationToken' (no API key alone).`
+    );
+  }
+  if (!confirmationToken || !confirmationToken.trim()) {
+    throw new ParachuteAuthError(
+      403,
+      `G5 violation: API keys (including admin) cannot raise risk alone. Present the one-time 'confirmationToken' from the Dashboard 'Approve' flow.`
+    );
+  }
+  const consumed = consumeConfirmationToken(db, {
+    token: confirmationToken.trim(),
+    flag,
+    approver: approverHuman.trim(),
+    targetMode,
+  });
+  if (!consumed) {
+    throw new ParachuteAuthError(
+      403,
+      "G5 violation: Invalid, expired, mismatched, or already-used confirmationToken from Dashboard 'Approve' flow."
+    );
+  }
+
+  return { isRiskRaising: true, confirmedByHuman: consumed.approver };
 }

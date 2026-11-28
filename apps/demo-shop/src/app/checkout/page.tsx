@@ -125,7 +125,7 @@ export default async function CheckoutPage() {
       </div>
 
       <ExpressBanner
-        mode={isTreatment ? "live" : "off"}
+        mode={isTreatment || reactCrash ? "live" : "off"}
         identity={userId}
         reactCrash={reactCrash}
       />

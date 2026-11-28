@@ -86,45 +86,62 @@ export async function POST(req: NextRequest) {
   };
 
   // 0. Parachute SDK wrapped pricing + commit-point checkout path
-  if (parachuteMode || scenario === "post-commit" || scenario === "parachute-pricing") {
-    const modeToUse: ParachuteMode = parachuteMode || (scenario === "post-commit" ? "live" : "live");
-    const { quote, events: quoteEvents } = await quoteDemoCheckoutPrice({
-      userId,
-      isGuest,
-      coupon: coupon || (scenario === "wrong-price" ? "LOYALTY10" : ""),
-      scenario,
-      mode: modeToUse,
-    });
+  const useFlagsmithConfig = req.headers.get("x-parachute-source") === "flagsmith";
+  const parachuteFlag = req.headers.get("x-parachute-flag") || undefined;
+  if (parachuteMode || useFlagsmithConfig || scenario === "post-commit" || scenario === "parachute-pricing" || scenario === "both-failed") {
+    const modeToUse: ParachuteMode = parachuteMode || "live";
+    let quoteRes: Awaited<ReturnType<typeof quoteDemoCheckoutPrice>>;
+    try {
+      quoteRes = await quoteDemoCheckoutPrice({
+        userId,
+        isGuest,
+        coupon: coupon || (scenario === "wrong-price" ? "LOYALTY10" : ""),
+        scenario,
+        mode: modeToUse,
+        flagName: parachuteFlag,
+        useFlagsmithConfig,
+      });
+    } catch (bothErr: any) {
+      const { client } = getDemoParachute();
+      await client.drain();
+      return NextResponse.json(
+        { error: bothErr?.message || "Invalid input", bothFailed: true },
+        { status: 500 }
+      );
+    }
+    const { quote, events: quoteEvents } = quoteRes;
 
     const { client, recentEvents } = getDemoParachute();
     const startIdx = recentEvents.length;
     const charges: string[] = [];
-    client.configStore.setStaticConfig("checkout_commit", {
-      mode: modeToUse === "shadow" ? "live" : modeToUse,
-      timeoutMs: 250,
-    });
+    if (scenario === "post-commit") {
+      client.configStore.setStaticConfig("checkout_commit", {
+        mode: modeToUse === "shadow" ? "live" : modeToUse,
+        timeoutMs: 250,
+      });
+    }
 
     try {
-      const order = await client.release(
-        "checkout_commit",
-        {
-          sideEffects: "yes",
-          current: () => {
-            charges.push(`current:${userId}`);
-            return { orderId: `ORD-CUR-${userId.slice(0, 6)}`, charged: charges.length, source: "current" };
-          },
-          next: async (ctx) => {
-            await ctx.commit(() => {
-              charges.push(`next:${userId}`);
-            });
-            if (scenario === "post-commit") {
-              throw new Error("Receipt webhook crashed after commit");
-            }
-            return { orderId: `ORD-NXT-${userId.slice(0, 6)}`, charged: charges.length, source: "next" };
-          },
-        },
-        { identity: userId, traits }
-      );
+      const order = scenario === "post-commit"
+        ? await client.release(
+            "checkout_commit",
+            {
+              sideEffects: "yes",
+              current: () => {
+                charges.push(`current:${userId}`);
+                return { orderId: `ORD-CUR-${userId.slice(0, 6)}`, charged: charges.length, source: "current" };
+              },
+              next: async (ctx) => {
+                await ctx.commit(() => {
+                  charges.push(`next:${userId}`);
+                });
+                throw new Error("Receipt webhook crashed after commit");
+              },
+            },
+            { identity: userId, traits }
+          )
+        : { orderId: `ORD-${userId.slice(0, 6)}`, charged: 1, source: quote.source };
+      await client.drain();
       await emitLatency();
       return NextResponse.json({
         success: true,
@@ -134,6 +151,7 @@ export async function POST(req: NextRequest) {
         parachuteEvents: [...quoteEvents, ...recentEvents.slice(startIdx)],
       });
     } catch (err: any) {
+      await client.drain();
       await emitLatency();
       return NextResponse.json(
         {

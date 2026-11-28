@@ -697,6 +697,19 @@ Closed 6 correctness/latency holes discovered during SDK review, each verified w
 
 ---
 
+## Phase P2.1 Trust Boundaries, Confirmation Token & Live Docker E2E
+- **Ingest Trust Boundary ([auth.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/auth.ts), [brain.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/brain.ts), [routes.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/routes.ts))**:
+  - Added `"browser"` key scope with single-identity-only quarantine (`0` segment/global escalation across 500 forged fake identities unless corroborated by server events on the same flag within `10m`), per-identity (`30/min` → `429`) and per-key (`2,000/min`) rate limiting, and `projectId` / `allowedFlags` flag-ownership enforcement (`403`).
+- **Confirmation-Token Risk-Raising Gate & Dashboard Approve UI ([apps/dashboard/src/components/ParachuteApprovePanel.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/ParachuteApprovePanel.tsx), [apps/dashboard/src/app/api/parachute/[...path]/route.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/app/api/parachute/%5B...path%5D/route.ts))**:
+  - `admin` key alone returns `403` when raising risk without a one-time `confirmationToken` from the Dashboard `Approve` flow (records approver name, previews "what changes, for whom", single-use 5m TTL).
+- **Live Docker Compose E2E & Flagsmith UI Screenshots**:
+  - Ran `wrong-price` (`0` harmed, `182ms`), `guest-crash` (`0` harmed, `3,031ms`, quarantine + `guest`-only stop + Flagsmith Feature Health `unhealthy`), `slow` (`0` harmed, `938ms`), `post-commit` (`chargesCount=1`, `1` harmed, `1,430ms`), `react-crash` (`200` fallback banner, `browser` key quarantined user only, `0` harmed, `1,383ms`), and `both-failed` (`0` harmed/counted, `23ms`).
+  - Saved live screenshots: [flagsmith-health-ui.png](file:///c:/Users/massv/Desktop/NightWatch/docs/flagsmith-health-ui.png), [flagsmith-quarantine-ui.png](file:///c:/Users/massv/Desktop/NightWatch/docs/flagsmith-quarantine-ui.png), [flagsmith-identity-overrides.png](file:///c:/Users/massv/Desktop/NightWatch/docs/flagsmith-identity-overrides.png), [parachute-dashboard-approve.png](file:///c:/Users/massv/Desktop/NightWatch/docs/parachute-dashboard-approve.png).
+
+**PHASE P2.1 TRUST+LIVE: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.
