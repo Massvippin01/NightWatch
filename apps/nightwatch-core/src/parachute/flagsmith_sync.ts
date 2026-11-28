@@ -1,4 +1,5 @@
 import {
+  archiveFeature,
   createSegmentConfigOverride,
   deleteIdentityOverride,
   deleteSegmentOverride,
@@ -51,6 +52,7 @@ export interface FlagsmithSyncAdapter {
     status: "healthy" | "unhealthy";
     reasonText: string;
   }): Promise<void>;
+  archiveFlag?(flag: string, featureId?: number): Promise<void>;
 }
 
 /**
@@ -173,6 +175,14 @@ export function createCliFlagsmithSyncAdapter(): FlagsmithSyncAdapter {
         title: status === "unhealthy" ? "Parachute Escalation" : "Parachute Healthy",
       });
     },
+
+    async archiveFlag(flag, featureId) {
+      const envKey = getEnvKey();
+      const projectId = getProjectId();
+      if (!envKey) return;
+      const fid = featureId ?? (await ensureFeatureReady(projectId, flag)).featureId;
+      await archiveFeature(projectId, fid);
+    },
   };
 }
 
@@ -197,5 +207,6 @@ export function createNoopFlagsmithSyncAdapter(): FlagsmithSyncAdapter {
     },
     async removeSegmentStop() {},
     async reportFeatureHealth() {},
+    async archiveFlag() {},
   };
 }

@@ -5,6 +5,7 @@ import { formatAffectedUsersCsv, getAffectedUsersReport } from "./events.js";
 import { buildReleaseHistorySummary } from "./memory.js";
 import { evaluateReleaseWindow } from "./policy.js";
 import { handleParachuteRoutes } from "./parachute/routes.js";
+import type { AgentRuntimeOptions } from "./parachute/agent/core.js";
 import { loadParachuteDb } from "./parachute/store.js";
 import type { FlagsmithSyncAdapter } from "./parachute/flagsmith_sync.js";
 import {
@@ -150,7 +151,9 @@ function readJsonBody(req: http.IncomingMessage): Promise<any> {
  * Create the strictly read-only Nightwatch Core HTTP server for the Dashboard
  * plus localhost-only, setup-code-guarded onboarding routes (/api/setup/*).
  */
-export function createReadOnlyApiServer(opts: { parachuteSync?: FlagsmithSyncAdapter } = {}): http.Server {
+export function createReadOnlyApiServer(
+  opts: { parachuteSync?: FlagsmithSyncAdapter; agentOpts?: AgentRuntimeOptions } = {}
+): http.Server {
   return http.createServer((req, res) => {
     res.setHeader("Content-Type", "application/json");
     res.setHeader("Access-Control-Allow-Origin", "*");
@@ -158,7 +161,7 @@ export function createReadOnlyApiServer(opts: { parachuteSync?: FlagsmithSyncAda
     const urlPath = (req.url || "/").split("?")[0];
 
     if (urlPath.startsWith("/api/parachute")) {
-      void handleParachuteRoutes(req, res, urlPath, opts.parachuteSync);
+      void handleParachuteRoutes(req, res, urlPath, opts.parachuteSync, opts.agentOpts);
       return;
     }
 

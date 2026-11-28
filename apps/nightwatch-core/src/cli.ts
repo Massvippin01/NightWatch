@@ -56,6 +56,19 @@ import { applyWizardConfigToEnv } from "./wizard.js";
 import { buildAudiencePlanDecisionFields, provisionInitialTargeting } from "./targeting.js";
 import { assessAndApplyPrRisk, assessMemoryRiskForPlan, formatRiskSummaryLine } from "./policy.js";
 import { draftFlowStepsText } from "@parachute-dev/ai";
+import { loadParachuteDb, saveParachuteDb } from "./parachute/store.js";
+import { buildReleaseApiView } from "./parachute/brain.js";
+import { createCliFlagsmithSyncAdapter } from "./parachute/flagsmith_sync.js";
+import {
+  agentLowerRisk,
+  agentProposeRaiseRiskInstead,
+  applyApprovedShadowSetup,
+  buildAgentInboxView,
+  getApprovalUrl,
+  runAgentIntake,
+  runAgentWatchAndExplain,
+} from "./parachute/agent/core.js";
+import { startParachuteMcpServer } from "./parachute/agent/mcp.js";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 applyWizardConfigToEnv();
@@ -677,6 +690,176 @@ async function main() {
       }
       break;
     }
+    case "agent": {
+      const sub = args[1];
+      const jsonOut = args.includes("--json");
+      const flagArg = parseFlagArg(args, "--flag");
+      const db = loadParachuteDb();
+      const sync = createCliFlagsmithSyncAdapter();
+
+      if (sub === "plan") {
+        const fileArg = parseFlagArg(args, "--file");
+        const diffArg = parseFlagArg(args, "--diff");
+        const prArg = parseFlagArg(args, "--pr");
+        const titleArg = parseFlagArg(args, "--title");
+        const files: Array<{ path: string; newContent?: string; patch?: string }> = [];
+        if (fileArg && fs.existsSync(fileArg)) {
+          files.push({ path: fileArg, newContent: fs.readFileSync(fileArg, "utf8") });
+        }
+        if (diffArg && fs.existsSync(diffArg)) {
+          files.push({ path: diffArg, patch: fs.readFileSync(diffArg, "utf8") });
+        }
+        if (files.length === 0 && prArg && /^\d+$/.test(prArg)) {
+          const gh = createGithubClientFromEnv();
+          if (gh) {
+            const diff = await gh.getPullRequestDiffFiles(parseInt(prArg, 10)).catch(() => null);
+            if (diff) {
+              for (const f of diff.files) {
+                files.push({ path: f.filename, patch: f.patch || "" });
+              }
+            }
+          }
+        }
+        const res = await runAgentIntake(db, {
+          source: prArg ? "pr" : "diff",
+          ...(prArg && /^\d+$/.test(prArg) ? { prNumber: parseInt(prArg, 10) } : {}),
+          ...(titleArg ? { title: titleArg } : {}),
+          ...(flagArg ? { flagName: flagArg } : {}),
+          files,
+        });
+        saveParachuteDb(db);
+        if (jsonOut) {
+          console.log(JSON.stringify(res, null, 2));
+        } else {
+          console.log(`Plan ${res.plan.id} for flag '${res.plan.flag}': mode=${res.plan.proposedMode}, sideEffects=${res.plan.sideEffects}, shadowKind=${res.plan.shadowKind}`);
+          console.log(`  Approve in Dashboard: ${res.plan.approvalUrl}`);
+        }
+        break;
+      }
+
+      if (sub === "apply") {
+        const flag = flagArg || args[2];
+        if (!flag || flag.startsWith("--")) {
+          console.error("Missing --flag <name>");
+          process.exit(1);
+        }
+        const approver = parseFlagArg(args, "--approver");
+        const confirmationToken = parseFlagArg(args, "--confirm-token");
+        const planId = parseFlagArg(args, "--plan-id");
+        if (!approver || !confirmationToken) {
+          const approvalUrl = getApprovalUrl(flag);
+          const payload = {
+            ok: false,
+            error: "G5: CLI cannot raise risk or enable shadow without a human Dashboard confirmation token.",
+            approvalUrl,
+          };
+          console.error(jsonOut ? JSON.stringify(payload) : `${payload.error} Approve at: ${approvalUrl}`);
+          process.exit(1);
+        }
+        const applied = await applyApprovedShadowSetup(db, sync, {
+          flag,
+          planId,
+          approver,
+          confirmationToken,
+          keyRecord: null,
+        });
+        saveParachuteDb(db);
+        if (jsonOut) {
+          console.log(JSON.stringify({ ok: true, ...applied }, null, 2));
+        } else {
+          console.log(`Shadow enabled for '${flag}'. CLI steps: ${applied.cliCommands.length}`);
+        }
+        break;
+      }
+
+      if (sub === "status") {
+        const inbox = buildAgentInboxView(db, flagArg);
+        const releases = (flagArg ? [db.releases[flagArg]].filter(Boolean) : Object.values(db.releases)).map((r) =>
+          buildReleaseApiView(r)
+        );
+        const payload = {
+          releases: releases.map((r) => ({
+            flag: r.flag,
+            mode: r.settings.mode,
+            health: r.healthStatus,
+            usersSaved: r.metrics.usersSaved,
+            usersHarmed: r.metrics.usersHarmed,
+            quarantined: r.metrics.quarantined,
+            mismatchRate: r.metrics.mismatchRate,
+          })),
+          pendingProposals: inbox.proposals.filter((p) => p.status === "pending").length,
+          timeSaved: inbox.timeSaved,
+        };
+        if (jsonOut) {
+          console.log(JSON.stringify(payload));
+        } else {
+          console.log(`Agent status (${payload.releases.length} release(s)): ${payload.timeSaved.summaryText}`);
+          for (const r of payload.releases) {
+            console.log(`  - ${r.flag}: mode=${r.mode} health=${r.health} saved=${r.usersSaved} harmed=${r.usersHarmed} quarantined=${r.quarantined}`);
+          }
+        }
+        break;
+      }
+
+      if (sub === "explain") {
+        const flag = flagArg || args[2] || Object.keys(db.releases)[0];
+        if (!flag) {
+          console.error("No flag found to explain. Pass --flag <name>.");
+          process.exit(1);
+        }
+        const res = await runAgentWatchAndExplain(db, sync, flag);
+        saveParachuteDb(db);
+        if (jsonOut) {
+          console.log(JSON.stringify(res, null, 2));
+        } else {
+          console.log(res.explanation);
+          if (res.aiDraft) console.log(`${res.aiLabel}: ${res.aiDraft}`);
+        }
+        break;
+      }
+
+      if (sub === "lower-risk") {
+        const flag = flagArg;
+        const action = parseFlagArg(args, "--action") as "lower_mode" | "quarantine" | "stop_segment" | undefined;
+        const reason = parseFlagArg(args, "--reason") || "Lowered via parachute agent lower-risk";
+        if (!flag || !action) {
+          console.error("Usage: parachute agent lower-risk --flag <name> --action <lower_mode|quarantine|stop_segment> [--reason ...]");
+          process.exit(1);
+        }
+        const rel = await agentLowerRisk(db, sync, {
+          flag,
+          action,
+          reason,
+          identity: parseFlagArg(args, "--identity"),
+          trait: parseFlagArg(args, "--trait"),
+          value: parseFlagArg(args, "--value"),
+          keyRecord: null,
+        });
+        saveParachuteDb(db);
+        if (jsonOut) {
+          console.log(JSON.stringify({ ok: true, mode: rel.settings.mode, health: rel.healthStatus }));
+        } else {
+          console.log(`Lowered risk on '${flag}' (${action}): now mode=${rel.settings.mode}`);
+        }
+        break;
+      }
+
+      if (sub === "promote" || sub === "ship" || sub === "go-live" || sub === "raise-risk") {
+        const flag = flagArg || args[2] || Object.keys(db.releases)[0] || "feature";
+        const targetMode = sub === "ship" ? "released" : "live";
+        const refused = agentProposeRaiseRiskInstead(db, flag, targetMode, "cli");
+        saveParachuteDb(db);
+        console.error(jsonOut ? JSON.stringify(refused) : `${refused.message} Approval link: ${refused.approvalUrl}`);
+        process.exit(1);
+      }
+
+      console.error("Usage: parachute agent <plan|apply|status|explain|lower-risk> [options]");
+      process.exit(1);
+      break;
+    }
+    case "mcp":
+      startParachuteMcpServer();
+      break;
     case undefined:
     case "--help":
     case "-h":
@@ -687,6 +870,16 @@ Commands:
   preflight [flag] [--json]             Run synthetic Preflight cohort checks before Step 1
   start [flag] [--mode guarded|autopilot] [--ship auto|ask] [--steps 10,50,100] [--hold-minutes 3] [--hypothesis "..."]
                                         Initialize guarded rollout and open GitHub issue
+  agent plan [--flag <name>] [--file <path>] [--diff <patch>] [--pr <n>] [--json]
+                                        Analyze PR/diff and create release() Plan Card
+  agent apply --flag <name> --approver <name> --confirm-token <tok> [--json]
+                                        Provision Flagsmith + shadow config (requires Dashboard confirmation token)
+  agent status [--flag <name>] [--json] Show compact Agent & release status
+  agent explain [--flag <name>] [--json]
+                                        Explain shadow mismatches, failures & escalations in plain English
+  agent lower-risk --flag <name> --action <lower_mode|quarantine|stop_segment>
+                                        Autonomously lower risk for a flag
+  mcp                                   Start stdio JSON-RPC 2.0 MCP server for coding agents
   status [feature] [--json]             Show current rollout state
   pause [feature]                       Pause active rollout via Flagsmith CLI
   kill [feature]                        Emergency brake: set treatment weight to 0%

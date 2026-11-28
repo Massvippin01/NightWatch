@@ -523,6 +523,109 @@ function transformPythonContent(src: string, flagName: string): CleanupFileResul
   };
 }
 
+async function tryUnwrapParachuteReleaseWrapper(
+  filePath: string,
+  content: string,
+  flagName: string
+): Promise<CleanupFileResult | null> {
+  if (!content.includes(flagName) || !/\brelease\s*\(/.test(content)) {
+    return null;
+  }
+  const ts = await import("typescript");
+  const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true);
+  const replacements: Array<{ start: number; end: number; text: string }> = [];
+
+  const unwrapNextExpr = (expr: any, outerIsReturnStmt: boolean): { text: string; replacesReturnStmt: boolean } | null => {
+    if (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) {
+      if (!ts.isBlock(expr.body)) {
+        return { text: expr.body.getText(sf), replacesReturnStmt: false };
+      }
+      const stmts = expr.body.statements;
+      if (stmts.length === 1 && ts.isReturnStatement(stmts[0]) && stmts[0].expression) {
+        return { text: stmts[0].expression.getText(sf), replacesReturnStmt: false };
+      }
+      const inner = expr.body.getText(sf).slice(1, -1).trim();
+      if (outerIsReturnStmt) {
+        return { text: inner, replacesReturnStmt: true };
+      }
+      const isAsync = expr.modifiers?.some((m: any) => m.kind === ts.SyntaxKind.AsyncKeyword);
+      return {
+        text: isAsync ? `(await (async () => { ${inner} })())` : `(() => { ${inner} })()`,
+        replacesReturnStmt: false,
+      };
+    }
+    if (ts.isMethodDeclaration(expr) && expr.body) {
+      const inner = expr.body.getText(sf).slice(1, -1).trim();
+      if (outerIsReturnStmt) return { text: inner, replacesReturnStmt: true };
+      return { text: `(await (async () => { ${inner} })())`, replacesReturnStmt: false };
+    }
+    return { text: `${expr.getText(sf)}()`, replacesReturnStmt: false };
+  };
+
+  const visit = (node: any) => {
+    if (ts.isCallExpression(node)) {
+      const calleeText = node.expression.getText(sf);
+      if (
+        (calleeText === "release" || calleeText.endsWith(".release")) &&
+        node.arguments.length >= 2 &&
+        ts.isStringLiteral(node.arguments[0]) &&
+        node.arguments[0].text === flagName &&
+        ts.isObjectLiteralExpression(node.arguments[1])
+      ) {
+        const nextProp = node.arguments[1].properties.find((p: any) => {
+          if (!p.name) return false;
+          const n = ts.isIdentifier(p.name) || ts.isStringLiteral(p.name) ? p.name.text : p.name.getText(sf);
+          return n === "next";
+        });
+        if (nextProp) {
+          const targetNode = ts.isPropertyAssignment(nextProp) ? nextProp.initializer : nextProp;
+          const parentAwait = ts.isAwaitExpression(node.parent) ? node.parent : node;
+          const outerRet = ts.isReturnStatement(parentAwait.parent) ? parentAwait.parent : null;
+          const res = unwrapNextExpr(targetNode, Boolean(outerRet));
+          if (res) {
+            if (res.replacesReturnStmt && outerRet) {
+              replacements.push({ start: outerRet.getStart(sf), end: outerRet.getEnd(), text: res.text });
+            } else {
+              replacements.push({ start: parentAwait.getStart(sf), end: parentAwait.getEnd(), text: res.text });
+            }
+            return;
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+
+  if (replacements.length === 0) return null;
+
+  replacements.sort((a, b) => b.start - a.start);
+  let out = content;
+  for (const r of replacements) {
+    out = out.slice(0, r.start) + r.text + out.slice(r.end);
+  }
+  out = out.replace(/ctx\.commit\s*\(\s*(?:async\s*)?\(\s*\)\s*=>\s*([^)]+)\)/g, "($1)");
+  if (!/\brelease\s*\(/.test(out)) {
+    out = out.replace(/^import\s+\{\s*release\s*\}\s+from\s+["']@parachute-dev\/sdk["'];?\r?\n?/gm, "");
+  }
+  const check = ts.createSourceFile(filePath, out, ts.ScriptTarget.Latest, true);
+  const errs = (check as any).parseDiagnostics as unknown[] | undefined;
+  if (errs && errs.length > 0) {
+    return {
+      path: filePath,
+      changed: false,
+      content,
+      skippedReason: `Unwrapped release('${flagName}') failed syntax check; skipped cleanly.`,
+    };
+  }
+  return {
+    path: filePath,
+    changed: out !== content,
+    content: out,
+    summary: `Removed Parachute release() wrapper & old code for '${flagName}'.`,
+  };
+}
+
 /**
  * Safely remove legacy variant checks for a shipped flag from a TS/JS/Python source file.
  * Bails out safely without modifying the file if syntax or complex usages remain.
@@ -533,6 +636,10 @@ export async function transformFlagFile(
   flagName: string
 ): Promise<CleanupFileResult> {
   if (JS_TS_EXT_RE.test(filePath)) {
+    const releaseUnwrapped = await tryUnwrapParachuteReleaseWrapper(filePath, content, flagName).catch(() => null);
+    if (releaseUnwrapped) {
+      return releaseUnwrapped;
+    }
     const res = transformJsTsContent(content, flagName);
     if (!res.changed) {
       return { ...res, path: filePath };

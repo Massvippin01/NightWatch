@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, ExternalLink, ShieldCheck } from "lucide-react";
 import { Card, CardContent, StatusPill } from "@/components/ui/primitives";
 import { ParachuteApprovePanel } from "@/components/ParachuteApprovePanel";
+import { AgentInboxPanel } from "@/components/AgentInboxPanel";
 import {
   buildStatusSentence,
   deriveStatusDisplay,
@@ -109,6 +110,8 @@ export default function ReleasesPage() {
           </a>
         </div>
       )}
+
+      <AgentInboxPanel />
 
       <ParachuteApprovePanel />
 

@@ -710,6 +710,24 @@ Closed 6 correctness/latency holes discovered during SDK review, each verified w
 
 ---
 
+## Phase P3 Parachute Agent (`apps/nightwatch-core/src/parachute/agent/`, `apps/dashboard`, `skill/SKILL.md`, `docs/agent-eval.md`)
+- **End-to-End Parachute Agent ([intake.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/agent/intake.ts), [core.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/agent/core.ts), [cleanup.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/cleanup.ts))**:
+  - **INTAKE**: Scans PRs, local diffs, or coding-agent changed files (`analyzeChangedFilesForIntake`), classifies `sideEffects` (`"yes"` with `ctx.commit()` locator vs `"none"` with `shadowKind`), generates `release()` wrapper codemods, and emits Plan Cards.
+  - **SETUP (G5 gated)**: Provisioning Flagsmith flags, metrics, and experiments via the `flagsmith` CLI plus opening a Draft wrapper PR (`draft: true, merged: false`) executes strictly after human approval with a Dashboard one-time confirmation token.
+  - **WATCH / EXPLAIN / PROPOSE / LOWER RISK**: Summarizes shadow mismatch groups, regressions, and escalations deterministically (with optional free-chain LLM Gemini → Groq → OpenRouter → Ollama → none, cached to disk, PII/secrets redacted, max 3 calls/release, labeled `"AI draft, may be wrong"`), proposes `mark_noise` / verified `draft_fix` (verified before Draft PR creation) / `go_live`, and lowers risk autonomously when unmitigated live regressions occur.
+  - **CLEAN UP**: Extends [cleanup.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/cleanup.ts) to unwrap `release()` wrappers after `released` for N regression-free days and archives the flag via Flagsmith CLI once merged.
+- **Interfaces ([cli.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/cli.ts), [mcp.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/agent/mcp.ts), [AgentInboxPanel.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/AgentInboxPanel.tsx), [ReleaseDetailView.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/ReleaseDetailView.tsx), [SKILL.md](file:///c:/Users/massv/Desktop/NightWatch/skill/SKILL.md))**:
+  - CLI `parachute agent plan|apply|status|explain|lower-risk` & `parachute mcp` (stdio JSON-RPC 2.0 exposing `plan_release`, `apply_shadow`, `release_status`, `explain`, `lower_risk`, `raise_risk` — strictly non-raising without human Dashboard confirmation tokens).
+  - Dashboard **Agent Inbox**, per-release **Agent** tab, Time Saved banner, pending proposal Approve/Reject flow, Flagsmith CLI audit trail, and interactive grounded Agent Chat.
+- **Verification & Benchmarks**:
+  - Automated tests ([agent.test.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/agent/agent.test.ts)) verify G5 enforcement across CLI, MCP, HTTP keys (`agent` & `admin` alone → `403`), and chat, plus full workflow with LLM disabled and mocked LLM fallback/caching/redaction.
+  - 5-run Demo-App Agent Evaluation ([docs/agent-eval.md](file:///c:/Users/massv/Desktop/NightWatch/docs/agent-eval.md)): **5/5 (100%)** accurate plans both with LLM disabled (`0` tokens) and mocked LLM (`1,798` total tokens), **20** agent steps, **5** human clicks, **50 min** estimated saved across 5 runs.
+  - Live Docker Compose E2E (`pricing_v2`): real Flagsmith provisioning -> shadow catches `LOYALTY10 + guest` mismatch (`116.99` vs `999.99`, `100%` mismatch) -> fix reviewed -> human promotes live -> guest crash triggers parachute (`3` saved, `0` harmed, `3` guests quarantined, `user_type=guest` Flagsmith segment stopped while `logged_in` stays healthy) -> Time Saved banner `Agent did 9 steps · you did 2 clicks (~10 s)` + screenshots [agent-inbox-feed.png](file:///c:/Users/massv/Desktop/NightWatch/docs/agent-inbox-feed.png) and [agent-release-chat.png](file:///c:/Users/massv/Desktop/NightWatch/docs/agent-release-chat.png).
+
+**PHASE P3 AGENT: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

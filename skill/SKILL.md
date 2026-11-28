@@ -1,76 +1,61 @@
 ---
 name: parachute-rollout
-description: Ship features safely with Parachute ("Every Flagsmith flag gets a parachute") behind self-hosted Flagsmith experiments. Coding agents can create keyed multivariate flags, wire Flagsmith Node SDK tracking, and start/inspect/pause/kill rollouts, while humans with repository write access handle all approvals and shipping via GitHub.
+description: Ship features safely with Parachute ("Every Flagsmith flag gets a parachute") behind self-hosted Flagsmith. Coding agents use Parachute CLI (`parachute agent ...`) and MCP (`parachute mcp`) to inspect diffs, plan `release()` wrappers, watch telemetry, explain failures, and lower risk autonomously — while ONLY humans approve shadow/live/released promotions in the Dashboard.
 ---
 
-# Parachute Guarded Rollout Skill
+# Parachute Agent & Guarded Rollout Skill
 
-Ship every new feature behind an experiment so bad releases brake automatically in ~30 seconds while only humans move traffic forward.
+Wrap risky functions once with `release(flag, { current, next, sideEffects }, { identity, traits })`. Let Parachute Agent plan, provision Flagsmith flags via the `flagsmith` CLI, watch shadow/live telemetry, explain issues, draft fix PRs, and lower risk automatically — while humans keep final sign-off over every risk increase.
 
-## Safety Contract (Non-Negotiable)
+## Safety Contract (Non-Negotiable G5 Rule)
 
-| Actor | `init` / `start` / `status` | `pause` / `kill` (Brake) | `approve` / `resume` / `ship` / `abandon` (Accelerator) |
-|---|---|---|---|
-| Coding agent (`nightwatch` CLI) | Yes | Yes | **NO — Human only** |
-| Repo collaborator (`admin` / `maintain` / `write` on GitHub) | Yes | Yes | **Yes (via GitHub issue)** |
+| Action | Coding Agent (`parachute agent` / `mcp`) | Human (Dashboard Approve Flow / `write` collaborator) |
+|---|---|---|
+| `agent plan`, `agent status`, `agent explain` | **Yes** (use `--json` for compact tokens) | Yes |
+| `agent lower-risk` (`lower_mode`, `quarantine`, `stop_segment`) | **Yes** (autonomous protection + logged reason) | Yes |
+| `apply_shadow`, `raise_risk` (`off -> shadow -> live -> released`), `unquarantine` | **NO — Blocked unless human passes one-time confirmation token** | **Yes** |
 
-- **Never** attempt to run `approve`, `ramp`, `resume`, `ship`, or `abandon` from the CLI or by calling the Flagsmith API directly. Those commands refuse execution (`"Approving and shipping are human-only. Use the GitHub issue."`).
-- **Always** route Flagsmith writes through the `flagsmith` CLI and use `nightwatch` CLI for rollout orchestration.
+- **Never** bypass the Dashboard human confirmation token or attempt to raise risk directly from an API key, CLI subcommand, chat message, or MCP call.
+- **Always** use compact JSON (`parachute agent status --json`) to conserve agent context tokens.
+- **Always** route Flagsmith mutations through the `flagsmith` CLI and inspect `flagsmithCliCommand` in the audit trail.
 
-## Step 1 — Pre-Flight Check
+## Quick Workflow (Parachute CLI & MCP)
 
-Run once in the repository root:
-
+### 1. Plan from a PR or diff (`intake`)
 ```bash
-nightwatch init
+parachute agent plan --file src/app/api/checkout/route.ts --flag pricing_v2 --json
+```
+Or over MCP (`parachute mcp`):
+- Tool `plan_release`: returns the `release()` Plan Card (`sideEffects: "yes" | "none"`, `ctx.commit()` locator, `shadowKind`, wrapper codemod, and Dashboard approval URL).
+
+### 2. Hand Off Approval to the Human (Dashboard)
+Never call `apply_shadow` or `raise_risk` without a human confirmation token:
+- Send the user the `approvalUrl` (`http://localhost:3001/?approve=<flag>`).
+- In the Dashboard **Agent Inbox**, a human reviews *"what changes, for whom"*, clicks **Approve**, and issues a single-use `confirmationToken`.
+- Only after approval does `agent apply` create the Flagsmith flag + metrics + experiment via the `flagsmith` CLI, set remote config to `shadow`, and open a **Draft PR** (never auto-merged).
+
+### 3. Watch, Explain & Lower Risk
+```bash
+# Compact JSON status (~100 tokens)
+parachute agent status --flag pricing_v2 --json
+
+# Plain-English explanation of shadow mismatch groups, regressions & escalations
+parachute agent explain --flag pricing_v2 --json
+
+# Autonomous risk reduction if a problem appears
+parachute agent lower-risk --flag pricing_v2 --action stop_segment --trait plan --value guest --reason "Guest mismatch/crash"
 ```
 
-Verify Flagsmith reachability, Postgres read-only access, GitHub issue config, and copy the printed 3-line SDK snippet.
+### 4. MCP Server Tools (`parachute mcp`)
+Start stdio JSON-RPC 2.0 MCP server with `parachute mcp`. Exposed tools:
+- `plan_release` — scan changed files/diffs and return a `release()` Plan Card + `approvalUrl`
+- `apply_shadow` — requires human `confirmationToken` + `approver`; otherwise returns `approvalUrl`
+- `release_status` — compact token-efficient JSON status per flag or globally
+- `explain` — plain-English telemetry explanation (optional cached LLM draft labeled `"AI draft, may be wrong"`)
+- `lower_risk` — lower mode, quarantine identity, or stop segment immediately
+- `raise_risk` — ALWAYS returns `{ approvalRequired: true, approvalUrl }` (never raises risk directly)
 
-## Step 2 — Create a Keyed Multivariate Flag (CRITICAL)
-
-Using the `flagsmith` CLI, create your feature flag with `MULTIVARIATE` options that **MUST have `key` set** (`control` / `treatment` or option `key="treatment"`).
-
-> **Important:** In Flagsmith, if a multivariate option omits `key`, the SDK reports `flag.variant = undefined` and records **zero `$flag_exposure` events**, breaking both official results and the Nightwatch brake.
-
-Also ensure `eventProcessorConfig.eventsApiUrl` points to `<FLAGSMITH_API_URL_ROOT>/api` on self-hosted instances so events do not 403 against Flagsmith Cloud.
-
-## Step 3 — Wire Exposure and Outcome Events in Your App
-
-1. **Evaluate the flag ONLY where the change is visible** (for example, server-side inside `/checkout` — never in shared layouts, otherwise unvisited users dilute experiment results):
-   ```ts
-   const flag = await flagsmith.getExperimentFlag("my_feature", userId);
-   const isTreatment = flag.variant === "treatment";
-   ```
-2. **Track baseline exposure denominator** on checkout/page entry:
-   ```ts
-   await flagsmith.trackEvent("checkout_view", { identifier: userId });
-   ```
-3. **Track business outcomes** (`checkout` on success, `error` on exception with trimmed metadata):
-   ```ts
-   await flagsmith.trackEvent("checkout", { identifier: userId, value: total });
-   // On catch(err):
-   await flagsmith.trackEvent("error", {
-     identifier: userId,
-     metadata: { message: err.message, stack: err.stack?.split("\n").slice(0, 3).join("\n") },
-   });
-   ```
-
-## Step 4 — Start the Guarded Rollout and Hand Off to Humans
-
-Start the rollout in waiting state (`0%` enrolled) and report the opened GitHub issue link to the user:
-
-```bash
-nightwatch start my_feature --hypothesis "New checkout increases conversion without raising errors"
-```
-
-Then report to the user:
-- Link them to the **GitHub issue URL** printed by `nightwatch start` so a human collaborator with `write`/`maintain`/`admin` access can approve Step 1 with `👍` or `/approve`.
-- Inspect progress anytime with:
-  ```bash
-  nightwatch status --json
-  ```
-- Pull the emergency brake anytime if the user asks or error metrics spike:
-  ```bash
-  nightwatch kill my_feature
-  ```
+## SDK Wrapping Rules (TS `@parachute-dev/sdk` & Python `parachute-sdk`)
+1. Always declare `sideEffects: "none"` OR `"yes"` explicitly (`shadow` refuses missing/unsafe side effects).
+2. For side-effecting code (`sideEffects: "yes"`), isolate DB writes/payments/emails inside `await ctx.commit(async () => ...)` and validate before committing.
+3. Wrap React client components with `<Release flag="..." current={Old} next={New} />` using the low-trust `"browser"` key scope.

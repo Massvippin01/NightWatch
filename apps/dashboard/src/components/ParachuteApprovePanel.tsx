@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { ShieldCheck, ArrowUpRight, AlertTriangle } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/primitives";
 
@@ -181,17 +182,20 @@ export function ParachuteApprovePanel() {
               rel.settings.mode === "off"
                 ? "shadow"
                 : rel.settings.mode === "shadow"
-                ? "live"
-                : rel.settings.mode === "live"
-                ? "released"
-                : null;
+                  ? "live"
+                  : rel.settings.mode === "live"
+                    ? "released"
+                    : null;
             return (
               <div key={rel.flag} className="py-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-sm font-semibold text-zinc-900 dark:text-white">
+                    <Link
+                      href={`/releases/${encodeURIComponent(rel.flag)}`}
+                      className="font-mono text-sm font-semibold text-zinc-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline"
+                    >
                       {rel.flag}
-                    </span>
+                    </Link>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-slate-800 text-zinc-700 dark:text-slate-300 font-medium">
                       mode: {rel.settings.mode} (v{rel.settings.version})
                     </span>

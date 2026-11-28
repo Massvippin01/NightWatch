@@ -23,10 +23,22 @@ import {
   buildWhatChangesSummary,
   createApiKeyRecord,
   createConfirmationToken,
+  ensureAgentState,
   ensureReleaseRecord,
   loadParachuteDb,
   saveParachuteDb,
 } from "./store.js";
+import {
+  answerAgentChat,
+  approveAgentProposal,
+  buildAgentInboxView,
+  recordAgentActivity,
+  recordHumanClick,
+  runAgentCleanupCheck,
+  runAgentIntake,
+  runAgentWatchAndExplain,
+  type AgentRuntimeOptions,
+} from "./agent/core.js";
 import type { ParachuteKeyScope, ParachuteMode } from "./types.js";
 
 const sharedRateLimiter = new IngestRateLimiter();
@@ -71,7 +83,8 @@ export async function handleParachuteRoutes(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   urlPath: string,
-  syncAdapter: FlagsmithSyncAdapter = createCliFlagsmithSyncAdapter()
+  syncAdapter: FlagsmithSyncAdapter = createCliFlagsmithSyncAdapter(),
+  agentOpts: AgentRuntimeOptions = {}
 ): Promise<boolean> {
   if (!urlPath.startsWith("/api/parachute")) {
     return false;
@@ -91,6 +104,21 @@ export async function handleParachuteRoutes(
       const releases = Object.values(db.releases).map(buildReleaseApiView);
       const totalDroppedEvents = releases.reduce((s, r) => s + r.metrics.droppedEvents, 0);
       sendJson(res, 200, { releases, totalDroppedEvents });
+      return true;
+    }
+
+    if (method === "GET" && urlPath === "/api/parachute/agent/inbox") {
+      const reqUrl = new URL(req.url || urlPath, "http://localhost");
+      const flagFilter = reqUrl.searchParams.get("flag") || undefined;
+      sendJson(res, 200, buildAgentInboxView(db, flagFilter));
+      return true;
+    }
+
+    if (method === "GET" && urlPath.startsWith("/api/parachute/agent/releases/")) {
+      const flag = decodeURIComponent(urlPath.slice("/api/parachute/agent/releases/".length));
+      const inbox = buildAgentInboxView(db, flag);
+      const release = db.releases[flag] ? buildReleaseApiView(db.releases[flag]) : null;
+      sendJson(res, 200, { flag, release, ...inbox });
       return true;
     }
 
@@ -351,6 +379,150 @@ export async function handleParachuteRoutes(
         });
         saveParachuteDb(db);
         sendJson(res, 200, { ok: true, release: buildReleaseApiView(rel) });
+        return true;
+      }
+    }
+
+    if (urlPath === "/api/parachute/agent/plan") {
+      const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["agent", "admin"]) : null;
+      if (!keyRecord && !isLocalhostRequest(req)) {
+        sendJson(res, 401, { error: "Missing API key or localhost human session." });
+        return true;
+      }
+      const files = Array.isArray(body?.files)
+        ? body.files
+        : typeof body?.patch === "string"
+        ? [{ path: String(body?.filePath || "diff.ts"), patch: body.patch }]
+        : [];
+      const result = await runAgentIntake(
+        db,
+        {
+          source: body?.source,
+          prNumber: typeof body?.prNumber === "number" ? body.prNumber : undefined,
+          title: typeof body?.title === "string" ? body.title : undefined,
+          flagName: typeof body?.flagName === "string" ? body.flagName : undefined,
+          files,
+        },
+        agentOpts
+      );
+      saveParachuteDb(db);
+      sendJson(res, 201, { ok: true, ...result });
+      return true;
+    }
+
+    if (urlPath === "/api/parachute/agent/chat") {
+      const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["agent", "admin", "ingest"]) : null;
+      if (!keyRecord && !isLocalhostRequest(req)) {
+        sendJson(res, 401, { error: "Missing API key or localhost human session." });
+        return true;
+      }
+      const message = typeof body?.message === "string" ? body.message : "";
+      if (!message.trim()) {
+        sendJson(res, 400, { error: "Chat message cannot be empty." });
+        return true;
+      }
+      const reply = await answerAgentChat(
+        db,
+        { message, flag: typeof body?.flag === "string" ? body.flag : undefined },
+        agentOpts
+      );
+      saveParachuteDb(db);
+      sendJson(res, reply.blockedRaiseRisk ? 403 : 200, {
+        ok: !reply.blockedRaiseRisk,
+        ...reply,
+      });
+      return true;
+    }
+
+    if (urlPath.startsWith("/api/parachute/agent/releases/")) {
+      const rest = urlPath.slice("/api/parachute/agent/releases/".length);
+      const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["agent", "admin"]) : null;
+      if (!keyRecord && !isLocalhostRequest(req)) {
+        sendJson(res, 401, { error: "Missing API key or localhost human session." });
+        return true;
+      }
+
+      if (rest.endsWith("/watch")) {
+        const flag = decodeURIComponent(rest.slice(0, -"/watch".length));
+        if (keyRecord) assertKeyOwnsFlag(keyRecord, flag, db.releases[flag]?.projectId);
+        const result = await runAgentWatchAndExplain(db, syncAdapter, flag, agentOpts);
+        saveParachuteDb(db);
+        sendJson(res, 200, { ok: true, ...result });
+        return true;
+      }
+
+      if (rest.endsWith("/cleanup")) {
+        const flag = decodeURIComponent(rest.slice(0, -"/cleanup".length));
+        if (keyRecord) assertKeyOwnsFlag(keyRecord, flag, db.releases[flag]?.projectId);
+        const result = await runAgentCleanupCheck(
+          db,
+          syncAdapter,
+          {
+            flag,
+            cleanupAfterDays:
+              typeof body?.cleanupAfterDays === "number" ? body.cleanupAfterDays : undefined,
+            files: Array.isArray(body?.files) ? body.files : undefined,
+            cleanupPrMerged: Boolean(body?.cleanupPrMerged),
+          },
+          agentOpts
+        );
+        saveParachuteDb(db);
+        sendJson(res, 200, { ok: true, ...result });
+        return true;
+      }
+
+      const approveMatch = rest.match(/^(.+)\/proposals\/([^/]+)\/approve$/);
+      if (approveMatch) {
+        const flag = decodeURIComponent(approveMatch[1]);
+        const proposalId = decodeURIComponent(approveMatch[2]);
+        if (keyRecord) assertKeyOwnsFlag(keyRecord, flag, db.releases[flag]?.projectId);
+        const proposal = await approveAgentProposal(
+          db,
+          syncAdapter,
+          {
+            flag,
+            proposalId,
+            approver: typeof body?.approver === "string" ? body.approver : undefined,
+            confirmationToken:
+              typeof body?.confirmationToken === "string" ? body.confirmationToken : undefined,
+            keyRecord,
+          },
+          agentOpts
+        );
+        saveParachuteDb(db);
+        sendJson(res, 200, {
+          ok: true,
+          proposal,
+          release: db.releases[flag] ? buildReleaseApiView(db.releases[flag]) : null,
+        });
+        return true;
+      }
+
+      const rejectMatch = rest.match(/^(.+)\/proposals\/([^/]+)\/reject$/);
+      if (rejectMatch) {
+        const flag = decodeURIComponent(rejectMatch[1]);
+        const proposalId = decodeURIComponent(rejectMatch[2]);
+        if (keyRecord) assertKeyOwnsFlag(keyRecord, flag, db.releases[flag]?.projectId);
+        const st = ensureAgentState(db);
+        const prop = st.proposals.find((p) => p.id === proposalId && p.flag === flag);
+        if (!prop) {
+          sendJson(res, 404, { error: `Proposal '${proposalId}' not found for '${flag}'.` });
+          return true;
+        }
+        const actor = typeof body?.approver === "string" && body.approver.trim() ? body.approver.trim() : "human";
+        prop.status = "rejected";
+        prop.resolvedAt = new Date().toISOString();
+        prop.resolvedBy = actor;
+        recordHumanClick(db, flag, 1);
+        recordAgentActivity(db, {
+          flag,
+          stepType: "propose",
+          what: `Human '${actor}' rejected proposal '${prop.title}'`,
+          why: typeof body?.reason === "string" ? body.reason : "Rejected in Dashboard",
+          actor,
+        });
+        saveParachuteDb(db);
+        sendJson(res, 200, { ok: true, proposal: prop });
         return true;
       }
     }

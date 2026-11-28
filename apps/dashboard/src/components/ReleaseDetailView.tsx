@@ -19,6 +19,7 @@ import { ReleaseReportCard } from "./ReleaseReportCard";
 import { AudiencePlanCard } from "./AudiencePlanCard";
 import { AffectedUsersCard } from "./AffectedUsersCard";
 import { PreflightCard } from "./PreflightCard";
+import { AgentInboxPanel } from "./AgentInboxPanel";
 import {
   buildStatusSentence,
   buildStoryTimeline,
@@ -29,8 +30,40 @@ import {
   PlainRolloutDetail,
 } from "@/lib/plain";
 
+interface ParachuteReleaseDetail {
+  flag: string;
+  healthStatus: "healthy" | "unhealthy";
+  healthReason?: string;
+  settings: { mode: "off" | "shadow" | "live" | "released"; version: number; timeoutMs: number };
+  metrics: {
+    usersSaved: number;
+    usersHarmed: number;
+    quarantined: number;
+    mismatchRate: number;
+    droppedEvents: number;
+  };
+  shadowAnalytics?: {
+    totalShadowSamples: number;
+    matches: number;
+    mismatches: number;
+    mismatchRate: number;
+    mismatchGroups?: Array<{
+      traitKey: string;
+      count: number;
+      examples?: Array<{
+        identity: string;
+        diffs?: Array<{ path: string; kind?: string; current?: unknown; next?: unknown }>;
+      }>;
+    }>;
+  };
+  quarantines?: Array<{ identity: string; reason: string; expiresAt: string }>;
+  stoppedSegments?: Array<{ trait: string; value: string; reason: string }>;
+}
+
 export function ReleaseDetailView({ id }: { id: string }) {
   const [rollout, setRollout] = useState<PlainRolloutDetail | null>(null);
+  const [parachuteRel, setParachuteRel] = useState<ParachuteReleaseDetail | null>(null);
+  const [activeTab, setActiveTab] = useState<"overview" | "agent">("agent");
   const [error, setError] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
 
@@ -38,14 +71,22 @@ export function ReleaseDetailView({ id }: { id: string }) {
     let active = true;
     const load = async () => {
       try {
-        const res = await fetch(`/api/rollouts/${encodeURIComponent(id)}`, { cache: "no-store" });
-        const data = await res.json();
+        const [rRes, pRes] = await Promise.all([
+          fetch(`/api/rollouts/${encodeURIComponent(id)}`, { cache: "no-store" }),
+          fetch(`/api/parachute/releases/${encodeURIComponent(id)}`, { cache: "no-store" }),
+        ]);
+        const data = rRes.ok ? await rRes.json() : {};
+        const pData = pRes.ok ? await pRes.json() : {};
         if (!active) return;
         if (data.rollout) {
           setRollout(data.rollout);
           setError(null);
-        } else {
-          setError(data.error || "Release not found");
+        }
+        if (pData.release) {
+          setParachuteRel(pData.release);
+          setError(null);
+        } else if (!data.rollout) {
+          setError(data.error || pData.error || "Release not found");
         }
       } catch (err: any) {
         if (active) setError(err?.message || "Failed to load release");
@@ -58,6 +99,107 @@ export function ReleaseDetailView({ id }: { id: string }) {
       clearInterval(timer);
     };
   }, [id]);
+
+  if (!rollout && parachuteRel) {
+    return (
+      <div className="space-y-6">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-2 text-sm font-medium text-zinc-500 hover:text-zinc-900 dark:text-slate-400 dark:hover:text-white"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          All releases
+        </Link>
+
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-3">
+              <h1 className="text-3xl font-bold tracking-tight text-zinc-950 dark:text-white font-mono">
+                {parachuteRel.flag}
+              </h1>
+              <StatusPill
+                label={parachuteRel.healthStatus === "healthy" ? "Healthy" : "Stopped"}
+                tone={parachuteRel.healthStatus === "healthy" ? "green" : "red"}
+              />
+              <span className="text-xs px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-slate-800 font-semibold text-zinc-700 dark:text-slate-200">
+                mode: {parachuteRel.settings.mode} (v{parachuteRel.settings.version})
+              </span>
+            </div>
+            {parachuteRel.healthReason && (
+              <p className="text-sm text-red-700 dark:text-red-300">{parachuteRel.healthReason}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <Card>
+            <CardContent className="p-5">
+              <div className="text-xs text-zinc-500 dark:text-slate-400">Users saved</div>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                {parachuteRel.metrics.usersSaved}
+              </div>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="p-5">
+              <div className="text-xs text-zinc-500 dark:text-slate-400">Users harmed</div>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-zinc-950 dark:text-white">
+                {parachuteRel.metrics.usersHarmed}
+              </div>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="p-5">
+              <div className="text-xs text-zinc-500 dark:text-slate-400">Quarantined</div>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-zinc-950 dark:text-white">
+                {parachuteRel.metrics.quarantined}
+              </div>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="p-5">
+              <div className="text-xs text-zinc-500 dark:text-slate-400">Shadow mismatch rate</div>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-zinc-950 dark:text-white">
+                {(parachuteRel.metrics.mismatchRate * 100).toFixed(1)}%
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+
+        {(parachuteRel.shadowAnalytics?.mismatchGroups?.length ?? 0) > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Shadow Mismatch Groups</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 text-xs">
+              {(parachuteRel.shadowAnalytics?.mismatchGroups ?? []).map((g) => {
+                const firstDiff = g.examples?.[0]?.diffs?.[0];
+                return (
+                  <div
+                    key={g.traitKey}
+                    className="rounded-lg border border-zinc-200 dark:border-slate-800 p-3 space-y-1"
+                  >
+                    <div className="font-semibold text-zinc-900 dark:text-white">
+                      Segment: <span className="font-mono">{g.traitKey}</span> ({g.count} mismatch
+                      {g.count === 1 ? "" : "es"})
+                    </div>
+                    {firstDiff && (
+                      <div className="font-mono text-zinc-600 dark:text-slate-400">
+                        {firstDiff.path}: {JSON.stringify(firstDiff.current)} →{" "}
+                        {JSON.stringify(firstDiff.next)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </CardContent>
+          </Card>
+        )}
+
+        <AgentInboxPanel flag={parachuteRel.flag} />
+      </div>
+    );
+  }
 
   if (!rollout) {
     return (
@@ -130,6 +272,31 @@ export function ReleaseDetailView({ id }: { id: string }) {
             <RolloutRail currentStep={rollout.currentStep} status={rollout.status} />
           </div>
 
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab("overview")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                activeTab === "overview"
+                  ? "bg-zinc-900 text-white border-zinc-900 dark:bg-white dark:text-zinc-900"
+                  : "border-zinc-200 dark:border-slate-700 text-zinc-700 dark:text-slate-300"
+              }`}
+            >
+              Overview
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("agent")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                activeTab === "agent"
+                  ? "bg-indigo-600 text-white border-indigo-600"
+                  : "border-zinc-200 dark:border-slate-700 text-zinc-700 dark:text-slate-300"
+              }`}
+            >
+              Agent
+            </button>
+          </div>
+
           <div className="shrink-0">
             {waitingApproval ? (
               <a
@@ -157,6 +324,9 @@ export function ReleaseDetailView({ id }: { id: string }) {
           </div>
         </div>
       </div>
+
+      {/* Parachute Agent Tab (always accessible) */}
+      {activeTab === "agent" && <AgentInboxPanel flag={rollout.featureName} />}
 
       {/* Headline KPIs Above Timeline */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

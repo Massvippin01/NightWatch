@@ -54,24 +54,71 @@ export function createDefaultSettings(mode: ParachuteMode = "off"): ParachuteSet
   };
 }
 
+export function createDefaultAgentState(): NonNullable<ParachuteDbState["agent"]> {
+  return {
+    plans: [],
+    proposals: [],
+    activity: [],
+    humanClicksByFlag: {},
+    releasedAtByFlag: {},
+    aiCallsByFlag: {},
+  };
+}
+
+export function ensureAgentState(db: ParachuteDbState): NonNullable<ParachuteDbState["agent"]> {
+  if (!db.agent) {
+    db.agent = createDefaultAgentState();
+  }
+  return db.agent;
+}
+
 export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState {
   if (!fs.existsSync(dbPath)) {
-    return { apiKeys: [], confirmations: [], releases: {}, updatedAt: new Date().toISOString() };
+    return {
+      apiKeys: [],
+      confirmations: [],
+      releases: {},
+      agent: createDefaultAgentState(),
+      updatedAt: new Date().toISOString(),
+    };
   }
   try {
     const raw = fs.readFileSync(dbPath, "utf8");
     if (!raw.trim()) {
-      return { apiKeys: [], confirmations: [], releases: {}, updatedAt: new Date().toISOString() };
+      return {
+        apiKeys: [],
+        confirmations: [],
+        releases: {},
+        agent: createDefaultAgentState(),
+        updatedAt: new Date().toISOString(),
+      };
     }
     const parsed = JSON.parse(raw) as Partial<ParachuteDbState>;
     return {
       apiKeys: Array.isArray(parsed.apiKeys) ? parsed.apiKeys : [],
       confirmations: Array.isArray(parsed.confirmations) ? parsed.confirmations : [],
       releases: parsed.releases && typeof parsed.releases === "object" ? parsed.releases : {},
+      agent: parsed.agent
+        ? {
+            plans: Array.isArray(parsed.agent.plans) ? parsed.agent.plans : [],
+            proposals: Array.isArray(parsed.agent.proposals) ? parsed.agent.proposals : [],
+            activity: Array.isArray(parsed.agent.activity) ? parsed.agent.activity : [],
+            humanClicksByFlag: parsed.agent.humanClicksByFlag || {},
+            releasedAtByFlag: parsed.agent.releasedAtByFlag || {},
+            aiCallsByFlag: parsed.agent.aiCallsByFlag || {},
+            ...(parsed.agent.lastLlmUsed ? { lastLlmUsed: parsed.agent.lastLlmUsed } : {}),
+          }
+        : createDefaultAgentState(),
       updatedAt: parsed.updatedAt || new Date().toISOString(),
     };
   } catch {
-    return { apiKeys: [], confirmations: [], releases: {}, updatedAt: new Date().toISOString() };
+    return {
+      apiKeys: [],
+      confirmations: [],
+      releases: {},
+      agent: createDefaultAgentState(),
+      updatedAt: new Date().toISOString(),
+    };
   }
 }
 

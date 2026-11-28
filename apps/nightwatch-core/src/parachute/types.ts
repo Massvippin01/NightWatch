@@ -1,3 +1,5 @@
+import type { AgentStateStore } from "./agent/types.js";
+
 export type ParachuteKeyScope = "browser" | "ingest" | "agent" | "admin";
 export type ParachuteMode = "off" | "shadow" | "live" | "released";
 export type IngestTrustLevel = "browser" | "server";
@@ -217,6 +219,7 @@ export interface ParachuteDbState {
   apiKeys: ParachuteApiKeyRecord[];
   confirmations: ConfirmationTokenRecord[];
   releases: Record<string, ReleaseRecord>;
+  agent?: AgentStateStore;
   updatedAt: string;
 }
 
