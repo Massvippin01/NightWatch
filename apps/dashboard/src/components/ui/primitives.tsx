@@ -57,6 +57,28 @@ export function CardContent({
   return <div className={`p-6 ${className}`}>{children}</div>;
 }
 
+export function Skeleton({ className = "h-4 w-full" }: { className?: string }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={`animate-pulse rounded-lg bg-zinc-200/80 dark:bg-slate-800/80 ${className}`}
+    />
+  );
+}
+
+export function SkeletonCard({ lines = 3 }: { lines?: number }) {
+  return (
+    <Card>
+      <CardContent className="p-6 space-y-3">
+        <Skeleton className="h-5 w-1/3" />
+        {Array.from({ length: lines }).map((_, idx) => (
+          <Skeleton key={idx} className={`h-4 ${idx === lines - 1 ? "w-2/3" : "w-full"}`} />
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
+
 export function StatusPill({
   label,
   tone,

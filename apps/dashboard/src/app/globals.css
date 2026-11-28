@@ -29,3 +29,35 @@ pre {
     transition-duration: 0.01ms !important;
   }
 }
+
+@keyframes parachute-canopy-open {
+  0% {
+    transform: translateY(-6px) scale(0.45);
+    opacity: 0.35;
+  }
+  55% {
+    transform: translateY(1px) scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes parachute-glide {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(3px);
+  }
+}
+
+.animate-parachute-open {
+  animation: parachute-canopy-open 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-parachute-glide {
+  animation: parachute-glide 2.2s ease-in-out infinite;
+}

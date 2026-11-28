@@ -3,6 +3,63 @@ import type { AgentStateStore } from "./agent/types.js";
 export type ParachuteKeyScope = "browser" | "ingest" | "agent" | "admin";
 export type ParachuteMode = "off" | "shadow" | "live" | "released";
 export type IngestTrustLevel = "browser" | "server";
+export type TeamRole = "owner" | "approver" | "viewer";
+
+export interface TeamMemberRecord {
+  id: string;
+  name: string;
+  email: string;
+  role: TeamRole;
+  createdAt: string;
+}
+
+export interface ProjectEnvironmentConfig {
+  name: string;
+  apiKey: string;
+  active: boolean;
+  localEvalIdentityOverrides: boolean;
+}
+
+export interface ProjectNotificationsConfig {
+  slackWebhookUrl?: string;
+  emailRecipients?: string[];
+  githubCommentsEnabled?: boolean;
+  lastTestAt?: string;
+}
+
+export interface ProjectSettingsState {
+  flagsmithMode: "self-hosted" | "cloud";
+  flagsmithApiUrl: string;
+  environments: ProjectEnvironmentConfig[];
+  notifications: ProjectNotificationsConfig;
+  team: TeamMemberRecord[];
+  activeMemberId: string;
+  updatedAt: string;
+}
+
+export interface LiveStreamEventRecord {
+  id: string;
+  timestamp: string;
+  flag: string;
+  kind: string;
+  mode: ParachuteMode | string;
+  identity?: string;
+  reason?: string;
+  latencyMs?: number;
+  parachuteOpened?: boolean;
+  traits?: Record<string, string | number | boolean>;
+}
+
+export interface AuditEntryRecord {
+  id: string;
+  timestamp: string;
+  flag?: string;
+  category: "settings" | "security" | "escalation" | "team" | "connect" | "agent";
+  action: string;
+  actor: string;
+  actorRole?: string;
+  detail: string;
+}
 
 export interface ParachuteApiKeyRecord {
   id: string;
@@ -62,6 +119,11 @@ export interface ParachuteSettings {
   learnedContractMinSamples?: number;
   learnedContractNullMinSamples?: number;
   autoActions: AutoActionConfig;
+  notifications?: {
+    slack?: boolean;
+    email?: boolean;
+    github?: boolean;
+  };
   version: number;
   updatedAt: string;
   updatedBy: string;
@@ -212,6 +274,9 @@ export interface ReleaseRecord {
   traitStats: Record<string, { trait: string; value: string; nextUsers: string[]; confirmedUsers: string[]; regressions: number }>;
   failureFingerprints: Record<string, FailureFingerprintRecord>;
   escalations: EscalationActionRecord[];
+  recentStreamEvents?: LiveStreamEventRecord[];
+  lastFlagsmithPushAt?: string;
+  sdkPickedUpAt?: string;
   updatedAt: string;
 }
 
@@ -220,6 +285,8 @@ export interface ParachuteDbState {
   confirmations: ConfirmationTokenRecord[];
   releases: Record<string, ReleaseRecord>;
   agent?: AgentStateStore;
+  projectSettings?: ProjectSettingsState;
+  auditLog?: AuditEntryRecord[];
   updatedAt: string;
 }
 

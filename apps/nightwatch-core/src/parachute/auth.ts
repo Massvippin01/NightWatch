@@ -205,6 +205,7 @@ export function enforceAsymmetricRiskControl(params: {
   db: ParachuteDbState;
   flag: string;
   keyRecord: ParachuteApiKeyRecord | null;
+  isLocalhostHuman?: boolean;
   actionType:
     | "settings_patch"
     | "settings_undo"
@@ -256,7 +257,7 @@ export function enforceAsymmetricRiskControl(params: {
   }
 
   if (!isRiskRaising) {
-    if (!keyRecord) {
+    if (!keyRecord && !params.isLocalhostHuman) {
       throw new ParachuteAuthError(401, "Missing API key.");
     }
     return { isRiskRaising: false };

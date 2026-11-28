@@ -17,6 +17,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/primitives";
+import { ConnectFlagCard } from "@/components/ConnectFlagCard";
 
 interface CheckItem {
   id: string;
@@ -305,22 +306,33 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
 
   if (alreadyConfigured) {
     return (
-      <div className="max-w-xl mx-auto py-8 space-y-6">
+      <div className="max-w-3xl mx-auto py-4 space-y-6">
+        <ConnectFlagCard />
         <Card>
-          <CardContent className="p-8 text-center space-y-4">
-            <div className="h-12 w-12 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center mx-auto">
-              <ShieldCheck className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
+          <CardContent className="p-6 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="h-10 w-10 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center">
+                <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+              </div>
+              <div>
+                <h1 className="text-lg font-bold text-zinc-950 dark:text-white">Flagsmith &amp; GitHub Connected</h1>
+                <p className="text-xs text-zinc-600 dark:text-slate-400">
+                  Credentials stored safely in Parachute volume. Manage keys, roles, and environments in Project Settings.
+                </p>
+              </div>
             </div>
-            <h1 className="text-2xl font-bold text-zinc-950 dark:text-white">Parachute is configured</h1>
-            <p className="text-sm sm:text-base text-zinc-600 dark:text-slate-400">
-              Setup is complete and locked. Credentials are stored safely in the Parachute data volume and are never shown again.
-            </p>
-            <div className="pt-2">
+            <div className="flex items-center gap-2.5">
+              <Link
+                href="/settings"
+                className="px-4 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 text-xs sm:text-sm font-semibold text-zinc-800 dark:text-slate-200 hover:bg-zinc-50 dark:hover:bg-slate-800"
+              >
+                Project Settings
+              </Link>
               <Link
                 href="/"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition-colors"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold transition-colors"
               >
-                Go to Releases
+                Overview
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </div>
@@ -331,7 +343,8 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
   }
 
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
+    <div className="max-w-3xl mx-auto space-y-6">
+      <ConnectFlagCard />
       {/* Progress Bar */}
       <div className="space-y-3">
         <div className="flex items-center justify-between text-xs sm:text-sm font-medium text-zinc-600 dark:text-slate-400">

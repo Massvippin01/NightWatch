@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { getStateFilePath } from "../state.js";
 import type {
+  AuditEntryRecord,
   ConfirmationTokenRecord,
   IncomingParachuteEvent,
   MismatchGroup,
@@ -11,6 +12,7 @@ import type {
   ParachuteKeyScope,
   ParachuteMode,
   ParachuteSettings,
+  ProjectSettingsState,
   QuarantineRecord,
   ReleaseMetricsSummary,
   ReleaseRecord,
@@ -48,10 +50,91 @@ export function createDefaultSettings(mode: ParachuteMode = "off"): ParachuteSet
       quarantineCap: 1000,
       segmentTraits: ["user_type", "platform", "country"],
     },
+    notifications: {
+      slack: false,
+      email: false,
+      github: true,
+    },
     version: 1,
     updatedAt: new Date().toISOString(),
     updatedBy: "system",
   };
+}
+
+export function createDefaultProjectSettings(): ProjectSettingsState {
+  const now = new Date().toISOString();
+  const aliceId = "member-alice";
+  return {
+    flagsmithMode:
+      (process.env.FLAGSMITH_API_URL || "").includes("api.flagsmith.com") ? "cloud" : "self-hosted",
+    flagsmithApiUrl: process.env.FLAGSMITH_API_URL || "http://localhost:8000/api/v1/",
+    environments: [
+      {
+        name: "Production",
+        apiKey: process.env.FLAGSMITH_CLIENT_KEY || "env_prod",
+        active: true,
+        localEvalIdentityOverrides: true,
+      },
+      {
+        name: "Staging",
+        apiKey: "env_staging_optional",
+        active: false,
+        localEvalIdentityOverrides: true,
+      },
+    ],
+    notifications: {
+      slackWebhookUrl: process.env.PARACHUTE_SLACK_WEBHOOK_URL || "",
+      emailRecipients: [],
+      githubCommentsEnabled: true,
+    },
+    team: [
+      {
+        id: "member-owner",
+        name: "Parachute Owner",
+        email: "owner@parachute.local",
+        role: "owner",
+        createdAt: now,
+      },
+      {
+        id: aliceId,
+        name: "Alice",
+        email: "alice@parachute.local",
+        role: "approver",
+        createdAt: now,
+      },
+      {
+        id: "member-bob",
+        name: "Bob",
+        email: "bob@parachute.local",
+        role: "viewer",
+        createdAt: now,
+      },
+    ],
+    activeMemberId: aliceId,
+    updatedAt: now,
+  };
+}
+
+export function ensureProjectSettings(db: ParachuteDbState): ProjectSettingsState {
+  if (!db.projectSettings) {
+    db.projectSettings = createDefaultProjectSettings();
+  }
+  return db.projectSettings;
+}
+
+export function appendAuditLog(
+  db: ParachuteDbState,
+  entry: Omit<AuditEntryRecord, "id" | "timestamp">
+): AuditEntryRecord {
+  if (!Array.isArray(db.auditLog)) db.auditLog = [];
+  const full: AuditEntryRecord = {
+    id: crypto.randomUUID(),
+    timestamp: new Date().toISOString(),
+    ...entry,
+  };
+  db.auditLog.push(full);
+  if (db.auditLog.length > 500) db.auditLog.shift();
+  return full;
 }
 
 export function createDefaultAgentState(): NonNullable<ParachuteDbState["agent"]> {
@@ -79,6 +162,8 @@ export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState
       confirmations: [],
       releases: {},
       agent: createDefaultAgentState(),
+      projectSettings: createDefaultProjectSettings(),
+      auditLog: [],
       updatedAt: new Date().toISOString(),
     };
   }
@@ -90,6 +175,8 @@ export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState
         confirmations: [],
         releases: {},
         agent: createDefaultAgentState(),
+        projectSettings: createDefaultProjectSettings(),
+        auditLog: [],
         updatedAt: new Date().toISOString(),
       };
     }
@@ -109,6 +196,8 @@ export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState
             ...(parsed.agent.lastLlmUsed ? { lastLlmUsed: parsed.agent.lastLlmUsed } : {}),
           }
         : createDefaultAgentState(),
+      projectSettings: parsed.projectSettings || createDefaultProjectSettings(),
+      auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : [],
       updatedAt: parsed.updatedAt || new Date().toISOString(),
     };
   } catch {
@@ -117,6 +206,8 @@ export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState
       confirmations: [],
       releases: {},
       agent: createDefaultAgentState(),
+      projectSettings: createDefaultProjectSettings(),
+      auditLog: [],
       updatedAt: new Date().toISOString(),
     };
   }
@@ -334,6 +425,9 @@ export function pushSettingsVersion(
     compare: patch.compare ? { ...prev.compare, ...patch.compare } : prev.compare,
     validators: patch.validators ? { ...prev.validators, ...patch.validators } : prev.validators,
     autoActions: patch.autoActions ? { ...prev.autoActions, ...patch.autoActions } : prev.autoActions,
+    notifications: patch.notifications
+      ? { ...(prev.notifications || {}), ...patch.notifications }
+      : prev.notifications,
     version: prev.version + 1,
     updatedAt: new Date().toISOString(),
     updatedBy,

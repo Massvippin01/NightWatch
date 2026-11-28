@@ -18,6 +18,7 @@ async function forward(req: Request, pathSegments: string[]) {
 
   const coreUrl = (process.env.NIGHTWATCH_CORE_URL || "http://127.0.0.1:4000").replace(/\/$/, "");
   const suffix = pathSegments.map(encodeURIComponent).join("/");
+  const search = new URL(req.url).search || "";
   const headers: Record<string, string> = {
     "x-nightwatch-proxy": "dashboard",
     "x-nightwatch-client-host": host || "localhost",
@@ -30,12 +31,23 @@ async function forward(req: Request, pathSegments: string[]) {
   }
 
   try {
-    const res = await fetch(`${coreUrl}/api/parachute/${suffix}`, {
+    const res = await fetch(`${coreUrl}/api/parachute/${suffix}${search}`, {
       method: req.method,
       headers,
       body,
       cache: "no-store",
     });
+    const contentType = res.headers.get("content-type") || "";
+    if (contentType.includes("text/event-stream")) {
+      return new Response(res.body, {
+        status: res.status,
+        headers: {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+        },
+      });
+    }
     const text = await res.text();
     const data = text ? JSON.parse(text) : {};
     return NextResponse.json(data, { status: res.status });

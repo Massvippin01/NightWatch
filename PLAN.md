@@ -728,6 +728,27 @@ Closed 6 correctness/latency holes discovered during SDK review, each verified w
 
 ---
 
+## Phase P3 Dashboard (`apps/dashboard/`, `apps/nightwatch-core/src/parachute/`)
+- **Information Architecture & Shell ([AppHeader.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/AppHeader.tsx), [layout.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/app/layout.tsx), [page.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/app/page.tsx), [ParachuteOverviewSection.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/ParachuteOverviewSection.tsx))**:
+  - Top-level Overview (`/`), Connect Wizard (`/setup`), Project Settings (`/settings`), Audit Log (`/audit`), History (`/history`), light/dark toggle, skeleton loaders, teaching empty states, keyboard shortcuts (`g o`, `g c`, `g s`, `g a`, `t`, `?`, `1–7`), and active human session switcher (`owner` / `approver` / `viewer`).
+- **Release Room (`/releases/[id]`, [ReleaseDetailView.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/ReleaseDetailView.tsx), [release-room/](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/release-room/ReleaseLiveTab.tsx))**:
+  - **Live**: SSE real-time stream (`/api/parachute/releases/:flag/stream`) + SVG Parachute opening animation, 4 animated counters, asymmetric mode switcher (1-click risk lowering; risk raising gated by logged-in `owner`/`approver` + confirmation summary; `viewer` blocked with `403`).
+  - **Shadow**: mismatch rate, grouped trait combinations (`coupon=..., user_type=...`), up to 5 redacted diffs per group, noise report with 1-click field ignore, and learned contract schema view.
+  - **Failures**: grouped failure fingerprints + post-commit / async post-return / G6 uncounted both-failed counters.
+  - **Users**: active segment stops, quarantined identities table with expiry & logged-in unquarantine action.
+  - **Settings**: exposes every SPEC release setting (`mode`, `timeoutMs`, `shadowKind`, `shadowSample`, `calibrationSample`, `compare.*`, `validators.*`, `learnedContract.*`, `autoActions.*`, `quarantineTtlSeconds`, `quarantineCap`, watched `segmentTraits`, per-flag `notifications`), inline validation, live *"What changes, for whom"* preview, Flagsmith sync status (**"Live in Flagsmith ✓"**), versioning & one-click Undo.
+  - **History & Agent**: release settings versions + escalations timeline, plus Agent Inbox & interactive chat.
+- **Project Settings (`/settings`), 2-Min Connect Wizard (`/setup`, [ConnectFlagCard.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/ConnectFlagCard.tsx)), & Audit Log (`/audit`)**:
+  - Flagsmith Cloud/self-hosted connection, environment switcher, scoped API keys (`browser`, `ingest`, `agent`, `admin`) with revoke, team roles (`owner`/`approver`/`viewer`), optional Slack/Email/GitHub notifications + test, flag-specific TS/React/Python snippets with live first-event verification, and searchable Audit Log.
+- **Playwright E2E UI Tests, Page Screenshots & Recorded GIFs ([test_dashboard_ui.py](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/e2e/test_dashboard_ui.py))**:
+  - Verified every page, tab, control, role gate, validation error, Flagsmith sync badge, Undo, and responsive mobile layout (`390x844`, 0 page errors, 0 HTTP 500s).
+  - Recorded GIFs: [parachute-opening.gif](file:///c:/Users/massv/Desktop/NightWatch/docs/parachute-opening.gif), [shadow-diff.gif](file:///c:/Users/massv/Desktop/NightWatch/docs/shadow-diff.gif), [settings-live.gif](file:///c:/Users/massv/Desktop/NightWatch/docs/settings-live.gif).
+  - Page screenshots saved in `docs/`: [page-overview.png](file:///c:/Users/massv/Desktop/NightWatch/docs/page-overview.png), [page-connect-wizard.png](file:///c:/Users/massv/Desktop/NightWatch/docs/page-connect-wizard.png), [page-project-settings.png](file:///c:/Users/massv/Desktop/NightWatch/docs/page-project-settings.png), [page-audit-log.png](file:///c:/Users/massv/Desktop/NightWatch/docs/page-audit-log.png), [page-release-live.png](file:///c:/Users/massv/Desktop/NightWatch/docs/page-release-live.png), [page-release-shadow.png](file:///c:/Users/massv/Desktop/NightWatch/docs/page-release-shadow.png), [page-release-failures.png](file:///c:/Users/massv/Desktop/NightWatch/docs/page-release-failures.png), [page-release-users.png](file:///c:/Users/massv/Desktop/NightWatch/docs/page-release-users.png), [page-release-settings.png](file:///c:/Users/massv/Desktop/NightWatch/docs/page-release-settings.png), [page-release-history.png](file:///c:/Users/massv/Desktop/NightWatch/docs/page-release-history.png).
+
+**PHASE P3 DASHBOARD: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

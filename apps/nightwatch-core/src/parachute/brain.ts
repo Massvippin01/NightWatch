@@ -9,6 +9,7 @@ import { betaZeroControlBeatsTreatment } from "../rules.js";
 import { enforceAsymmetricRiskControl, lowerModeOneLevel } from "./auth.js";
 import type { FlagsmithSyncAdapter } from "./flagsmith_sync.js";
 import {
+  appendAuditLog,
   computeReleaseMetrics,
   computeShadowAnalytics,
   ensureReleaseRecord,
@@ -21,6 +22,7 @@ import {
 import type {
   IncomingParachuteEvent,
   IngestTrustLevel,
+  LiveStreamEventRecord,
   ParachuteApiKeyRecord,
   ParachuteDbState,
   ParachuteSettings,
@@ -29,6 +31,52 @@ import type {
 } from "./types.js";
 
 const CORROBORATION_WINDOW_MS = 10 * 60 * 1000;
+const releaseStreamListeners = new Map<string, Set<(ev: LiveStreamEventRecord) => void>>();
+
+export function subscribeReleaseStream(
+  flag: string,
+  listener: (ev: LiveStreamEventRecord) => void
+): () => void {
+  let set = releaseStreamListeners.get(flag);
+  if (!set) {
+    set = new Set();
+    releaseStreamListeners.set(flag, set);
+  }
+  set.add(listener);
+  return () => {
+    set?.delete(listener);
+    if (set && set.size === 0) {
+      releaseStreamListeners.delete(flag);
+    }
+  };
+}
+
+export function publishReleaseStreamEvent(
+  rel: ReleaseRecord,
+  ev: Omit<LiveStreamEventRecord, "id" | "timestamp"> & { timestamp?: string }
+): LiveStreamEventRecord {
+  const full: LiveStreamEventRecord = {
+    id: crypto.randomUUID(),
+    timestamp: ev.timestamp || new Date().toISOString(),
+    ...ev,
+  };
+  if (!Array.isArray(rel.recentStreamEvents)) rel.recentStreamEvents = [];
+  rel.recentStreamEvents.push(full);
+  if (rel.recentStreamEvents.length > 80) {
+    rel.recentStreamEvents.shift();
+  }
+  const listeners = releaseStreamListeners.get(rel.flag);
+  if (listeners) {
+    for (const cb of listeners) {
+      try {
+        cb(full);
+      } catch {
+        // ignore listener errors
+      }
+    }
+  }
+  return full;
+}
 
 function pushUnique(arr: string[], val: string): void {
   if (!arr.includes(val)) arr.push(val);
@@ -456,6 +504,7 @@ export async function processIngestEvents(
     const nowIso = new Date().toISOString();
     const nowMs = Date.now();
     rel.updatedAt = nowIso;
+    rel.sdkPickedUpAt = nowIso;
 
     if (ev.kind === "execution") {
       rel.metrics.totalExecutions += 1;
@@ -463,12 +512,29 @@ export async function processIngestEvents(
         rel.metrics.nextExecutions += 1;
         recordTraitObservation(rel, ev.traits, ev.identity, false);
       }
+      publishReleaseStreamEvent(rel, {
+        flag: rel.flag,
+        kind: "execution",
+        mode: ev.mode || rel.settings.mode,
+        identity: ev.identity,
+        latencyMs: ev.latencyMs,
+        traits: ev.traits,
+        parachuteOpened: false,
+      });
       continue;
     }
 
     // G6: when current() also fails on the same request, count NOTHING against the release
     if (ev.kind === "both_failed") {
       rel.metrics.bothFailedCount += 1;
+      publishReleaseStreamEvent(rel, {
+        flag: rel.flag,
+        kind: "both_failed",
+        mode: ev.mode || rel.settings.mode,
+        identity: ev.identity,
+        reason: ev.errorMessage || ev.reason || "Both next() and current() failed",
+        parachuteOpened: false,
+      });
       continue;
     }
 
@@ -496,6 +562,15 @@ export async function processIngestEvents(
         else rel.metrics.shadowErrors += 1;
         recordShadowGroupDiff(rel, ev);
       }
+      publishReleaseStreamEvent(rel, {
+        flag: rel.flag,
+        kind: ev.kind,
+        mode: "shadow",
+        identity: ev.identity,
+        reason: ev.errorMessage || ev.reason,
+        traits: ev.traits,
+        parachuteOpened: false,
+      });
       continue;
     }
 
@@ -513,6 +588,16 @@ export async function processIngestEvents(
     }
 
     const reason = ev.reason || ev.errorMessage || ev.kind;
+    publishReleaseStreamEvent(rel, {
+      flag: rel.flag,
+      kind: ev.kind,
+      mode: ev.mode || rel.settings.mode,
+      identity: ev.identity,
+      reason,
+      latencyMs: ev.latencyMs,
+      traits: ev.traits,
+      parachuteOpened: isConfirmedInRequest,
+    });
 
     // P2.1 Trust Boundary: browser key scope -> can ONLY quarantine that one identity;
     // NEVER triggers or counts toward segment/global escalation unless corroborated by server events within 10m.
@@ -585,6 +670,7 @@ export async function updateReleaseSettings(params: {
   flag: string;
   patch: Partial<ParachuteSettings>;
   keyRecord: ParachuteApiKeyRecord | null;
+  isLocalhostHuman?: boolean;
   approver?: string;
   confirmationToken?: string;
 }): Promise<ParachuteSettings> {
@@ -593,6 +679,7 @@ export async function updateReleaseSettings(params: {
     db: params.db,
     flag: params.flag,
     keyRecord: params.keyRecord,
+    isLocalhostHuman: params.isLocalhostHuman,
     actionType: "settings_patch",
     currentSettings: rel.settings,
     nextSettingsPatch: params.patch,
@@ -616,6 +703,22 @@ export async function updateReleaseSettings(params: {
     rel.featureId,
     serializeSettingsForFlagsmith(updated)
   );
+  rel.lastFlagsmithPushAt = updated.updatedAt;
+  publishReleaseStreamEvent(rel, {
+    flag: params.flag,
+    kind: "settings_update",
+    mode: updated.mode,
+    reason: `Settings v${updated.version} pushed to Flagsmith by ${actor}`,
+    parachuteOpened: false,
+  });
+  appendAuditLog(params.db, {
+    flag: params.flag,
+    category: "settings",
+    action: "settings_update",
+    actor,
+    actorRole: params.confirmationToken ? "approver" : params.keyRecord?.scope || "human",
+    detail: `Updated settings to v${updated.version} (mode=${updated.mode}, timeout=${updated.timeoutMs}ms)`,
+  });
 
   if (updated.mode === "released" && prevMode !== "released") {
     await cleanupAllQuarantines(rel, params.sync, "release transitioned to 'released'");
@@ -654,6 +757,7 @@ export async function undoReleaseSettings(params: {
   sync: FlagsmithSyncAdapter;
   flag: string;
   keyRecord: ParachuteApiKeyRecord | null;
+  isLocalhostHuman?: boolean;
   approver?: string;
   confirmationToken?: string;
 }): Promise<ParachuteSettings | null> {
@@ -663,6 +767,7 @@ export async function undoReleaseSettings(params: {
     db: params.db,
     flag: params.flag,
     keyRecord: params.keyRecord,
+    isLocalhostHuman: params.isLocalhostHuman,
     actionType: "settings_undo",
     currentSettings: rel.settings,
     nextSettingsPatch: peekPrev,
@@ -677,6 +782,14 @@ export async function undoReleaseSettings(params: {
     rel.featureId,
     serializeSettingsForFlagsmith(reverted)
   );
+  rel.lastFlagsmithPushAt = reverted.updatedAt;
+  appendAuditLog(params.db, {
+    flag: params.flag,
+    category: "settings",
+    action: "settings_undo",
+    actor,
+    detail: `Reverted settings to v${reverted.version} (mode=${reverted.mode})`,
+  });
   return reverted;
 }
 
@@ -686,6 +799,7 @@ export async function performRiskAction(params: {
   flag: string;
   action: "lower_mode" | "quarantine" | "stop_segment" | "promote" | "raise_risk" | "unquarantine";
   keyRecord: ParachuteApiKeyRecord | null;
+  isLocalhostHuman?: boolean;
   approver?: string;
   confirmationToken?: string;
   reason?: string;
@@ -699,6 +813,7 @@ export async function performRiskAction(params: {
     db: params.db,
     flag: params.flag,
     keyRecord: params.keyRecord,
+    isLocalhostHuman: params.isLocalhostHuman,
     actionType: params.action,
     currentSettings: rel.settings,
     nextSettingsPatch: params.targetMode ? { mode: params.targetMode } : undefined,
@@ -716,6 +831,7 @@ export async function performRiskAction(params: {
       db: params.db,
       flag: params.flag,
       keyRecord: params.keyRecord,
+      isLocalhostHuman: params.isLocalhostHuman,
       actionType: "settings_patch",
       currentSettings: rel.settings,
       nextSettingsPatch: { mode: nextMode },
@@ -810,6 +926,13 @@ export function buildReleaseApiView(rel: ReleaseRecord) {
     segmentStops: rel.segmentStops,
     failureFingerprints: Object.values(rel.failureFingerprints),
     escalations: rel.escalations,
+    recentStreamEvents: (rel.recentStreamEvents ?? []).slice(-40),
+    learnedContract: rel.settings.learnedContract ?? null,
+    flagsmithSyncStatus: {
+      pushedAt: rel.lastFlagsmithPushAt ?? rel.settings.updatedAt,
+      sdkPickedUpAt: rel.sdkPickedUpAt ?? null,
+      liveInFlagsmith: Boolean(rel.featureId || rel.lastFlagsmithPushAt),
+    },
     updatedAt: rel.updatedAt,
   };
 }

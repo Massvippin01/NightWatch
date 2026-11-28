@@ -2,11 +2,11 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { ArrowRight, ExternalLink, ShieldCheck } from "lucide-react";
 import { Card, CardContent, StatusPill } from "@/components/ui/primitives";
 import { ParachuteApprovePanel } from "@/components/ParachuteApprovePanel";
 import { AgentInboxPanel } from "@/components/AgentInboxPanel";
+import { ParachuteOverviewSection } from "@/components/ParachuteOverviewSection";
 import {
   buildStatusSentence,
   deriveStatusDisplay,
@@ -16,21 +16,12 @@ import {
 } from "@/lib/plain";
 
 export default function ReleasesPage() {
-  const router = useRouter();
   const [rollouts, setRollouts] = useState<PlainRolloutSummary[]>([]);
   const [totalDroppedEvents, setTotalDroppedEvents] = useState(0);
   const [offline, setOffline] = useState(false);
 
   useEffect(() => {
     let active = true;
-    fetch("/api/setup/status", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((s) => {
-        if (active && s && s.configured === false) {
-          router.replace("/setup");
-        }
-      })
-      .catch(() => { });
 
     const load = async () => {
       try {
@@ -50,7 +41,7 @@ export default function ReleasesPage() {
       active = false;
       clearInterval(timer);
     };
-  }, [router]);
+  }, []);
 
   const waitingRelease = rollouts.find((r) => needsHumanApproval(r));
 
@@ -110,6 +101,8 @@ export default function ReleasesPage() {
           </a>
         </div>
       )}
+
+      <ParachuteOverviewSection />
 
       <AgentInboxPanel />
 

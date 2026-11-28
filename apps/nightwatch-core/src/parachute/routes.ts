@@ -12,6 +12,7 @@ import {
   cleanupExpiredQuarantines,
   performRiskAction,
   processIngestEvents,
+  subscribeReleaseStream,
   undoReleaseSettings,
   updateReleaseSettings,
 } from "./brain.js";
@@ -20,10 +21,12 @@ import {
   type FlagsmithSyncAdapter,
 } from "./flagsmith_sync.js";
 import {
+  appendAuditLog,
   buildWhatChangesSummary,
   createApiKeyRecord,
   createConfirmationToken,
   ensureAgentState,
+  ensureProjectSettings,
   ensureReleaseRecord,
   loadParachuteDb,
   saveParachuteDb,
@@ -122,6 +125,38 @@ export async function handleParachuteRoutes(
       return true;
     }
 
+    if (method === "GET" && urlPath.startsWith("/api/parachute/releases/") && urlPath.endsWith("/stream")) {
+      const flag = decodeURIComponent(
+        urlPath.slice("/api/parachute/releases/".length, -"/stream".length)
+      );
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "Access-Control-Allow-Origin": "*",
+      });
+      const existing = db.releases[flag];
+      const initialEvents = (existing?.recentStreamEvents ?? []).slice(-25);
+      res.write(`event: snapshot\ndata: ${JSON.stringify({ flag, events: initialEvents })}\n\n`);
+
+      const unsubscribe = subscribeReleaseStream(flag, (ev) => {
+        if (!res.writableEnded) {
+          res.write(`event: parachute\ndata: ${JSON.stringify(ev)}\n\n`);
+        }
+      });
+      const heartbeat = setInterval(() => {
+        if (!res.writableEnded) {
+          res.write(`event: ping\ndata: ${JSON.stringify({ ts: Date.now() })}\n\n`);
+        }
+      }, 15_000);
+
+      req.on("close", () => {
+        clearInterval(heartbeat);
+        unsubscribe();
+      });
+      return true;
+    }
+
     if (method === "GET" && urlPath.startsWith("/api/parachute/releases/")) {
       const flag = decodeURIComponent(urlPath.slice("/api/parachute/releases/".length));
       const rel = db.releases[flag];
@@ -133,8 +168,85 @@ export async function handleParachuteRoutes(
       return true;
     }
 
+    if (method === "GET" && urlPath === "/api/parachute/project-settings") {
+      if (!isLocalhostRequest(req)) {
+        requireScopedKey(db, rawKey, ["admin", "agent"]);
+      }
+      const ps = ensureProjectSettings(db);
+      const maskedKeys = db.apiKeys.map((k) => ({
+        id: k.id,
+        name: k.name,
+        scope: k.scope,
+        projectId: k.projectId,
+        allowedFlags: k.allowedFlags,
+        prefix: k.prefix,
+        createdAt: k.createdAt,
+        revokedAt: k.revokedAt,
+      }));
+      sendJson(res, 200, { projectSettings: ps, keys: maskedKeys });
+      return true;
+    }
+
+    if (method === "GET" && urlPath === "/api/parachute/audit") {
+      if (!isLocalhostRequest(req)) {
+        requireScopedKey(db, rawKey, ["admin", "agent"]);
+      }
+      const reqUrl = new URL(req.url || urlPath, "http://localhost");
+      const flagFilter = reqUrl.searchParams.get("flag") || "";
+      const categoryFilter = reqUrl.searchParams.get("category") || "";
+      const entries: Array<{
+        id: string;
+        timestamp: string;
+        flag?: string;
+        category: string;
+        action: string;
+        actor: string;
+        actorRole?: string;
+        detail: string;
+      }> = [];
+      for (const a of db.auditLog ?? []) {
+        entries.push(a);
+      }
+      for (const rel of Object.values(db.releases)) {
+        for (const e of rel.escalations) {
+          entries.push({
+            id: e.id,
+            timestamp: e.timestamp,
+            flag: e.flag,
+            category: e.action === "settings_update" || e.action === "raise_risk" ? "settings" : "escalation",
+            action: e.action,
+            actor: e.actor,
+            actorRole: e.actorScope,
+            detail: e.reason,
+          });
+        }
+      }
+      for (const act of db.agent?.activity ?? []) {
+        entries.push({
+          id: act.id,
+          timestamp: act.timestamp,
+          flag: act.flag,
+          category: "agent",
+          action: act.stepType,
+          actor: act.actor,
+          actorRole: "agent",
+          detail: `${act.what} (${act.why})`,
+        });
+      }
+      entries.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+      const filtered = entries.filter((item) => {
+        if (flagFilter && item.flag !== flagFilter) return false;
+        if (categoryFilter && item.category !== categoryFilter) return false;
+        return true;
+      });
+      sendJson(res, 200, { entries: filtered.slice(0, 200) });
+      return true;
+    }
+
     if (method === "GET" && urlPath === "/api/parachute/keys") {
-      requireScopedKey(db, rawKey, ["admin"]);
+      if (!isLocalhostRequest(req) || rawKey) {
+        requireScopedKey(db, rawKey, ["admin"]);
+      }
       const safeKeys = db.apiKeys.map((k) => ({
         id: k.id,
         name: k.name,
@@ -157,7 +269,9 @@ export async function handleParachuteRoutes(
     const body = await readJsonBodyLimited(req);
 
     if (urlPath === "/api/parachute/keys") {
-      requireScopedKey(db, rawKey, ["admin"]);
+      if (!isLocalhostRequest(req) || rawKey) {
+        requireScopedKey(db, rawKey, ["admin"]);
+      }
       const scope = body?.scope as ParachuteKeyScope;
       if (scope !== "browser" && scope !== "ingest" && scope !== "agent" && scope !== "admin") {
         sendJson(res, 400, {
@@ -168,6 +282,12 @@ export async function handleParachuteRoutes(
       const created = createApiKeyRecord(db, String(body?.name || scope), scope, {
         projectId: typeof body?.projectId === "number" ? body.projectId : 1,
         allowedFlags: Array.isArray(body?.allowedFlags) ? body.allowedFlags.map(String) : undefined,
+      });
+      appendAuditLog(db, {
+        category: "security",
+        action: "api_key_created",
+        actor: typeof body?.actor === "string" ? body.actor : "human",
+        detail: `Created '${created.record.name}' (${created.record.scope} scope, prefix ${created.record.prefix}...)`,
       });
       saveParachuteDb(db);
       sendJson(res, 201, {
@@ -182,6 +302,179 @@ export async function handleParachuteRoutes(
         },
         secret: created.rawKey,
       });
+      return true;
+    }
+
+    if (urlPath.startsWith("/api/parachute/keys/") && urlPath.endsWith("/revoke")) {
+      if (!isLocalhostRequest(req) || rawKey) {
+        requireScopedKey(db, rawKey, ["admin"]);
+      }
+      const keyId = decodeURIComponent(
+        urlPath.slice("/api/parachute/keys/".length, -"/revoke".length)
+      );
+      const found = db.apiKeys.find((k) => k.id === keyId);
+      if (!found) {
+        sendJson(res, 404, { error: `API key '${keyId}' not found.` });
+        return true;
+      }
+      found.revokedAt = new Date().toISOString();
+      appendAuditLog(db, {
+        category: "security",
+        action: "api_key_revoked",
+        actor: typeof body?.actor === "string" ? body.actor : "human",
+        detail: `Revoked key '${found.name}' (${found.scope})`,
+      });
+      saveParachuteDb(db);
+      sendJson(res, 200, { ok: true, id: found.id, revokedAt: found.revokedAt });
+      return true;
+    }
+
+    if (urlPath === "/api/parachute/project-settings") {
+      if (!isLocalhostRequest(req) || rawKey) {
+        requireScopedKey(db, rawKey, ["admin"]);
+      }
+      const ps = ensureProjectSettings(db);
+      if (body?.flagsmithMode === "cloud" || body?.flagsmithMode === "self-hosted") {
+        ps.flagsmithMode = body.flagsmithMode;
+      }
+      if (typeof body?.flagsmithApiUrl === "string" && body.flagsmithApiUrl.trim()) {
+        ps.flagsmithApiUrl = body.flagsmithApiUrl.trim();
+      }
+      if (Array.isArray(body?.environments)) {
+        ps.environments = body.environments.map((e: any) => ({
+          name: String(e?.name || "Production"),
+          apiKey: String(e?.apiKey || ""),
+          active: Boolean(e?.active),
+          localEvalIdentityOverrides: e?.localEvalIdentityOverrides !== false,
+        }));
+      }
+      if (body?.notifications && typeof body.notifications === "object") {
+        ps.notifications = {
+          slackWebhookUrl:
+            typeof body.notifications.slackWebhookUrl === "string"
+              ? body.notifications.slackWebhookUrl.trim()
+              : ps.notifications.slackWebhookUrl,
+          emailRecipients: Array.isArray(body.notifications.emailRecipients)
+            ? body.notifications.emailRecipients.map(String).filter(Boolean)
+            : ps.notifications.emailRecipients,
+          githubCommentsEnabled:
+            body.notifications.githubCommentsEnabled !== undefined
+              ? Boolean(body.notifications.githubCommentsEnabled)
+              : ps.notifications.githubCommentsEnabled,
+          ...(body?.testNotification ? { lastTestAt: new Date().toISOString() } : {}),
+        };
+      }
+      if (body?.testNotification) {
+        ps.notifications.lastTestAt = new Date().toISOString();
+      }
+      ps.updatedAt = new Date().toISOString();
+      appendAuditLog(db, {
+        category: "settings",
+        action: body?.testNotification ? "notification_test" : "project_settings_updated",
+        actor: typeof body?.actor === "string" ? body.actor : "human",
+        detail: body?.testNotification
+          ? `Tested project notifications (Slack=${Boolean(ps.notifications.slackWebhookUrl)}, GitHub=${Boolean(ps.notifications.githubCommentsEnabled)})`
+          : `Updated Flagsmith (${ps.flagsmithMode}: ${ps.flagsmithApiUrl}) and notification settings`,
+      });
+      saveParachuteDb(db);
+      sendJson(res, 200, { ok: true, projectSettings: ps });
+      return true;
+    }
+
+    if (urlPath === "/api/parachute/project-settings/team") {
+      if (!isLocalhostRequest(req) || rawKey) {
+        requireScopedKey(db, rawKey, ["admin"]);
+      }
+      const ps = ensureProjectSettings(db);
+      if (typeof body?.activeMemberId === "string") {
+        const m = ps.team.find((t) => t.id === body.activeMemberId);
+        if (!m) {
+          sendJson(res, 404, { error: "Team member not found." });
+          return true;
+        }
+        ps.activeMemberId = m.id;
+        appendAuditLog(db, {
+          category: "team",
+          action: "session_switched",
+          actor: m.name,
+          actorRole: m.role,
+          detail: `Active human session switched to ${m.name} (${m.role})`,
+        });
+      } else if (body?.member && typeof body.member.name === "string") {
+        const role =
+          body.member.role === "owner" ||
+          body.member.role === "approver" ||
+          body.member.role === "viewer"
+            ? body.member.role
+            : "viewer";
+        const newMember = {
+          id: `member-${Date.now()}`,
+          name: body.member.name.trim(),
+          email: String(body.member.email || `${body.member.name.toLowerCase()}@parachute.local`),
+          role,
+          createdAt: new Date().toISOString(),
+        };
+        ps.team.push(newMember);
+        appendAuditLog(db, {
+          category: "team",
+          action: "team_member_added",
+          actor: typeof body?.actor === "string" ? body.actor : "Owner",
+          detail: `Added team member ${newMember.name} with role '${newMember.role}'`,
+        });
+      } else if (typeof body?.memberId === "string" && (body?.role === "owner" || body?.role === "approver" || body?.role === "viewer")) {
+        const target = ps.team.find((t) => t.id === body.memberId);
+        if (!target) {
+          sendJson(res, 404, { error: "Team member not found." });
+          return true;
+        }
+        target.role = body.role;
+        appendAuditLog(db, {
+          category: "team",
+          action: "team_role_changed",
+          actor: typeof body?.actor === "string" ? body.actor : "Owner",
+          detail: `Changed role of ${target.name} to '${target.role}'`,
+        });
+      }
+      ps.updatedAt = new Date().toISOString();
+      saveParachuteDb(db);
+      sendJson(res, 200, { ok: true, projectSettings: ps });
+      return true;
+    }
+
+    if (urlPath === "/api/parachute/connect/test-event") {
+      if (!isLocalhostRequest(req)) {
+        requireScopedKey(db, rawKey, ["admin", "ingest"]);
+      }
+      const flag = String(body?.flag || "new_checkout").trim() || "new_checkout";
+      const kind = String(body?.kind || "execution");
+      const rel = ensureReleaseRecord(db, flag, 1);
+      await processIngestEvents(
+        db,
+        syncAdapter,
+        {
+          events: [
+            {
+              flag,
+              kind,
+              mode: rel.settings.mode,
+              identity: String(body?.identity || `connect-probe-${Date.now().toString().slice(-4)}`),
+              traits: body?.traits || { user_type: "guest", platform: "web" },
+              latencyMs: 12,
+              ...(kind === "regression_recovered" ? { errorMessage: "Demo Parachute test catch" } : {}),
+            },
+          ],
+        },
+        { trustLevel: "server", projectId: rel.projectId }
+      );
+      appendAuditLog(db, {
+        flag,
+        category: "connect",
+        action: "first_event_verified",
+        actor: "connect-wizard",
+        detail: `Live Connect Wizard verified '${kind}' event for '${flag}'`,
+      });
+      saveParachuteDb(db);
+      sendJson(res, 200, { ok: true, release: buildReleaseApiView(db.releases[flag]) });
       return true;
     }
 
@@ -254,6 +547,16 @@ export async function handleParachuteRoutes(
           sendJson(res, 400, { error: "Human 'approver' name is required to prepare confirmation." });
           return true;
         }
+        const ps = ensureProjectSettings(db);
+        const matchedMember =
+          ps.team.find((m) => m.name.toLowerCase() === approver.toLowerCase()) ||
+          ps.team.find((m) => m.id === ps.activeMemberId);
+        if (matchedMember && matchedMember.role === "viewer") {
+          sendJson(res, 403, {
+            error: `Forbidden: '${matchedMember.name}' has role 'viewer'. Raising risk requires a logged-in approver or owner.`,
+          });
+          return true;
+        }
         const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["admin", "agent"]) : null;
         if (!keyRecord && !isLocalhostRequest(req)) {
           sendJson(res, 403, { error: "Dashboard Approve confirmation is only reachable from localhost." });
@@ -301,6 +604,7 @@ export async function handleParachuteRoutes(
           sync: syncAdapter,
           flag,
           keyRecord,
+          isLocalhostHuman: !keyRecord && isLocalhostRequest(req),
           approver: typeof body?.approver === "string" ? body.approver : undefined,
           confirmationToken:
             typeof body?.confirmationToken === "string" ? body.confirmationToken : undefined,
@@ -330,6 +634,7 @@ export async function handleParachuteRoutes(
           flag,
           patch: body?.settings ?? body ?? {},
           keyRecord,
+          isLocalhostHuman: !keyRecord && isLocalhostRequest(req),
           approver: typeof body?.approver === "string" ? body.approver : undefined,
           confirmationToken:
             typeof body?.confirmationToken === "string" ? body.confirmationToken : undefined,
@@ -368,6 +673,7 @@ export async function handleParachuteRoutes(
           flag,
           action: action as any,
           keyRecord,
+          isLocalhostHuman: !keyRecord && isLocalhostRequest(req),
           approver: typeof body?.approver === "string" ? body.approver : undefined,
           confirmationToken:
             typeof body?.confirmationToken === "string" ? body.confirmationToken : undefined,
