@@ -516,14 +516,15 @@ async function runScenario(
     const defBranch = repoMeta.default_branch || "main";
     const refMeta: any = await fetch(`https://api.github.com/repos/${repoSlug}/git/ref/heads/${defBranch}`, { headers: ghHdr }).then((r) => r.json());
     const baseSha = refMeta.object.sha;
-    const branchName = `e2e-highrisk-${Date.now()}`;
+    const runTag = Date.now();
+    const branchName = `e2e-highrisk-${runTag}`;
     await fetch(`https://api.github.com/repos/${repoSlug}/git/refs`, {
       method: "POST",
       headers: ghHdr,
       body: JSON.stringify({ ref: `refs/heads/${branchName}`, sha: baseSha }),
     });
 
-    const padComments = Array.from({ length: 240 }, (_, k) => `  // pricing tier rule ${k + 1}`).join("\n");
+    const padComments = Array.from({ length: 240 }, (_, k) => `  // pricing tier rule ${runTag} #${k + 1}`).join("\n");
     const pricingContent = [
       `export async function computeNewCheckoutPrice(fsClient: any, userId: string, amount: number) {`,
       `  const flag = await fsClient.getExperimentFlag("new_checkout", userId);`,
@@ -538,6 +539,7 @@ async function runScenario(
       padComments,
     ].join("\n");
     const complexContent = [
+      `// billing switch revision ${runTag}`,
       `export async function routeCheckoutSwitch(fsClient: any, userId: string) {`,
       `  const flag = await fsClient.getExperimentFlag("new_checkout", userId);`,
       `  const variant = flag.variant;`,
@@ -1004,7 +1006,7 @@ async function runScenario(
         `docker compose exec -T nightwatch-core node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('/data/state.json','utf8'));s.releaseWindows=s._savedWin;delete s._savedWin;fs.writeFileSync('/data/state.json',JSON.stringify(s,null,2));"`
       );
       await new Promise((r) => setTimeout(r, 2500));
-      runCmd("pnpm sim -- --users 1350 --rate 85 --scenario normal --seed 42");
+      runCmd("pnpm sim -- --users 1650 --rate 85 --scenario normal --seed 42");
       const waitingWin = await waitForState(
         "Accelerator held at Step 1 due to release window",
         (s) => s.lastAcceleratorAction === "WAITING_RELEASE_WINDOW" && s.currentStep === 1,
@@ -1015,7 +1017,7 @@ async function runScenario(
       }
 
       // Brake MUST STILL FIRE inside release freeze window!
-      runCmd("pnpm sim -- --users 260 --rate 60 --scenario bug --guest-share 0.45 --seed 44");
+      runCmd("pnpm sim -- --users 220 --rate 75 --scenario browser-crash --seed 52");
       const killedInFreeze = await waitForState(
         "Brake still auto-killed inside release freeze window",
         (s) => s.status === "killed" && s.killPropagationMs !== undefined,
@@ -1062,7 +1064,7 @@ async function runScenario(
       await waitForState("High-risk internal stage active", (s) => s.status === "running" && s.currentStageIndex === 0);
       await human.comment(issueNum, "/approve");
       await waitForState("10% step", (s) => s.rolloutPercentage >= 10);
-      runCmd("pnpm sim -- --users 1350 --rate 85 --scenario normal --seed 42");
+      runCmd("pnpm sim -- --users 1650 --rate 85 --scenario normal --seed 42");
       await human.comment(issueNum, "/approve");
       await waitForState("50% step", (s) => s.rolloutPercentage >= 50);
       runCmd("pnpm sim -- --users 200 --rate 75 --scenario normal --seed 43");

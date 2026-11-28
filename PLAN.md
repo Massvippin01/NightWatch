@@ -518,13 +518,16 @@ Verified live against self-hosted Flagsmith (`http://localhost:8000`) + `flagsmi
 - **Two-Tier Gemini AI Integration & Bake-Off (`packages/ai/`, `scripts/ai-bakeoff.ts`, `docs/ai-eval.md`, `.env.example`)**:
   - Added `@nightwatch/ai` with strictly env-configured model IDs (`AI_MODEL_STRONG` + `AI_MODEL_STRONG_FALLBACKS` at 5 RPM / 20 RPD per model; `AI_MODEL_FAST` + `AI_MODEL_FAST_FALLBACKS` at 15 RPM / 500 RPD per model), disk quota tracking (`ai-quota.json`), SHA-256 input-hash disk cache (`ai-cache/`), and `AI_ENABLED=false` / `AI_CACHE_ONLY=true` benchmark guards.
   - 5-planted-bug TypeScript bake-off (`docs/ai-eval.md`): **`gemini-4-hydrogen` won 4/5** (5/5 strict TypeScript compile, **10,129 ms** avg latency) vs `gemini-3.8-flash` (3/5, 52,921 ms avg latency, HTTP 503 + 120s timeout on harder bugs); updated `AI_MODEL_STRONG=gemini-4-hydrogen` in `.env` while keeping `AI_ENABLED=false` for deterministic benchmarks.
-- **Verification**:
+- **Verification (`.dockerignore` rebuilt images + full 4-scenario live E2E)**:
+  - Added `.dockerignore` (`.env*`, `node_modules`, `.next`, `dist`, `.nightwatch-data`, `reports`, `docs/spike`, `*.log`) and rebuilt `nightwatch-core` (`18.77kB` context), `demo-shop` (`58.51kB`), and `dashboard` (`236.96kB`).
   - `pnpm build`, `pnpm test`, and `pnpm nightwatch verify-safety` pass cleanly (`policy.test.ts`, `cleanup.test.ts`, `packages/ai/src/index.test.ts`).
-  - Live E2E (`AI_ENABLED=false`, `--rounds 1`):
-    - `policy-window` (#82): PASSED — Accelerator held inside frozen window while Brake auto-killed in `16.7s` detect / `0.15s` live cutoff, protecting `1,523 (94.6%)` users.
-    - `policy-risk-and-ship` (#85): PASSED — High-Risk PR #83 (`score 8`: sensitive paths + 258 lines + no tests) upgraded to `guarded` + `internal` stage + longer hold; Affected Users API & CSV matched SQL (`226` exposed: `109` current / `117` new); post-ship Draft Cleanup PR #86 (`src/checkout/pricing.ts`) compiled cleanly with zero TS diagnostics; merging PR #86 triggered Flagsmith CLI archival (`is_archived: true`).
+  - Live E2E (`AI_ENABLED=false`, `--rounds 1`, all 4 scenarios passing in single run):
+    - `policy-window` (#94): PASSED — Accelerator held inside frozen window (`WAITING_RELEASE_WINDOW`) while Brake auto-killed `browser-crash` in `16.9s` detect / `1.26s` live cutoff, protecting `1,772 (94.8%)` users.
+    - `policy-risk-and-ship` (#96): PASSED — High-Risk PR upgraded to `guarded` + `internal` stage + longer hold; Affected Users API & CSV matched SQL; post-ship Draft Cleanup PR (`src/checkout/pricing.ts`) compiled cleanly with zero TS diagnostics; merging triggered Flagsmith CLI archival (`is_archived: true`), `1,727` protected.
+    - `autopilot-bug` (#98): PASSED (regression) — Auto-killed `discount_code` regression in `18.4s` detect / `0.27s` live cutoff, protecting `673 (95.1%)` users (`New error type`).
+    - `partial-rollback` (#99): PASSED (regression) — Auto-isolated `mobile_ios` cohort via priority-0 Flagsmith segment override while remaining cohorts shipped `100%` (`1,848` protected).
 
-**PHASE 10C POLICY: PASSED**
+**PHASE 10C POLICY: PASSED - All policy gates (release windows, PR risk score, affected-users SQL + CSV, draft cleanup PR + flag archival) and regressions (autopilot-bug, partial-rollback) passed end-to-end against rebuilt .dockerignore images.**
 
 ---
 

@@ -1,0 +1,15 @@
+.env*
+node_modules
+**/node_modules
+.next
+**/.next
+dist
+**/dist
+.nightwatch-data
+reports
+docs/spike
+*.log
+*.tmp
+.git
+.nightwatch-state.json
+coverage
