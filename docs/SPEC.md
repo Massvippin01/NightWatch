@@ -30,7 +30,7 @@ Claim: Parachute protects every user from crashes, timeouts and invalid results 
 3. Noise-cancelled shadow diff: run `current`-vs-`current` on a sample to learn naturally noisy fields (timestamps, ids, ordering) and ignore them automatically; plus configurable ignore paths, numeric tolerance, unordered arrays.
 4. Two shadow kinds: `"refactor"` (should behave identically: any mismatch is a bug) and `"behaviour change"` (differences expected: judge only failures, invariants and latency).
 5. Learned contract: in shadow, learn field names, types and null rates of `current()`'s results; in live, a `next()` result that breaks the contract counts as a failure and falls back.
-6. Fail-safe: protection runs inside the request with no network needed; if Parachute's server is down the parachute still works; if Flagsmith is down the SDK uses the last known config; unknown always means `current`; the SDK never throws its own errors.
+6. Fail-safe: protection runs inside the request with no network needed; if Parachute's server is down the parachute still works; if Flagsmith is down the SDK uses the last known config; unknown always means `current`; the SDK never throws its own errors. Until a quarantine or segment override propagates through Flagsmith local evaluation, the in-request parachute still protects every individual request by falling back to `current()` on failure.
 7. Asymmetric control: lowering risk (`live` → `shadow` → `off`, quarantine a user, stop a segment) is automatic; raising risk (`shadow` → `live` → `released`) always requires a logged-in human. Agent and API keys cannot raise risk. Every automatic action is logged, reversible and time-limited.
 
 ## 3. Guarantees (each backed by a test in `docs/correctness.md`)

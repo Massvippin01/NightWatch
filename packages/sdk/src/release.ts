@@ -60,6 +60,7 @@ export class ParachuteClient {
       staticConfigs: opts.staticConfigs,
       cacheTtlMs: opts.cacheTtlMs,
       configTimeoutMs: opts.configTimeoutMs,
+      localEvaluation: opts.localEvaluation,
     });
     this.eventQueue = new ParachuteEventQueue({
       ingestUrl: opts.ingestUrl,
@@ -80,6 +81,10 @@ export class ParachuteClient {
 
   getActiveAttribution(): AsyncFlagScope | undefined {
     return this.als.getStore();
+  }
+
+  getDroppedCount(): number {
+    return this.eventQueue.getDroppedCount();
   }
 
   /**

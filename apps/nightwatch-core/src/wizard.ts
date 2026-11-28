@@ -11,6 +11,7 @@ import {
   bootstrapMasterApiKey,
   getOrCreateProject,
   getOrCreateEnvironment,
+  enableIdentityOverridesInLocalEval,
   getOrCreateServerKey,
   getOrCreateWarehouse,
   getFeatureDescription,
@@ -334,6 +335,7 @@ export async function testFlagsmithWizardStep(input: {
       const projectId = await getOrCreateProject("Parachute Demo", orgId, cliOpts);
       const healthProvider = await getOrCreateFeatureHealthProvider(projectId, cliOpts);
       const { apiKey: envKey } = await getOrCreateEnvironment("Production", projectId, cliOpts);
+      await enableIdentityOverridesInLocalEval(envKey, cliOpts);
       const serverKey = await getOrCreateServerKey(envKey, "Parachute Server Key", cliOpts);
       await getOrCreateWarehouse(envKey, "Local Postgres", cliOpts);
       const cfg = loadNightwatchConfig({ flag: flagName });
@@ -406,6 +408,7 @@ export async function testFlagsmithWizardStep(input: {
     "flagsmith_reachable",
     "cli_authenticated",
     "experimentation_enabled",
+    "local_eval_identity_overrides",
     "feature_health_provider",
   ]);
   const checks = summary.checks.filter((c) => relevantIds.has(c.id));

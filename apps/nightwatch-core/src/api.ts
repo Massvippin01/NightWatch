@@ -4,6 +4,9 @@ import { evaluateBrakeRules, getDefaultRulesConfig } from "./rules.js";
 import { formatAffectedUsersCsv, getAffectedUsersReport } from "./events.js";
 import { buildReleaseHistorySummary } from "./memory.js";
 import { evaluateReleaseWindow } from "./policy.js";
+import { handleParachuteRoutes } from "./parachute/routes.js";
+import { loadParachuteDb } from "./parachute/store.js";
+import type { FlagsmithSyncAdapter } from "./parachute/flagsmith_sync.js";
 import {
   applyWizardConfigToEnv,
   checkRecentEventsWizardStep,
@@ -147,97 +150,105 @@ function readJsonBody(req: http.IncomingMessage): Promise<any> {
  * Create the strictly read-only Nightwatch Core HTTP server for the Dashboard
  * plus localhost-only, setup-code-guarded onboarding routes (/api/setup/*).
  */
-export function createReadOnlyApiServer(): http.Server {
-  return http.createServer(async (req, res) => {
+export function createReadOnlyApiServer(opts: { parachuteSync?: FlagsmithSyncAdapter } = {}): http.Server {
+  return http.createServer((req, res) => {
     res.setHeader("Content-Type", "application/json");
     res.setHeader("Access-Control-Allow-Origin", "*");
 
     const urlPath = (req.url || "/").split("?")[0];
 
+    if (urlPath.startsWith("/api/parachute")) {
+      void handleParachuteRoutes(req, res, urlPath, opts.parachuteSync);
+      return;
+    }
+
     if (urlPath.startsWith("/api/setup")) {
-      if (!isLocalhostRequest(req)) {
-        res.statusCode = 403;
-        res.end(JSON.stringify({ error: "Setup wizard is only reachable from localhost." }));
-        return;
-      }
-
-      if (urlPath === "/api/setup/status" && req.method === "GET") {
-        res.statusCode = 200;
-        res.end(JSON.stringify(getWizardPublicStatus()));
-        return;
-      }
-
-      if (req.method !== "GET" && req.method !== "POST") {
-        res.statusCode = 405;
-        res.end(JSON.stringify({ error: "Method Not Allowed" }));
-        return;
-      }
-
-      const codeHeader = req.headers["x-nightwatch-setup-code"];
-      const providedCode = Array.isArray(codeHeader) ? codeHeader[0] : codeHeader;
-      if (!verifySetupCode(providedCode)) {
-        res.statusCode = 401;
-        res.end(
-          JSON.stringify({
-            error: "Invalid or expired one-time setup code. Check nightwatch-core logs for the setup code.",
-          })
-        );
-        return;
-      }
-
-      try {
-        if (urlPath === "/api/setup/verify-code" && req.method === "POST") {
-          res.statusCode = 200;
-          res.end(JSON.stringify({ ok: true }));
+      void (async () => {
+        if (!isLocalhostRequest(req)) {
+          res.statusCode = 403;
+          res.end(JSON.stringify({ error: "Setup wizard is only reachable from localhost." }));
           return;
         }
-        if (urlPath === "/api/setup/events" && req.method === "GET") {
-          const result = await checkRecentEventsWizardStep();
+
+        if (urlPath === "/api/setup/status" && req.method === "GET") {
           res.statusCode = 200;
-          res.end(JSON.stringify(result));
+          res.end(JSON.stringify(getWizardPublicStatus()));
           return;
         }
-        if (req.method === "POST") {
-          const body = await readJsonBody(req);
-          if (urlPath === "/api/setup/flagsmith") {
-            const result = await testFlagsmithWizardStep(body);
-            res.statusCode = 200;
-            res.end(JSON.stringify(result));
-            return;
-          }
-          if (urlPath === "/api/setup/github") {
-            const result = await testGithubWizardStep(body);
-            res.statusCode = 200;
-            res.end(JSON.stringify(result));
-            return;
-          }
-          if (urlPath === "/api/setup/save") {
-            const status = saveWizardConfiguration(body);
-            res.statusCode = 200;
-            res.end(JSON.stringify({ ok: true, status }));
-            return;
-          }
-          if (urlPath === "/api/setup/start-first") {
-            const started = await startFirstReleaseFromWizard();
-            res.statusCode = 200;
-            res.end(JSON.stringify({ ok: true, ...started }));
-            return;
-          }
-          if (urlPath === "/api/setup/complete") {
-            consumeSetupCode();
+
+        if (req.method !== "GET" && req.method !== "POST") {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: "Method Not Allowed" }));
+          return;
+        }
+
+        const codeHeader = req.headers["x-nightwatch-setup-code"];
+        const providedCode = Array.isArray(codeHeader) ? codeHeader[0] : codeHeader;
+        if (!verifySetupCode(providedCode)) {
+          res.statusCode = 401;
+          res.end(
+            JSON.stringify({
+              error: "Invalid or expired one-time setup code. Check nightwatch-core logs for the setup code.",
+            })
+          );
+          return;
+        }
+
+        try {
+          if (urlPath === "/api/setup/verify-code" && req.method === "POST") {
             res.statusCode = 200;
             res.end(JSON.stringify({ ok: true }));
             return;
           }
+          if (urlPath === "/api/setup/events" && req.method === "GET") {
+            const result = await checkRecentEventsWizardStep();
+            res.statusCode = 200;
+            res.end(JSON.stringify(result));
+            return;
+          }
+          if (req.method === "POST") {
+            const body = await readJsonBody(req);
+            if (urlPath === "/api/setup/flagsmith") {
+              const result = await testFlagsmithWizardStep(body);
+              res.statusCode = 200;
+              res.end(JSON.stringify(result));
+              return;
+            }
+            if (urlPath === "/api/setup/github") {
+              const result = await testGithubWizardStep(body);
+              res.statusCode = 200;
+              res.end(JSON.stringify(result));
+              return;
+            }
+            if (urlPath === "/api/setup/save") {
+              const status = saveWizardConfiguration(body);
+              res.statusCode = 200;
+              res.end(JSON.stringify({ ok: true, status }));
+              return;
+            }
+            if (urlPath === "/api/setup/start-first") {
+              const started = await startFirstReleaseFromWizard();
+              res.statusCode = 200;
+              res.end(JSON.stringify({ ok: true, ...started }));
+              return;
+            }
+            if (urlPath === "/api/setup/complete") {
+              consumeSetupCode();
+              res.statusCode = 200;
+              res.end(JSON.stringify({ ok: true }));
+              return;
+            }
+          }
+          res.statusCode = 404;
+          res.end(JSON.stringify({ error: "Setup endpoint not found" }));
+          return;
+        } catch (err: any) {
+          res.statusCode = 400;
+          res.end(JSON.stringify({ error: err?.message || "Setup error" }));
+          return;
         }
-        res.statusCode = 404;
-        res.end(JSON.stringify({ error: "Setup endpoint not found" }));
-        return;
-      } catch (err: any) {
-        res.statusCode = 400;
-        res.end(JSON.stringify({ error: err?.message || "Setup error" }));
-        return;
-      }
+      })();
+      return;
     }
 
     if (req.method !== "GET" && req.method !== "HEAD") {
@@ -280,8 +291,13 @@ export function createReadOnlyApiServer(): http.Server {
           ),
         ]
         : [];
+      const pdb = loadParachuteDb();
+      const totalDroppedEvents = Object.values(pdb.releases).reduce(
+        (sum, r) => sum + (r.metrics?.droppedEvents ?? 0),
+        0
+      );
       res.statusCode = 200;
-      res.end(JSON.stringify({ rollouts }));
+      res.end(JSON.stringify({ rollouts, totalDroppedEvents }));
       return;
     }
 
@@ -319,35 +335,38 @@ export function createReadOnlyApiServer(): http.Server {
         return;
       }
       if (isAffectedUsers) {
-        const parsedQuery = new URL(req.url || "/", "http://127.0.0.1").searchParams;
-        const wantsCsv =
-          rest.endsWith(".csv") || parsedQuery.get("format") === "csv";
-        const envApiKey = process.env.FLAGSMITH_CLIENT_KEY || "";
-        try {
-          const report = await getAffectedUsersReport(
-            target.featureName,
-            new Date(target.startedAt),
-            envApiKey,
-            { guardrailEvents: target.guardrailEvents }
-          );
-          if (wantsCsv) {
-            res.statusCode = 200;
-            res.setHeader("Content-Type", "text/csv; charset=utf-8");
-            res.setHeader(
-              "Content-Disposition",
-              `attachment; filename="${target.featureName}-affected-users.csv"`
+        void (async () => {
+          const parsedQuery = new URL(req.url || "/", "http://127.0.0.1").searchParams;
+          const wantsCsv =
+            rest.endsWith(".csv") || parsedQuery.get("format") === "csv";
+          const envApiKey = process.env.FLAGSMITH_CLIENT_KEY || "";
+          try {
+            const report = await getAffectedUsersReport(
+              target!.featureName,
+              new Date(target!.startedAt),
+              envApiKey,
+              { guardrailEvents: target!.guardrailEvents }
             );
-            res.end(formatAffectedUsersCsv(report) + "\n");
+            if (wantsCsv) {
+              res.statusCode = 200;
+              res.setHeader("Content-Type", "text/csv; charset=utf-8");
+              res.setHeader(
+                "Content-Disposition",
+                `attachment; filename="${target!.featureName}-affected-users.csv"`
+              );
+              res.end(formatAffectedUsersCsv(report) + "\n");
+              return;
+            }
+            res.statusCode = 200;
+            res.end(JSON.stringify({ affectedUsers: report }));
+            return;
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: err?.message || "Failed querying affected users" }));
             return;
           }
-          res.statusCode = 200;
-          res.end(JSON.stringify({ affectedUsers: report }));
-          return;
-        } catch (err: any) {
-          res.statusCode = 500;
-          res.end(JSON.stringify({ error: err?.message || "Failed querying affected users" }));
-          return;
-        }
+        })();
+        return;
       }
       if (isReportDownload) {
         if (!target.releaseReport) {

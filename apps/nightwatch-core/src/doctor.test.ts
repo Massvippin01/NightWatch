@@ -17,6 +17,8 @@ function allPassDeps(): DoctorDeps {
     checkFlagsmithReachable: async () => true,
     checkCliAuthenticated: async () => ({ path: "/usr/local/bin/flagsmith" }),
     checkExperimentationEnabled: async () => {},
+    checkLocalEvalIdentityOverrides: async () => true,
+    checkQuarantineOverrideCap: async () => ({ activeCount: 0, cap: 1000 }),
     checkDbSelect: async () => 120,
     checkRecentEvents: async () => 18,
     getGithubAuth: async () => "nightwatch-bot",
@@ -42,10 +44,26 @@ describe("Nightwatch Doctor Checks", () => {
   it("passes all 10 core checks + optional AI status check when healthy and bot differs from owner", async () => {
     const summary = await runDoctorChecks(allPassDeps());
     expect(summary.ok).toBe(true);
-    expect(summary.checks).toHaveLength(11);
+    expect(summary.checks).toHaveLength(13);
     expect(summary.checks.filter((c) => c.id !== "ai_providers").every((c) => c.status === "pass")).toBe(true);
     expect(summary.checks.find((c) => c.id === "ai_providers")?.status).toBe("warn");
     expect(formatDoctorReport(summary)).toContain("DOCTOR PASSED");
+
+    // Local-eval identity overrides disabled fails; quarantine approaching cap warns
+    const disabledLocalEval = await runDoctorChecks({
+      ...allPassDeps(),
+      checkLocalEvalIdentityOverrides: async () => false,
+    });
+    expect(disabledLocalEval.ok).toBe(false);
+    expect(disabledLocalEval.checks.find((c) => c.id === "local_eval_identity_overrides")?.status).toBe("fail");
+
+    const nearCap = await runDoctorChecks({
+      ...allPassDeps(),
+      checkQuarantineOverrideCap: async () => ({ activeCount: 850, cap: 1000, flag: "pricing_v2" }),
+    });
+    expect(nearCap.ok).toBe(true);
+    expect(nearCap.checks.find((c) => c.id === "quarantine_override_cap")?.status).toBe("warn");
+    expect(nearCap.checks.find((c) => c.id === "quarantine_override_cap")?.detail).toContain("850/1000");
   });
 
   it("warns without failing when token user equals repo owner", async () => {

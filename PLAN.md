@@ -683,6 +683,20 @@ Closed 6 correctness/latency holes discovered during SDK review, each verified w
 
 ---
 
+## Phase P2 Scale Fixes & Parachute Brain (`apps/nightwatch-core/src/parachute/`, `packages/sdk`, `sdk-python`, `apps/dashboard`)
+- **Scale Fixes & Local Evaluation**:
+  - Enabled `use_identity_overrides_in_local_eval` in [flagsmith.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/flagsmith.ts), [setup.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/setup.ts), and [wizard.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/wizard.ts); added `local_eval_identity_overrides` and `quarantine_override_cap` checks in [doctor.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/doctor.ts).
+  - Removed unbounded per-identity caching in [config.ts](file:///c:/Users/massv/Desktop/NightWatch/packages/sdk/src/config.ts) & [release.py](file:///c:/Users/massv/Desktop/NightWatch/sdk-python/parachute_sdk/release.py); verified `100,000` distinct identities with in-memory local evaluation (`0` remote per-identity calls, `O(flags)` cache size).
+  - Added queue-full `droppedCount` counters (`getDroppedCount()` / `get_dropped_count()`), delta reporting on flush, and Dashboard alert banner ([apps/dashboard/src/app/page.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/app/page.tsx)).
+  - Measured live Docker Flagsmith + `@flagsmith/nodejs` local-eval quarantine propagation: **`1,803 ms`** end to end (`1.9 ms` in-request protection, `1,057.9 ms` CLI override write, `12` retries protected while propagating). Noted fail-safe protection during propagation in [docs/SPEC.md](file:///c:/Users/massv/Desktop/NightWatch/docs/SPEC.md).
+- **Parachute Brain & Scoped Ingest API (`apps/nightwatch-core/src/parachute/`)**:
+  - Dedicated modular files (`types.ts`, `store.ts`, `auth.ts`, `flagsmith_sync.ts`, `brain.ts`, `routes.ts`), keeping `loop.ts` untouched.
+  - Per-project scoped API keys (`ingest`, `agent`, `admin`) with server-side **G5** enforcement (`agent` keys rejected `403` on any risk-raising action), versioned Parachute DB settings pushed via `flagsmith` CLI (`<= 20,000` chars) with one-click undo, `24h` expiring / `1,000`-capped identity quarantines, reuse of `detectors.ts` + `targeting.ts` + `rules.ts` for segment isolation (`user_type=guest`) or mode downgrade (`live -> shadow`), Flagsmith Feature Health & Experimentation metrics (`parachute`, `mismatch`), shadow analytics (rate, trait groups, `5` redacted diffs, noise report), and full E2E verification (`148/148` green across TS + Python).
+
+**PHASE P2 BRAIN: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

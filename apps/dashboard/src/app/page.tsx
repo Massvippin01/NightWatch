@@ -16,6 +16,7 @@ import {
 export default function ReleasesPage() {
   const router = useRouter();
   const [rollouts, setRollouts] = useState<PlainRolloutSummary[]>([]);
+  const [totalDroppedEvents, setTotalDroppedEvents] = useState(0);
   const [offline, setOffline] = useState(false);
 
   useEffect(() => {
@@ -35,6 +36,7 @@ export default function ReleasesPage() {
         const data = await res.json();
         if (!active) return;
         setRollouts(Array.isArray(data.rollouts) ? data.rollouts : []);
+        setTotalDroppedEvents(typeof data.totalDroppedEvents === "number" ? data.totalDroppedEvents : 0);
         setOffline(Boolean(data.offline));
       } catch {
         if (active) setOffline(true);
@@ -68,6 +70,22 @@ export default function ReleasesPage() {
           </span>
         )}
       </div>
+
+      {totalDroppedEvents > 0 && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-amber-300 bg-amber-50/90 dark:border-amber-500/40 dark:bg-amber-500/10 px-6 py-4 flex items-center justify-between gap-4"
+        >
+          <div className="space-y-0.5">
+            <div className="text-sm font-semibold text-amber-950 dark:text-amber-200">
+              SDK telemetry queue overflow ({totalDroppedEvents} event{totalDroppedEvents === 1 ? "" : "s"} dropped)
+            </div>
+            <p className="text-sm text-amber-800 dark:text-amber-300/90">
+              Parachute queues overflowed when sending telemetry; &ldquo;users saved&rdquo; counts may be underestimated until queue capacity or flush rate is increased.
+            </p>
+          </div>
+        </div>
+      )}
 
       {waitingRelease && (
         <div className="rounded-2xl border border-amber-300 bg-amber-50/90 dark:border-amber-500/40 dark:bg-amber-500/10 px-6 py-4 flex flex-wrap items-center justify-between gap-4">

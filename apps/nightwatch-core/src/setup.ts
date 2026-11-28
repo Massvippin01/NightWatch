@@ -7,6 +7,7 @@ import {
   bootstrapMasterApiKey,
   getOrCreateProject,
   getOrCreateEnvironment,
+  enableIdentityOverridesInLocalEval,
   getOrCreateServerKey,
   getOrCreateWarehouse,
   getOrCreateMetric,
@@ -134,10 +135,11 @@ async function main() {
   const projectId = await getOrCreateProject("Parachute Demo", orgId, cliOpts);
   console.log(`  -> Project id: ${projectId}`);
 
-  // 4. Environment (via Flagsmith CLI)
-  console.log("[3/7] Ensuring Environment 'Production' via Flagsmith CLI...");
+  // 4. Environment (via Flagsmith CLI) + enable identity overrides in local evaluation
+  console.log("[3/7] Ensuring Environment 'Production' + use_identity_overrides_in_local_eval via Flagsmith CLI...");
   const env = await getOrCreateEnvironment("Production", projectId, cliOpts);
-  console.log(`  -> Environment id: ${env.id}, client key: ${maskSecret(env.apiKey)}`);
+  await enableIdentityOverridesInLocalEval(env.apiKey, cliOpts);
+  console.log(`  -> Environment id: ${env.id}, client key: ${maskSecret(env.apiKey)} (local_eval_identity_overrides=true)`);
 
   // 5. Server Key (via Flagsmith CLI)
   console.log("[4/7] Ensuring Server-Side Environment Key via Flagsmith CLI...");

@@ -243,19 +243,193 @@ export async function getOrCreateEnvironment(
   projectId: number,
   cliOpts: FlagsmithCliOptions = {}
 ): Promise<{ id: number; apiKey: string }> {
-  const envs = flagsmithCliApi<{ results: Array<{ id: number; name: string; api_key: string }> }>(
+  const envs = flagsmithCliApi<{ results: Array<{ id: number; name: string; api_key: string; use_identity_overrides_in_local_eval?: boolean }> }>(
     `/api/v1/environments/?project=${projectId}`,
     cliOpts
   );
   const existing = envs?.results?.find((e) => e.name === name);
-  if (existing) return { id: existing.id, apiKey: existing.api_key };
+  if (existing) {
+    if (!existing.use_identity_overrides_in_local_eval) {
+      await enableIdentityOverridesInLocalEval(existing.api_key, cliOpts).catch(() => false);
+    }
+    return { id: existing.id, apiKey: existing.api_key };
+  }
 
   const created = flagsmithCliApi<{ id: number; api_key: string }>("/api/v1/environments/", {
     ...cliOpts,
     method: "POST",
-    body: { name, project: projectId },
+    body: { name, project: projectId, use_identity_overrides_in_local_eval: true },
   });
+  await enableIdentityOverridesInLocalEval(created.api_key, cliOpts).catch(() => false);
   return { id: created.id, apiKey: created.api_key };
+}
+
+export interface EnvironmentSettingsInfo {
+  id: number;
+  name: string;
+  api_key: string;
+  use_identity_overrides_in_local_eval?: boolean;
+}
+
+/**
+ * Read Flagsmith environment settings via the Flagsmith CLI.
+ */
+export async function getEnvironmentSettings(
+  envApiKey: string,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<EnvironmentSettingsInfo> {
+  return flagsmithCliApi<EnvironmentSettingsInfo>(
+    `/api/v1/environments/${encodeURIComponent(envApiKey)}/`,
+    cliOpts
+  );
+}
+
+/**
+ * Enable use_identity_overrides_in_local_eval on a Flagsmith environment via the CLI
+ * so identity quarantines propagate inside the local-eval environment document.
+ */
+export async function enableIdentityOverridesInLocalEval(
+  envApiKey: string,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<boolean> {
+  const updated = flagsmithCliApi<{ use_identity_overrides_in_local_eval?: boolean }>(
+    `/api/v1/environments/${encodeURIComponent(envApiKey)}/`,
+    {
+      ...cliOpts,
+      method: "PATCH",
+      body: { use_identity_overrides_in_local_eval: true },
+    }
+  );
+  return Boolean(updated?.use_identity_overrides_in_local_eval ?? true);
+}
+
+/**
+ * Patch an environment feature state's remote-config JSON value via the Flagsmith CLI.
+ * Enforces Flagsmith's 20,000 character remote-config limit before sending.
+ */
+export async function patchEnvironmentFeatureConfig(
+  envApiKey: string,
+  featureId: number,
+  configJson: string,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<{ featureStateId: number }> {
+  if (configJson.length > 20_000) {
+    throw new Error(
+      `Parachute remote-config JSON exceeds Flagsmith 20,000 char limit (${configJson.length} chars).`
+    );
+  }
+  const statesRaw = flagsmithCliApi(
+    `/api/v1/environments/${encodeURIComponent(envApiKey)}/featurestates/?feature=${featureId}`,
+    cliOpts
+  );
+  const states = unwrapResults<{ id: number; feature: number; enabled?: boolean }>(statesRaw);
+  const existing = states.find((s) => s.feature === featureId) ?? states[0];
+  if (!existing) {
+    throw new Error(`No environment featurestate found for feature #${featureId}.`);
+  }
+  flagsmithCliApi(
+    `/api/v1/environments/${encodeURIComponent(envApiKey)}/featurestates/${existing.id}/`,
+    {
+      ...cliOpts,
+      method: "PATCH",
+      body: {
+        enabled: true,
+        feature_state_value: configJson,
+      },
+    }
+  );
+  return { featureStateId: existing.id };
+}
+
+/**
+ * Write or update a per-identity remote-config JSON override (e.g. quarantine) via the Flagsmith CLI.
+ */
+export async function setIdentityFeatureConfig(
+  envApiKey: string,
+  identityId: number,
+  spec: { featureId: number; configJson: string; mvOptionId?: number; enabled?: boolean },
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<{ identityId: number; featureStateId: number }> {
+  const existingRes = flagsmithCliApi(
+    `/api/v1/environments/${encodeURIComponent(envApiKey)}/identities/${identityId}/featurestates/`,
+    cliOpts
+  );
+  const existing = unwrapResults<{ id: number; feature: number }>(existingRes).find(
+    (fsItem) => fsItem.feature === spec.featureId
+  );
+
+  const payload: Record<string, any> = {
+    feature: spec.featureId,
+    enabled: spec.enabled ?? true,
+    feature_state_value: spec.configJson,
+  };
+  if (spec.mvOptionId) {
+    payload.multivariate_feature_state_values = [
+      { multivariate_feature_option: spec.mvOptionId, percentage_allocation: 0 },
+    ];
+  }
+
+  if (existing) {
+    const updated = flagsmithCliApi<{ id: number }>(
+      `/api/v1/environments/${encodeURIComponent(envApiKey)}/identities/${identityId}/featurestates/${existing.id}/`,
+      { ...cliOpts, method: "PUT", body: payload }
+    );
+    return { identityId, featureStateId: updated?.id ?? existing.id };
+  }
+
+  const created = flagsmithCliApi<{ id: number }>(
+    `/api/v1/environments/${encodeURIComponent(envApiKey)}/identities/${identityId}/featurestates/`,
+    { ...cliOpts, method: "POST", body: payload }
+  );
+  return { identityId, featureStateId: created.id };
+}
+
+/**
+ * Create a segment override carrying a JSON config string (e.g. { mode: "off", quarantine: true }) via the CLI.
+ */
+export async function createSegmentConfigOverride(
+  envApiKey: string,
+  featureId: number,
+  spec: {
+    segmentId: number;
+    configJson: string;
+    mvOptionId?: number;
+    priority?: number;
+    envId?: number;
+  },
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<{ featureStateId: number; featureSegmentId: number }> {
+  const body: Record<string, any> = {
+    feature_segment: {
+      segment: spec.segmentId,
+      priority: spec.priority ?? 0,
+    },
+    enabled: true,
+    feature_state_value: {
+      type: "unicode",
+      string_value: spec.configJson,
+    },
+  };
+  if (spec.mvOptionId) {
+    body.multivariate_feature_state_values = [
+      { multivariate_feature_option: spec.mvOptionId, percentage_allocation: 0 },
+    ];
+  }
+  const created = flagsmithCliApi<{
+    id: number;
+    feature_segment?: { id: number; priority: number };
+  }>(
+    `/api/v1/environments/${encodeURIComponent(envApiKey)}/features/${featureId}/create-segment-override/`,
+    { ...cliOpts, method: "POST", body }
+  );
+  const featureSegmentId = created.feature_segment?.id;
+  if (!featureSegmentId) {
+    throw new Error("Flagsmith did not return feature_segment.id when creating segment config override.");
+  }
+  if ((spec.priority ?? 0) === 0 && spec.envId !== undefined) {
+    await promoteFeatureSegmentToHighestPriority(spec.envId, featureId, featureSegmentId, cliOpts);
+  }
+  return { featureStateId: created.id, featureSegmentId };
 }
 
 export async function getOrCreateServerKey(

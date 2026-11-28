@@ -31,6 +31,8 @@ export class ParachuteEventQueue {
   private readonly onInternalError?: (err: unknown) => void;
   private timer: ReturnType<typeof setInterval> | null = null;
   private flushing: Promise<void> | null = null;
+  private droppedCount = 0;
+  private reportedDroppedCount = 0;
 
   constructor(opts: TransportOptions = {}) {
     this.ingestUrl = opts.ingestUrl?.trim() || undefined;
@@ -73,6 +75,7 @@ export class ParachuteEventQueue {
 
       if (this.queue.length >= this.maxQueueSize) {
         this.queue.shift();
+        this.droppedCount++;
       }
       this.queue.push(safeEvent);
 
@@ -141,6 +144,7 @@ export class ParachuteEventQueue {
     }
     while (this.queue.length > 0) {
       const batch = this.queue.splice(0, this.maxBatchSize);
+      const droppedDelta = Math.max(0, this.droppedCount - this.reportedDroppedCount);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
       try {
@@ -150,11 +154,16 @@ export class ParachuteEventQueue {
             "Content-Type": "application/json",
             ...(this.apiKey ? { "x-parachute-key": this.apiKey, Authorization: `Bearer ${this.apiKey}` } : {}),
           },
-          body: JSON.stringify({ events: batch }),
+          body: JSON.stringify({
+            events: batch,
+            ...(droppedDelta > 0 ? { droppedCount: droppedDelta } : {}),
+          }),
           signal: controller.signal,
         });
         if (!res.ok) {
           this.onInternalError?.(new Error(`Parachute ingest HTTP ${res.status}`));
+        } else if (droppedDelta > 0) {
+          this.reportedDroppedCount += droppedDelta;
         }
       } catch (err) {
         this.onInternalError?.(err);
@@ -162,6 +171,10 @@ export class ParachuteEventQueue {
         clearTimeout(timer);
       }
     }
+  }
+
+  getDroppedCount(): number {
+    return this.droppedCount;
   }
 
   getQueuedCount(): number {

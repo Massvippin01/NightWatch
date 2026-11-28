@@ -1,0 +1,725 @@
+import crypto from "node:crypto";
+import {
+  detectFailingSegment,
+  fingerprintError,
+  formatSegmentHumanLabel,
+  type SegmentVariantStats,
+} from "../detectors.js";
+import { betaZeroControlBeatsTreatment } from "../rules.js";
+import { enforceAsymmetricRiskControl, lowerModeOneLevel } from "./auth.js";
+import type { FlagsmithSyncAdapter } from "./flagsmith_sync.js";
+import {
+  computeReleaseMetrics,
+  computeShadowAnalytics,
+  ensureReleaseRecord,
+  getActiveQuarantines,
+  pushSettingsVersion,
+  recordShadowGroupDiff,
+  serializeSettingsForFlagsmith,
+  undoSettingsVersion,
+} from "./store.js";
+import type {
+  IncomingParachuteEvent,
+  ParachuteApiKeyRecord,
+  ParachuteDbState,
+  ParachuteSettings,
+  QuarantineRecord,
+  ReleaseRecord,
+} from "./types.js";
+
+function pushUnique(arr: string[], val: string): void {
+  if (!arr.includes(val)) arr.push(val);
+}
+
+function recordTraitObservation(
+  rel: ReleaseRecord,
+  traits: Record<string, string | number | boolean> | undefined,
+  identity: string,
+  isRegression: boolean
+): void {
+  if (!traits) return;
+  const allowedTraits = rel.settings.autoActions.segmentTraits;
+  for (const [trait, rawVal] of Object.entries(traits)) {
+    if (allowedTraits.length > 0 && !allowedTraits.includes(trait)) continue;
+    if (rawVal === undefined || rawVal === null) continue;
+    const value = String(rawVal);
+    if (!value.trim() || value === "[REDACTED]") continue;
+    const key = `${trait}=${value}`;
+    if (!rel.traitStats[key]) {
+      rel.traitStats[key] = { trait, value, nextUsers: [], confirmedUsers: [], regressions: 0 };
+    }
+    const stat = rel.traitStats[key];
+    pushUnique(stat.nextUsers, identity);
+    if (isRegression) {
+      pushUnique(stat.confirmedUsers, identity);
+      stat.regressions += 1;
+    }
+  }
+}
+
+function isSegmentAlreadyStopped(rel: ReleaseRecord, traits?: Record<string, string | number | boolean>): boolean {
+  if (!traits) return false;
+  return rel.segmentStops.some(
+    (s) => s.active && traits[s.trait] !== undefined && String(traits[s.trait]) === s.value
+  );
+}
+
+/**
+ * Reuse detectors.ts (Bonferroni segment detector) alongside pure-cohort isolation
+ * so a confirmed failing cohort (e.g. 3/3 regressions are user_type=guest while logged-in
+ * users succeed cleanly) stops ONLY that segment instead of killing the whole release.
+ */
+function findIsolatableFailingSegment(
+  rel: ReleaseRecord
+): { trait: string; value: string; humanLabel: string; reason: string } | null {
+  const entries = Object.values(rel.traitStats).filter(
+    (s) => !rel.segmentStops.some((stop) => stop.active && stop.trait === s.trait && stop.value === s.value)
+  );
+  if (entries.length === 0) return null;
+
+  // 1. Check Bonferroni segment detector when per-segment exposure volume suffices
+  const segmentVariants: SegmentVariantStats[] = entries.map((s) => ({
+    trait: s.trait,
+    value: s.value,
+    control: { exposed: Math.max(15, s.nextUsers.length), errors: 0 },
+    treatment: { exposed: s.nextUsers.length, errors: s.confirmedUsers.length },
+  }));
+  const det = detectFailingSegment(
+    {
+      segments: segmentVariants,
+      consecutiveBreaches: 1,
+      zeroControlPosteriorFn: betaZeroControlBeatsTreatment,
+    },
+    {
+      segmentMinExposed: 3,
+      segmentMinErrors: rel.settings.autoActions.confirmedUsers,
+      segmentMinRatio: 2.0,
+      segmentAlpha: 0.05,
+    }
+  );
+  if (det.conditionMet && det.failingSegment) {
+    // Only stop the segment if it captures all/majority of regressions cleanly while other segments stay clean
+    const seg = det.failingSegment;
+    const totalConfirmed = rel.confirmedUserIds.length;
+    const segShare = totalConfirmed > 0 ? seg.treatmentErrors / totalConfirmed : 0;
+    if (segShare >= 0.8) {
+      return {
+        trait: seg.trait,
+        value: seg.value,
+        humanLabel: seg.humanLabel,
+        reason: det.headline || `Stopped ${seg.humanLabel}: ${seg.treatmentErrors} confirmed users failed`,
+      };
+    }
+  }
+
+  // 2. Exact cohort isolation: 100% of confirmed users share trait=value AND either healthy siblings exist
+  //    or non-regression traffic ran cleanly in another value of that trait (or exclusive trait concentration)
+  const totalConfirmed = rel.confirmedUserIds.length;
+  if (totalConfirmed < 2) return null;
+
+  const candidates = entries
+    .filter((s) => {
+      if (s.confirmedUsers.length < totalConfirmed) return false;
+      const siblingsWithTrait = entries.filter((other) => other.trait === s.trait && other.value !== s.value);
+      const hasHealthySiblings =
+        siblingsWithTrait.length > 0 && siblingsWithTrait.every((o) => o.confirmedUsers.length === 0);
+      return hasHealthySiblings;
+    })
+    .sort((a, b) => b.confirmedUsers.length - a.confirmedUsers.length);
+
+  if (candidates.length > 0) {
+    const best = candidates[0];
+    const humanLabel = formatSegmentHumanLabel(best.trait, best.value);
+    return {
+      trait: best.trait,
+      value: best.value,
+      humanLabel,
+      reason: `Only ${humanLabel} affected (${best.confirmedUsers.length}/${totalConfirmed} regressions on ${best.trait}=${best.value})`,
+    };
+  }
+
+  return null;
+}
+
+export async function triggerEscalationIfNeeded(
+  rel: ReleaseRecord,
+  sync: FlagsmithSyncAdapter,
+  forceReason?: string
+): Promise<boolean> {
+  if (rel.settings.mode !== "live" && rel.settings.mode !== "released") {
+    return false;
+  }
+
+  const cfg = rel.settings.autoActions;
+  const distinctConfirmed = rel.confirmedUserIds.length;
+  const ratePct =
+    rel.metrics.nextExecutions > 0 ? (distinctConfirmed / rel.metrics.nextExecutions) * 100 : 0;
+
+  const usersTripped = distinctConfirmed >= cfg.confirmedUsers;
+  const rateTripped =
+    rel.metrics.nextExecutions >= (cfg.minRateSamples ?? 20) && ratePct > cfg.regressionRatePct;
+  const capTripped = Boolean(forceReason);
+
+  if (!usersTripped && !rateTripped && !capTripped) {
+    return false;
+  }
+
+  // First try isolating to a failing segment via detectors.ts / trait stats
+  const segTarget = findIsolatableFailingSegment(rel);
+  if (segTarget) {
+    const segResult = await sync.stopSegment({
+      flag: rel.flag,
+      featureId: rel.featureId,
+      mvOptionId: rel.mvOptionId,
+      trait: segTarget.trait,
+      value: segTarget.value,
+      reason: forceReason || segTarget.reason,
+    });
+    rel.segmentStops.push({
+      flag: rel.flag,
+      trait: segTarget.trait,
+      value: segTarget.value,
+      segmentId: segResult.segmentId,
+      featureStateId: segResult.featureStateId,
+      featureSegmentId: segResult.featureSegmentId,
+      reason: forceReason || segTarget.reason,
+      actor: "parachute-brain",
+      createdAt: new Date().toISOString(),
+      active: true,
+    });
+    const fullReason = forceReason
+      ? `${forceReason} — stopped ${segTarget.humanLabel} (${segTarget.trait}=${segTarget.value})`
+      : segTarget.reason;
+    rel.healthStatus = "unhealthy";
+    rel.healthReason = fullReason;
+    rel.escalations.push({
+      id: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
+      flag: rel.flag,
+      action: "segment_stop",
+      actor: "parachute-brain",
+      actorScope: "system",
+      reason: fullReason,
+      details: { trait: segTarget.trait, value: segTarget.value },
+    });
+    await sync.reportFeatureHealth({
+      flag: rel.flag,
+      status: "unhealthy",
+      reasonText: fullReason,
+    });
+    return true;
+  }
+
+  // Otherwise lower risk mode one level (released -> live -> shadow -> off)
+  const prevMode = rel.settings.mode;
+  const nextMode = lowerModeOneLevel(prevMode);
+  const triggerWhy =
+    forceReason ||
+    (usersTripped
+      ? `${distinctConfirmed} distinct users hit confirmed regressions (>= ${cfg.confirmedUsers})`
+      : `Confirmed regression rate ${ratePct.toFixed(1)}% exceeded ${cfg.regressionRatePct}%`);
+
+  const updatedSettings = pushSettingsVersion(rel, { mode: nextMode }, "parachute-brain");
+  await sync.pushFlagConfig(rel.flag, rel.featureId, serializeSettingsForFlagsmith(updatedSettings));
+
+  rel.healthStatus = "unhealthy";
+  rel.healthReason = `${triggerWhy}; lowered mode ${prevMode} -> ${nextMode}`;
+  rel.escalations.push({
+    id: crypto.randomUUID(),
+    timestamp: new Date().toISOString(),
+    flag: rel.flag,
+    action: "lower_mode",
+    actor: "parachute-brain",
+    actorScope: "system",
+    reason: rel.healthReason,
+    details: { fromMode: prevMode, toMode: nextMode },
+  });
+
+  if (nextMode === "shadow" || nextMode === "off") {
+    await cleanupAllQuarantines(rel, sync, `mode lowered to ${nextMode}`);
+  }
+
+  await sync.reportFeatureHealth({
+    flag: rel.flag,
+    status: "unhealthy",
+    reasonText: rel.healthReason,
+  });
+  return true;
+}
+
+export async function quarantineUser(
+  rel: ReleaseRecord,
+  sync: FlagsmithSyncAdapter,
+  identity: string,
+  reason: string,
+  traits?: Record<string, string | number | boolean>
+): Promise<{ quarantined: boolean; capReached: boolean }> {
+  const nowMs = Date.now();
+  const active = getActiveQuarantines(rel, nowMs);
+  if (active.some((q) => q.identity === identity)) {
+    return { quarantined: false, capReached: false };
+  }
+  const cap = rel.settings.autoActions.quarantineCap ?? 1000;
+  if (active.length >= cap) {
+    return { quarantined: false, capReached: true };
+  }
+
+  const ttlSec = rel.settings.autoActions.quarantineTtlSeconds ?? 86_400;
+  const createdAt = new Date(nowMs).toISOString();
+  const expiresAt = new Date(nowMs + ttlSec * 1000).toISOString();
+  const synced = await sync.quarantineIdentity({
+    flag: rel.flag,
+    featureId: rel.featureId,
+    mvOptionId: rel.mvOptionId,
+    identity,
+    reason,
+    expiresAt,
+  });
+
+  const rec: QuarantineRecord = {
+    flag: rel.flag,
+    identity,
+    identityId: synced.identityId,
+    featureStateId: synced.featureStateId,
+    reason,
+    traits,
+    createdAt,
+    expiresAt,
+  };
+  rel.quarantines.push(rec);
+  rel.escalations.push({
+    id: crypto.randomUUID(),
+    timestamp: createdAt,
+    flag: rel.flag,
+    action: "quarantine",
+    actor: "parachute-brain",
+    actorScope: "system",
+    reason: `Quarantined '${identity}' for ${ttlSec}s: ${reason}`,
+    details: { identity, expiresAt },
+  });
+  return { quarantined: true, capReached: false };
+}
+
+export async function cleanupExpiredQuarantines(
+  db: ParachuteDbState,
+  sync: FlagsmithSyncAdapter,
+  flagFilter?: string
+): Promise<number> {
+  let removed = 0;
+  const nowMs = Date.now();
+  const targets = flagFilter
+    ? db.releases[flagFilter]
+      ? [db.releases[flagFilter]]
+      : []
+    : Object.values(db.releases);
+
+  for (const rel of targets) {
+    const keep: QuarantineRecord[] = [];
+    let relRemoved = 0;
+    for (const q of rel.quarantines) {
+      if (new Date(q.expiresAt).getTime() <= nowMs) {
+        await sync.removeIdentityQuarantine({
+          flag: rel.flag,
+          identityId: q.identityId,
+          featureStateId: q.featureStateId,
+        });
+        relRemoved++;
+        removed++;
+      } else {
+        keep.push(q);
+      }
+    }
+    if (relRemoved > 0) {
+      rel.quarantines = keep;
+      rel.escalations.push({
+        id: crypto.randomUUID(),
+        timestamp: new Date(nowMs).toISOString(),
+        flag: rel.flag,
+        action: "cleanup_quarantine",
+        actor: "parachute-brain",
+        actorScope: "system",
+        reason: `Cleaned up ${relRemoved} expired quarantine override(s)`,
+      });
+    }
+  }
+  return removed;
+}
+
+export async function cleanupAllQuarantines(
+  rel: ReleaseRecord,
+  sync: FlagsmithSyncAdapter,
+  reason: string
+): Promise<number> {
+  let removed = 0;
+  for (const q of rel.quarantines) {
+    await sync.removeIdentityQuarantine({
+      flag: rel.flag,
+      identityId: q.identityId,
+      featureStateId: q.featureStateId,
+    });
+    removed++;
+  }
+  if (removed > 0) {
+    rel.quarantines = [];
+    rel.escalations.push({
+      id: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
+      flag: rel.flag,
+      action: "cleanup_quarantine",
+      actor: "parachute-brain",
+      actorScope: "system",
+      reason: `Cleaned ${removed} quarantine override(s): ${reason}`,
+    });
+  }
+  return removed;
+}
+
+/**
+ * Core event ingestion pipeline (reuses detectors.ts error fingerprinting + segment isolation).
+ */
+export async function processIngestEvents(
+  db: ParachuteDbState,
+  sync: FlagsmithSyncAdapter,
+  payload: { events?: IncomingParachuteEvent[]; droppedCount?: number }
+): Promise<{
+  processed: number;
+  escalatedFlags: string[];
+}> {
+  const events = Array.isArray(payload.events) ? payload.events : [];
+  const escalatedFlags = new Set<string>();
+
+  if (payload.droppedCount && payload.droppedCount > 0) {
+    // Attribute dropped SDK queue events across referenced flags (or first known flag)
+    const firstFlag = events[0]?.flag || Object.keys(db.releases)[0];
+    if (firstFlag) {
+      const rel = ensureReleaseRecord(db, firstFlag);
+      rel.metrics.droppedEvents += payload.droppedCount;
+    }
+  }
+
+  for (const ev of events) {
+    if (!ev || !ev.flag || !ev.kind) continue;
+    const rel = ensureReleaseRecord(db, ev.flag);
+    rel.updatedAt = new Date().toISOString();
+
+    if (ev.kind === "execution") {
+      rel.metrics.totalExecutions += 1;
+      if (ev.mode === "live" || ev.mode === "released") {
+        rel.metrics.nextExecutions += 1;
+        recordTraitObservation(rel, ev.traits, ev.identity, false);
+      }
+      continue;
+    }
+
+    // G6: when current() also fails on the same request, count NOTHING against the release
+    if (ev.kind === "both_failed") {
+      rel.metrics.bothFailedCount += 1;
+      continue;
+    }
+
+    if (
+      ev.kind === "parachute_internal_error" ||
+      ev.kind === "config_refused" ||
+      ev.kind === "late_commit_refused" ||
+      ev.kind === "late_failure_after_timeout"
+    ) {
+      continue;
+    }
+
+    if (ev.kind === "shadow_match" || ev.kind === "shadow_mismatch" || ev.kind === "shadow_error") {
+      if (Array.isArray(ev.noisyPaths)) {
+        for (const p of ev.noisyPaths) pushUnique(rel.noisyPaths, p);
+      }
+      if (ev.learnedContract) {
+        rel.settings.learnedContract = ev.learnedContract;
+      }
+      if (ev.kind === "shadow_match") {
+        rel.metrics.shadowMatches += 1;
+      } else {
+        if (ev.kind === "shadow_mismatch") rel.metrics.shadowMismatches += 1;
+        else rel.metrics.shadowErrors += 1;
+        recordShadowGroupDiff(rel, ev);
+      }
+      continue;
+    }
+
+    // Skip further escalation counts if the identity's segment was already stopped
+    if (isSegmentAlreadyStopped(rel, ev.traits)) {
+      continue;
+    }
+
+    const isConfirmedInRequest =
+      ev.kind === "regression_recovered" || ev.kind === "ui_crash_recovered";
+    const isPostCommit = ev.kind === "post_commit_failure";
+    const isAsyncPostReturn = ev.kind === "async_post_return_error";
+
+    if (!isConfirmedInRequest && !isPostCommit && !isAsyncPostReturn) {
+      continue;
+    }
+
+    rel.metrics.confirmedRegressions += 1;
+    if (isConfirmedInRequest) {
+      rel.metrics.nextExecutions += 1;
+      rel.metrics.usersSaved += 1;
+      pushUnique(rel.savedUserIds, ev.identity);
+    } else if (isPostCommit) {
+      rel.metrics.nextExecutions += 1;
+      rel.metrics.postCommitCount += 1;
+      rel.metrics.usersHarmed += 1;
+      pushUnique(rel.harmedUserIds, ev.identity);
+      pushUnique(rel.postCommitUserIds, ev.identity);
+    } else if (isAsyncPostReturn) {
+      rel.metrics.asyncPostReturnCount += 1;
+      rel.metrics.usersHarmed += 1;
+      pushUnique(rel.harmedUserIds, ev.identity);
+    }
+
+    pushUnique(rel.confirmedUserIds, ev.identity);
+    recordTraitObservation(rel, ev.traits, ev.identity, true);
+
+    const fp = fingerprintError(ev.errorMessage || ev.reason || ev.kind, ev.location);
+    if (!rel.failureFingerprints[fp.fingerprint]) {
+      rel.failureFingerprints[fp.fingerprint] = {
+        fingerprint: fp.fingerprint,
+        message: fp.message,
+        topFrame: fp.topFrame,
+        distinctUsers: [],
+        count: 0,
+      };
+    }
+    const fpRec = rel.failureFingerprints[fp.fingerprint];
+    fpRec.count += 1;
+    pushUnique(fpRec.distinctUsers, ev.identity);
+
+    // Quarantine identity (default 24h) unless cap reached (escalate on cap)
+    const reason = ev.reason || ev.errorMessage || ev.kind;
+    const qRes = await quarantineUser(rel, sync, ev.identity, reason, ev.traits);
+    const escalated = await triggerEscalationIfNeeded(
+      rel,
+      sync,
+      qRes.capReached
+        ? `Quarantine cap (${rel.settings.autoActions.quarantineCap}) reached for '${rel.flag}'`
+        : undefined
+    );
+    if (escalated) {
+      escalatedFlags.add(rel.flag);
+    }
+  }
+
+  return { processed: events.length, escalatedFlags: Array.from(escalatedFlags) };
+}
+
+export async function updateReleaseSettings(params: {
+  db: ParachuteDbState;
+  sync: FlagsmithSyncAdapter;
+  flag: string;
+  patch: Partial<ParachuteSettings>;
+  keyRecord: ParachuteApiKeyRecord;
+  approver?: string;
+}): Promise<ParachuteSettings> {
+  const rel = ensureReleaseRecord(params.db, params.flag);
+  enforceAsymmetricRiskControl({
+    keyRecord: params.keyRecord,
+    actionType: "settings_patch",
+    currentSettings: rel.settings,
+    nextSettingsPatch: params.patch,
+    approverHuman: params.approver,
+  });
+
+  if (!rel.featureId) {
+    const prov = await params.sync.ensureReleaseProvisioned(params.flag);
+    rel.featureId = prov.featureId;
+    rel.mvOptionId = prov.mvOptionId;
+    rel.experimentId = prov.experimentId;
+  }
+
+  const prevMode = rel.settings.mode;
+  const actor = params.approver?.trim() || params.keyRecord.name;
+  const updated = pushSettingsVersion(params.db.releases[params.flag], params.patch, actor);
+
+  await params.sync.pushFlagConfig(
+    params.flag,
+    rel.featureId,
+    serializeSettingsForFlagsmith(updated)
+  );
+
+  // Clean up per-identity quarantines on final ship ('released') or disable ('off'/'shadow')
+  if (updated.mode === "released" && prevMode !== "released") {
+    await cleanupAllQuarantines(rel, params.sync, "release transitioned to 'released'");
+    rel.healthStatus = "healthy";
+    rel.healthReason = "Release healthy and marked released";
+    await params.sync.reportFeatureHealth({
+      flag: params.flag,
+      status: "healthy",
+      reasonText: rel.healthReason,
+    });
+  } else if (updated.mode === "live" && rel.healthStatus === "unhealthy") {
+    rel.healthStatus = "healthy";
+    rel.healthReason = `Recovered by ${actor}`;
+    await params.sync.reportFeatureHealth({
+      flag: params.flag,
+      status: "healthy",
+      reasonText: rel.healthReason,
+    });
+  }
+
+  rel.escalations.push({
+    id: crypto.randomUUID(),
+    timestamp: updated.updatedAt,
+    flag: params.flag,
+    action: "settings_update",
+    actor,
+    actorScope: params.keyRecord.scope,
+    reason: `Settings v${updated.version} pushed (mode=${updated.mode})`,
+  });
+
+  return updated;
+}
+
+export async function undoReleaseSettings(params: {
+  db: ParachuteDbState;
+  sync: FlagsmithSyncAdapter;
+  flag: string;
+  keyRecord: ParachuteApiKeyRecord;
+  approver?: string;
+}): Promise<ParachuteSettings | null> {
+  enforceAsymmetricRiskControl({
+    keyRecord: params.keyRecord,
+    actionType: "settings_undo",
+    approverHuman: params.approver,
+  });
+  const rel = ensureReleaseRecord(params.db, params.flag);
+  const actor = params.approver?.trim() || params.keyRecord.name;
+  const reverted = undoSettingsVersion(rel, actor);
+  if (!reverted) return null;
+  await params.sync.pushFlagConfig(
+    params.flag,
+    rel.featureId,
+    serializeSettingsForFlagsmith(reverted)
+  );
+  return reverted;
+}
+
+export async function performRiskAction(params: {
+  db: ParachuteDbState;
+  sync: FlagsmithSyncAdapter;
+  flag: string;
+  action: "lower_mode" | "quarantine" | "stop_segment" | "promote" | "raise_risk" | "unquarantine";
+  keyRecord: ParachuteApiKeyRecord;
+  approver?: string;
+  reason?: string;
+  identity?: string;
+  trait?: string;
+  value?: string;
+  targetMode?: ParachuteSettings["mode"];
+}): Promise<ReleaseRecord> {
+  const rel = ensureReleaseRecord(params.db, params.flag);
+  enforceAsymmetricRiskControl({
+    keyRecord: params.keyRecord,
+    actionType: params.action,
+    approverHuman: params.approver,
+  });
+  const actor = params.approver?.trim() || params.keyRecord.name;
+
+  if (params.action === "lower_mode") {
+    const nextMode = params.targetMode && params.targetMode !== rel.settings.mode
+      ? params.targetMode
+      : lowerModeOneLevel(rel.settings.mode);
+    // Double check even lower_mode with explicit targetMode cannot raise risk
+    enforceAsymmetricRiskControl({
+      keyRecord: params.keyRecord,
+      actionType: "settings_patch",
+      currentSettings: rel.settings,
+      nextSettingsPatch: { mode: nextMode },
+      approverHuman: params.approver,
+    });
+    const updated = pushSettingsVersion(rel, { mode: nextMode }, actor);
+    await params.sync.pushFlagConfig(rel.flag, rel.featureId, serializeSettingsForFlagsmith(updated));
+    rel.healthStatus = "unhealthy";
+    rel.healthReason = params.reason || `Risk lowered to ${nextMode} by ${actor}`;
+    await params.sync.reportFeatureHealth({
+      flag: rel.flag,
+      status: "unhealthy",
+      reasonText: rel.healthReason,
+    });
+  } else if (params.action === "quarantine" && params.identity) {
+    await quarantineUser(rel, params.sync, params.identity, params.reason || `Quarantined by ${actor}`);
+  } else if (params.action === "stop_segment" && params.trait && params.value !== undefined) {
+    const segRes = await params.sync.stopSegment({
+      flag: rel.flag,
+      featureId: rel.featureId,
+      mvOptionId: rel.mvOptionId,
+      trait: params.trait,
+      value: params.value,
+      reason: params.reason || `Segment stopped by ${actor}`,
+    });
+    rel.segmentStops.push({
+      flag: rel.flag,
+      trait: params.trait,
+      value: params.value,
+      segmentId: segRes.segmentId,
+      featureStateId: segRes.featureStateId,
+      featureSegmentId: segRes.featureSegmentId,
+      reason: params.reason || `Segment stopped by ${actor}`,
+      actor,
+      createdAt: new Date().toISOString(),
+      active: true,
+    });
+    rel.healthStatus = "unhealthy";
+    rel.healthReason = params.reason || `Stopped ${params.trait}=${params.value}`;
+    await params.sync.reportFeatureHealth({
+      flag: rel.flag,
+      status: "unhealthy",
+      reasonText: rel.healthReason,
+    });
+  } else if (params.action === "promote" || params.action === "raise_risk") {
+    const nextMode = params.targetMode || "live";
+    const updated = pushSettingsVersion(rel, { mode: nextMode }, actor);
+    await params.sync.pushFlagConfig(rel.flag, rel.featureId, serializeSettingsForFlagsmith(updated));
+    if (updated.mode === "released") {
+      await cleanupAllQuarantines(rel, params.sync, "promoted to released");
+    }
+    rel.healthStatus = "healthy";
+    rel.healthReason = `Promoted to ${nextMode} by human ${actor}`;
+    await params.sync.reportFeatureHealth({
+      flag: rel.flag,
+      status: "healthy",
+      reasonText: rel.healthReason,
+    });
+  } else if (params.action === "unquarantine" && params.identity) {
+    const remaining: QuarantineRecord[] = [];
+    for (const q of rel.quarantines) {
+      if (q.identity === params.identity) {
+        await params.sync.removeIdentityQuarantine({
+          flag: rel.flag,
+          identityId: q.identityId,
+          featureStateId: q.featureStateId,
+        });
+      } else {
+        remaining.push(q);
+      }
+    }
+    rel.quarantines = remaining;
+  }
+
+  return rel;
+}
+
+export function buildReleaseApiView(rel: ReleaseRecord) {
+  return {
+    flag: rel.flag,
+    featureId: rel.featureId,
+    experimentId: rel.experimentId,
+    healthStatus: rel.healthStatus,
+    healthReason: rel.healthReason,
+    settings: rel.settings,
+    settingsHistory: rel.settingsHistory,
+    metrics: computeReleaseMetrics(rel),
+    shadowAnalytics: computeShadowAnalytics(rel),
+    quarantines: getActiveQuarantines(rel),
+    segmentStops: rel.segmentStops,
+    failureFingerprints: Object.values(rel.failureFingerprints),
+    escalations: rel.escalations,
+    updatedAt: rel.updatedAt,
+  };
+}

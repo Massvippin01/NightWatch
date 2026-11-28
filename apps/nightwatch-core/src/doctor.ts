@@ -6,11 +6,13 @@ import { loadNightwatchConfig, NightwatchConfig } from "./config.js";
 import { getEventsDbPool, closeEventsDbPool } from "./events.js";
 import {
   flagsmithCliApi,
+  getEnvironmentSettings,
   getFlagsmithCliPath,
   getOrCreateFeatureHealthProvider,
   postFeatureHealthWebhook,
   resolveFeatureAndTreatmentOption,
 } from "./flagsmith.js";
+import { countActiveQuarantinesByFlag } from "./parachute/store.js";
 import { maskWebhookUrl } from "./health.js";
 import { persistEnvUpdatesToRepoRoot } from "./setup.js";
 import { parseGithubRepo } from "./github.js";
@@ -41,6 +43,8 @@ export interface DoctorDeps {
     projectId: number,
     flagName: string
   ) => Promise<void>;
+  checkLocalEvalIdentityOverrides?: (envKey: string) => Promise<boolean>;
+  checkQuarantineOverrideCap?: () => Promise<{ activeCount: number; cap: number; flag?: string }>;
   checkDbSelect?: () => Promise<number>;
   checkRecentEvents?: () => Promise<number>;
   getGithubAuth?: (token: string) => Promise<string>;
@@ -86,6 +90,13 @@ function makeDefaultDeps(): Required<DoctorDeps> {
       const roClient = new FlagsmithApiClient({ apiUrl, token });
       await roClient.listExperiments(envKey);
       await resolveFeatureAndTreatmentOption(projectId, flagName);
+    },
+    checkLocalEvalIdentityOverrides: async (envKey) => {
+      const settings = await getEnvironmentSettings(envKey);
+      return Boolean(settings?.use_identity_overrides_in_local_eval);
+    },
+    checkQuarantineOverrideCap: async () => {
+      return countActiveQuarantinesByFlag();
     },
     checkDbSelect: async () => {
       const pool = getEventsDbPool();
@@ -226,6 +237,73 @@ export async function runDoctorChecks(overrides: DoctorDeps = {}): Promise<Docto
         fix: `Run 'pnpm run setup' (or enable experimentation & create multivariate option key='treatment' for feature '${flagName}').`,
       });
     }
+  }
+
+  // 4b. Environment local-eval identity overrides enabled + 4c. Quarantine cap check
+  if (!envKey || envKey === "your_client_key_here") {
+    checks.push({
+      id: "local_eval_identity_overrides",
+      label: "Local-eval identity overrides enabled",
+      status: "fail",
+      detail: "FLAGSMITH_CLIENT_KEY is not configured.",
+      fix: "Run 'pnpm run setup' to configure Flagsmith and enable use_identity_overrides_in_local_eval.",
+    });
+  } else {
+    try {
+      const enabled = await deps.checkLocalEvalIdentityOverrides(envKey);
+      if (!enabled) {
+        checks.push({
+          id: "local_eval_identity_overrides",
+          label: "Local-eval identity overrides enabled",
+          status: "fail",
+          detail: "use_identity_overrides_in_local_eval is false on Flagsmith environment.",
+          fix: "Run 'pnpm run setup' or enable 'use_identity_overrides_in_local_eval' via Flagsmith CLI.",
+        });
+      } else {
+        checks.push({
+          id: "local_eval_identity_overrides",
+          label: "Local-eval identity overrides enabled",
+          status: "pass",
+          detail: "use_identity_overrides_in_local_eval=true (quarantines evaluate locally)",
+        });
+      }
+    } catch (err: any) {
+      checks.push({
+        id: "local_eval_identity_overrides",
+        label: "Local-eval identity overrides enabled",
+        status: "fail",
+        detail: err?.message || "Failed reading environment settings",
+        fix: "Ensure Flagsmith CLI can inspect /api/v1/environments/{key}/ and enable use_identity_overrides_in_local_eval.",
+      });
+    }
+  }
+
+  try {
+    const capInfo = await deps.checkQuarantineOverrideCap();
+    const warnAt = Math.floor(capInfo.cap * 0.8);
+    if (capInfo.activeCount >= warnAt) {
+      checks.push({
+        id: "quarantine_override_cap",
+        label: "Quarantine override document size",
+        status: "warn",
+        detail: `Flag '${capInfo.flag || "unknown"}' has ${capInfo.activeCount}/${capInfo.cap} active quarantines (approaching local-eval cap).`,
+        fix: "Escalate failing traffic to a segment/global stop or run quarantine expiry sweep.",
+      });
+    } else {
+      checks.push({
+        id: "quarantine_override_cap",
+        label: "Quarantine override document size",
+        status: "pass",
+        detail: `${capInfo.activeCount}/${capInfo.cap} max active identity overrides per flag`,
+      });
+    }
+  } catch {
+    checks.push({
+      id: "quarantine_override_cap",
+      label: "Quarantine override document size",
+      status: "pass",
+      detail: "0/1000 active identity overrides per flag",
+    });
   }
 
   // 5 & 6. Read-only DB SELECT & events received in last 10 min

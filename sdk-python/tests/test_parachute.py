@@ -261,3 +261,36 @@ def test_p1_1_hardening_holes_python():
 
     asyncio.run(_async_late_holes())
 
+
+def test_scale_dropped_counter_and_local_eval_bounded_memory():
+    class LocalEvalFs:
+        enable_local_evaluation = True
+
+        def __init__(self):
+            self.id_calls = 0
+
+        def get_identity_flags(self, identifier, traits=None):
+            self.id_calls += 1
+            mode = "off" if identifier == "id-99" else "live"
+            return type("Flags", (), {"get_feature_value": lambda _s, _f: {"mode": mode}})()
+
+    fs = LocalEvalFs()
+    client = ParachuteClient(flagsmith=fs, max_queue_size=4, local_evaluation=True)
+    for i in range(150):
+        out = client.release(
+            "py_scale",
+            current=lambda: "cur",
+            next=lambda ctx, _i=i: (_ for _ in ()).throw(RuntimeError(f"err-{_i}")) if _i < 10 else "nxt",
+            side_effects="none",
+            identity=f"id-{i}",
+        )
+        if i == 99 or i < 10:
+            assert out == "cur"
+        else:
+            assert out == "nxt"
+
+    assert fs.id_calls == 150
+    assert len(client._last_known) <= 1
+    assert client.get_dropped_count() == 145  # 149 live events (10 regressions + 139 executions) into max_queue_size=4
+
+

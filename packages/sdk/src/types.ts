@@ -29,6 +29,7 @@ export interface AutoActionThresholds {
   regressionRatePct?: number;
   mismatchRatePct?: number;
   quarantineTtlSeconds?: number;
+  quarantineCap?: number;
 }
 
 export interface ParachuteFlagConfig {
@@ -107,6 +108,7 @@ export interface ParachuteEvent {
 }
 
 export interface FlagsmithLike {
+  enableLocalEvaluation?: boolean;
   getEnvironmentFlags?: () => Promise<{
     getFeatureValue?: (flag: string) => unknown;
     isFeatureEnabled?: (flag: string) => boolean;

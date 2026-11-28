@@ -85,28 +85,30 @@ export interface ConfigStoreOptions {
   staticConfigs?: Record<string, ParachuteFlagConfig>;
   cacheTtlMs?: number;
   configTimeoutMs?: number;
-  quarantineApiUrl?: string;
+  localEvaluation?: boolean;
 }
 
 /**
  * Resolves flag release configs from Flagsmith remote config / static overrides.
- * Never blocks requests on slow network calls: uses local-env / stale-while-revalidate
- * caching and a hard remote timeout (default 50 ms) falling back to last-known or 'off' (G4).
+ * Never blocks requests on slow network calls and never makes per-identity network fetches:
+ * uses local-eval getIdentityFlags (in-memory from environment document) when enabled,
+ * or environment-level stale-while-revalidate caching with a hard timeout (default 50ms) -> 'off' (G4).
  */
 export class FlagConfigStore {
   private readonly lastKnown = new Map<string, { config: ParachuteFlagConfig; fetchedAt: number }>();
-  private readonly identityKnown = new Map<string, { config: ParachuteFlagConfig; fetchedAt: number }>();
   private readonly inflightRefresh = new Set<string>();
   private readonly staticConfigs: Record<string, ParachuteFlagConfig>;
   private readonly flagsmith?: FlagsmithLike;
   private readonly cacheTtlMs: number;
   private readonly configTimeoutMs: number;
+  private readonly localEvaluation: boolean;
 
   constructor(opts: ConfigStoreOptions = {}) {
     this.staticConfigs = { ...(opts.staticConfigs ?? {}) };
     this.flagsmith = opts.flagsmith;
     this.cacheTtlMs = opts.cacheTtlMs ?? 2000;
     this.configTimeoutMs = opts.configTimeoutMs ?? 50;
+    this.localEvaluation = Boolean(opts.localEvaluation ?? opts.flagsmith?.enableLocalEvaluation);
   }
 
   setStaticConfig(flag: string, cfg: ParachuteFlagConfig): void {
@@ -118,61 +120,80 @@ export class FlagConfigStore {
     return this.lastKnown.get(flag)?.config;
   }
 
+  getCacheSize(): number {
+    return this.lastKnown.size;
+  }
+
   private async fetchFromFlagsmith(
     flag: string,
     caller: { identity?: string; traits?: Record<string, string | number | boolean> }
   ): Promise<ParachuteFlagConfig | null> {
     if (!this.flagsmith) return null;
 
-    // Prefer local-evaluation environment document first (zero remote RTT when enabled)
-    let envNorm: ParachuteFlagConfig | null = null;
+    // 1. When local evaluation is enabled on Flagsmith, getIdentityFlags evaluates overrides &
+    // segments in-memory from the refreshed environment document (0 per-identity HTTP RTT, 0 leak).
+    if (this.localEvaluation && caller.identity && this.flagsmith.getIdentityFlags) {
+      const idFlags = await this.flagsmith.getIdentityFlags(caller.identity, caller.traits);
+      const raw = idFlags?.getFeatureValue?.(flag);
+      const idNorm = normalizeFlagConfig(raw);
+      if (idNorm) {
+        const isQuarantine = typeof raw === "string" && raw.includes('"quarantine":true');
+        if (!isQuarantine) {
+          this.lastKnown.set(flag, { config: idNorm, fetchedAt: Date.now() });
+        }
+        return idNorm;
+      }
+      if (idFlags?.isFeatureEnabled && idFlags.isFeatureEnabled(flag) === false) {
+        return { mode: "off" };
+      }
+    }
+
+    // 2. Otherwise use environment-level flags (never per-identity network fetches)
     if (this.flagsmith.getEnvironmentFlags) {
       const envFlags = await this.flagsmith.getEnvironmentFlags();
       const raw = envFlags?.getFeatureValue?.(flag);
-      envNorm = normalizeFlagConfig(raw);
+      let envNorm = normalizeFlagConfig(raw);
       if (!envNorm && envFlags?.isFeatureEnabled && envFlags.isFeatureEnabled(flag) === false) {
         envNorm = { mode: "off" };
       }
       if (envNorm) {
         this.lastKnown.set(flag, { config: envNorm, fetchedAt: Date.now() });
       }
+      return envNorm;
     }
 
-    // Also check identity override (e.g., quarantine) if provided
-    if (caller.identity && this.flagsmith.getIdentityFlags) {
-      const idFlags = await this.flagsmith.getIdentityFlags(caller.identity, caller.traits);
-      const raw = idFlags?.getFeatureValue?.(flag);
-      const idNorm = normalizeFlagConfig(raw);
-      if (idNorm) {
-        const isQuarantine = typeof raw === "string" && raw.includes('"quarantine":true');
-        this.identityKnown.set(`${flag}:${caller.identity}`, { config: idNorm, fetchedAt: Date.now() });
-        if (!isQuarantine && !envNorm) {
-          this.lastKnown.set(flag, { config: idNorm, fetchedAt: Date.now() });
-        }
-        return idNorm;
-      }
-      if (idFlags?.isFeatureEnabled && idFlags.isFeatureEnabled(flag) === false) {
-        const offCfg: ParachuteFlagConfig = { mode: "off" };
-        this.identityKnown.set(`${flag}:${caller.identity}`, { config: offCfg, fetchedAt: Date.now() });
-        return offCfg;
-      }
-    }
-
-    return envNorm;
+    return null;
   }
 
-  private refreshInBackground(
-    flag: string,
-    caller: { identity?: string; traits?: Record<string, string | number | boolean> }
-  ): void {
-    const refreshKey = caller.identity ? `${flag}:${caller.identity}` : flag;
-    if (this.inflightRefresh.has(refreshKey)) return;
-    this.inflightRefresh.add(refreshKey);
-    void this.fetchFromFlagsmith(flag, caller)
+  private refreshInBackground(flag: string): void {
+    if (this.inflightRefresh.has(flag)) return;
+    this.inflightRefresh.add(flag);
+    void this.fetchFromFlagsmith(flag, {})
       .catch(() => null)
       .finally(() => {
-        this.inflightRefresh.delete(refreshKey);
+        this.inflightRefresh.delete(flag);
       });
+  }
+
+  private async fetchWithTimeout(
+    flag: string,
+    caller: { identity?: string; traits?: Record<string, string | number | boolean> }
+  ): Promise<ParachuteFlagConfig | null> {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const fetchPromise = this.fetchFromFlagsmith(flag, caller);
+      fetchPromise.catch(() => null);
+      const timeoutPromise = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), this.configTimeoutMs);
+        timer.unref?.();
+      });
+      const resolved = await Promise.race([fetchPromise, timeoutPromise]);
+      if (timer) clearTimeout(timer);
+      return resolved;
+    } catch {
+      if (timer) clearTimeout(timer);
+      return null;
+    }
   }
 
   async resolveConfig(
@@ -183,35 +204,27 @@ export class FlagConfigStore {
       return this.staticConfigs[flag];
     }
 
-    const now = Date.now();
-    const idCacheKey = caller.identity ? `${flag}:${caller.identity}` : null;
-    const idCached = idCacheKey ? this.identityKnown.get(idCacheKey) : undefined;
-    const cached = idCached ?? this.lastKnown.get(flag);
+    // Local evaluation evaluates per-identity overrides/segments in memory against the environment doc
+    if (this.localEvaluation && caller.identity && this.flagsmith?.getIdentityFlags) {
+      const localCfg = await this.fetchWithTimeout(flag, caller);
+      if (localCfg) return localCfg;
+      return this.lastKnown.get(flag)?.config ?? { mode: "off" };
+    }
 
-    // Warm / stale-while-revalidate: never block requests once cached config exists
+    const now = Date.now();
+    const cached = this.lastKnown.get(flag);
+
+    // Warm / stale-while-revalidate: never block requests once env cached config exists
     if (cached) {
       if (now - cached.fetchedAt >= this.cacheTtlMs && this.flagsmith) {
-        this.refreshInBackground(flag, caller);
+        this.refreshInBackground(flag);
       }
       return cached.config;
     }
 
     if (this.flagsmith) {
-      let timer: ReturnType<typeof setTimeout> | null = null;
-      try {
-        const fetchPromise = this.fetchFromFlagsmith(flag, caller);
-        // Prevent late unhandled rejection if timeout fires first
-        fetchPromise.catch(() => null);
-        const timeoutPromise = new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), this.configTimeoutMs);
-          timer.unref?.();
-        });
-        const resolved = await Promise.race([fetchPromise, timeoutPromise]);
-        if (timer) clearTimeout(timer);
-        if (resolved) return resolved;
-      } catch {
-        if (timer) clearTimeout(timer);
-      }
+      const resolved = await this.fetchWithTimeout(flag, caller);
+      if (resolved) return resolved;
     }
 
     return this.lastKnown.get(flag)?.config ?? { mode: "off" };

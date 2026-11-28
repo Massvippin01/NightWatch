@@ -10,7 +10,7 @@ export async function GET() {
     return NextResponse.json(data, { status: res.status });
   } catch (err: any) {
     return NextResponse.json(
-      { rollouts: [], offline: true, error: err?.message || "Core API unreachable" },
+      { rollouts: [], totalDroppedEvents: 0, offline: true, error: err?.message || "Core API unreachable" },
       { status: 200 }
     );
   }

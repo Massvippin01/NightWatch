@@ -1,6 +1,6 @@
 # Parachute Correctness Matrix (`docs/correctness.md`)
 
-> Verified against [docs/SPEC.md](./SPEC.md) · **138/138** automated tests green (`@parachute-dev/sdk`: `33/33`, `sdk-python`: `5/5`, `@parachute-dev/core`: `93/93`, `@parachute-dev/ai`: `5/5`, `@parachute-dev/stats`: `2/2`).
+> Verified against [docs/SPEC.md](./SPEC.md) · **148/148** automated tests green (`@parachute-dev/sdk`: `37/37`, `sdk-python`: `6/6`, `@parachute-dev/core`: `98/98`, `@parachute-dev/ai`: `5/5`, `@parachute-dev/stats`: `2/2`).
 
 ---
 
@@ -60,4 +60,23 @@
 | H5 | Learned contract false-positive guards | Enforced only after `>= 200` samples (configurable), only for `100%`-present single-type fields, never checks missing/`nullRate` below `1000` samples, and disabled by default when `shadowKind === "behaviour_change"` | `hardening.test.ts` Hole 5 + Python `verify_learned_contract` checks | ✅ Pass |
 | H6 | Internal error isolation (`parachute_internal_error`) | Validator, learned-contract, and shadow comparer exceptions fall back to `current()` and emit `parachute_internal_error` WITHOUT recording a regression or Flagsmith tracking event | `hardening.test.ts` Hole 6 (live validator + shadow comparer) + Python `_broken_validator` | ✅ Pass |
 
-- **Measured warm `release()` success-path overhead** (`packages/sdk/src/hardening.test.ts`, `N = 2,000` iterations, `getEnvironmentFlags` cached): **`p50 = 3.1µs` (`0.0031ms`)**, **`p99 = 17.4µs` (`0.0174ms`)**.
+- **Measured warm `release()` success-path overhead** (`packages/sdk/src/hardening.test.ts`, `N = 2,000` iterations, `getEnvironmentFlags` cached): **`p50 = 3.1µs` (`0.0031ms`)**, **`p99 = 14.7µs` (`0.0147ms`)**.
+
+---
+
+## 5. Scale Fixes, Local-Eval Quarantine Propagation & Phase P2 Brain (`scale.test.ts` + `brain.test.ts` + Live Flagsmith)
+
+- **Bounded Memory & Local-Eval Identity Config (`scale.test.ts` + Python)**:
+  - Removed the unbounded `identityKnown` per-user map; `FlagConfigStore` resolves per-identity overrides & segment stops in-memory from Flagsmith's local-eval environment document (`use_identity_overrides_in_local_eval = true`, `enableLocalEvaluation: true`) without per-identity HTTP requests (`0` remote calls when disabled).
+  - Verified **`100,000` distinct identities** in `scale.test.ts` (`493ms`): cache size stays `<= 1` (`O(flags)`), heap delta stays bounded (`< 64 MB`), and quarantined/segment-stopped users hit `current()` cleanly.
+- **Quarantine Expiry & Per-Flag Cap (`store.ts` + `brain.ts` + `doctor.ts`)**:
+  - Default `24h` TTL (`86400s`) cleaned automatically by expiry sweep or on transition to `"released"`; per-flag override cap defaults to `1,000` (beyond cap, Brain escalates to segment/global action instead of adding more per-user overrides).
+  - `parachute doctor` verifies `use_identity_overrides_in_local_eval=true` (`local_eval_identity_overrides`) and warns when overrides approach the cap (`quarantine_override_cap` at `>= 80%`).
+- **Queue Dropped Counter (`transport.ts` + `release.py` + Dashboard)**:
+  - Both TS (`ParachuteClient.getDroppedCount()`) and Python (`get_dropped_count()`) count queue-overflow drops, report delta once per flush batch, surface `droppedEvents` via `/api/rollouts`, and display an amber alert banner in the Dashboard when `> 0`.
+- **Live End-to-End Quarantine Propagation (Self-Hosted Flagsmith Docker + `@flagsmith/nodejs` `environmentRefreshIntervalSeconds: 2`)**:
+  - Flagsmith CLI provisioned `use_identity_overrides_in_local_eval: true` and pushed remote-config JSON to `feature_state_value`.
+  - Pod A regression in-request protection latency: **`1.9 ms`** (`0` harmed); Brain CLI override write: **`1,057.9 ms`**; independent Pod B local-eval detection latency: **`1,803 ms`** (protecting `12` retries in-request during propagation with `0` harmed).
+- **Phase P2 Scoped Auth (`G5`), Escalation & Planted-Bug E2E (`apps/nightwatch-core/src/parachute/brain.test.ts`)**:
+  - Per-project keys (`ingest`, `agent`, `admin`): `agent` keys strictly enforced server-side to risk-lowering actions only (`403 G5 violation` on promote/raise/unquarantine/loosen); `both_failed` counts `0` (**G6**).
+  - `guest-crash`: **`0` harmed**, `guest-1` quarantined & 3rd distinct guest isolated `user_type=guest` only (`30.1 ms`); `wrong-price`: **`0` harmed** in shadow with `5` redacted diffs & trait groups (`40.0 ms`); `slow`: **`0` harmed** (`54.0 ms`); `post-commit`: `0` double-charges, mode lowered `live -> shadow`, **`2` harmed** (`12.3 ms`); `react-crash`: **`0` harmed** (`18.3 ms`); `both-failed`: **`0` harmed** (`48.9 ms`).

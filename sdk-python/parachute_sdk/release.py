@@ -93,34 +93,52 @@ class ParachuteClient:
     default_timeout_ms: int = 5000
     config_timeout_ms: int = 50
     cache_ttl_ms: int = 2000
+    max_queue_size: int = 500
+    local_evaluation: bool = False
 
     def __post_init__(self) -> None:
         self._last_known: dict[str, tuple[dict[str, Any], float]] = {}
         self._noisy_by_flag: dict[str, set[str]] = {}
         self._contract_learner = SchemaContractLearner()
         self._queue: list[dict[str, Any]] = []
+        self._dropped_count: int = 0
+        self._reported_dropped_count: int = 0
         self._lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=8)
         self._config_executor = ThreadPoolExecutor(max_workers=4)
         self._pending_futures: list[Any] = []
 
+    def get_dropped_count(self) -> int:
+        with self._lock:
+            return self._dropped_count
+
     def set_static_config(self, flag: str, cfg: dict[str, Any]) -> None:
         self.static_configs[flag] = cfg
         self._last_known[flag] = (cfg, time.monotonic())
+
+    def _is_local_eval(self) -> bool:
+        return bool(
+            self.local_evaluation
+            or getattr(self.flagsmith, "enable_local_evaluation", False)
+            or getattr(self.flagsmith, "environment_data_polling_manager", None) is not None
+        )
 
     def _fetch_flagsmith_sync(self, flag: str, identity: str, traits: dict[str, Any]) -> dict[str, Any] | None:
         if self.flagsmith is None:
             return None
         try:
+            if self._is_local_eval() and hasattr(self.flagsmith, "get_identity_flags"):
+                fl = self.flagsmith.get_identity_flags(identity, traits=traits)
+                raw = fl.get_feature_value(flag)
+                norm = _normalize_config(raw)
+                if norm:
+                    is_quarantine = isinstance(raw, str) and '"quarantine":true' in raw
+                    if not is_quarantine:
+                        self._last_known[flag] = (norm, time.monotonic())
+                    return norm
             if hasattr(self.flagsmith, "get_environment_flags"):
                 efl = self.flagsmith.get_environment_flags()
                 norm = _normalize_config(efl.get_feature_value(flag))
-                if norm:
-                    self._last_known[flag] = (norm, time.monotonic())
-                    return norm
-            if hasattr(self.flagsmith, "get_identity_flags"):
-                fl = self.flagsmith.get_identity_flags(identity, traits=traits)
-                norm = _normalize_config(fl.get_feature_value(flag))
                 if norm:
                     self._last_known[flag] = (norm, time.monotonic())
                     return norm
@@ -131,15 +149,25 @@ class ParachuteClient:
     def _resolve_config(self, flag: str, identity: str, traits: dict[str, Any]) -> dict[str, Any]:
         if flag in self.static_configs:
             return self.static_configs[flag]
+        if self._is_local_eval() and self.flagsmith is not None and hasattr(self.flagsmith, "get_identity_flags"):
+            try:
+                fut = self._config_executor.submit(self._fetch_flagsmith_sync, flag, identity, traits)
+                res = fut.result(timeout=max(0.005, self.config_timeout_ms / 1000.0))
+                if res:
+                    return res
+            except Exception:
+                pass
+            cached_local = self._last_known.get(flag)
+            return cached_local[0] if cached_local else {"mode": "off"}
         cached = self._last_known.get(flag)
         if cached:
             cfg, fetched_at = cached
             if (time.monotonic() - fetched_at) * 1000.0 >= self.cache_ttl_ms and self.flagsmith is not None:
-                self._config_executor.submit(self._fetch_flagsmith_sync, flag, identity, traits)
+                self._config_executor.submit(self._fetch_flagsmith_sync, flag, "", {})
             return cfg
         if self.flagsmith is not None:
             try:
-                fut = self._config_executor.submit(self._fetch_flagsmith_sync, flag, identity, traits)
+                fut = self._config_executor.submit(self._fetch_flagsmith_sync, flag, "", {})
                 res = fut.result(timeout=max(0.005, self.config_timeout_ms / 1000.0))
                 if res:
                     return res
@@ -163,8 +191,9 @@ class ParachuteClient:
                 except Exception:
                     pass
             with self._lock:
-                if len(self._queue) >= 500:
+                if len(self._queue) >= self.max_queue_size:
                     self._queue.pop(0)
+                    self._dropped_count += 1
                 self._queue.append(safe)
             if self.flagsmith and hasattr(self.flagsmith, "track_event"):
                 try:
@@ -211,16 +240,23 @@ class ParachuteClient:
         with self._lock:
             batch = list(self._queue)
             self._queue.clear()
+            dropped_delta = max(0, self._dropped_count - self._reported_dropped_count)
         if not self.ingest_url or not batch:
             return
         try:
-            data = json.dumps({"events": batch}).encode("utf-8")
+            payload: dict[str, Any] = {"events": batch}
+            if dropped_delta > 0:
+                payload["droppedCount"] = dropped_delta
+            data = json.dumps(payload).encode("utf-8")
             headers = {"Content-Type": "application/json"}
             if self.api_key:
                 headers["x-parachute-key"] = self.api_key
             req = urllib.request.Request(self.ingest_url, data=data, headers=headers, method="POST")
             with urllib.request.urlopen(req, timeout=2):
                 pass
+            if dropped_delta > 0:
+                with self._lock:
+                    self._reported_dropped_count += dropped_delta
         except Exception:
             pass
 
