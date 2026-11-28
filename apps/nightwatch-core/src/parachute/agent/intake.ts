@@ -217,7 +217,7 @@ export function buildReleaseWrapperCodemod(
   const sideEffects = target.sideEffects;
   const wrapperCode =
     sideEffects === "yes"
-      ? `// Parachute Draft Wrapper (opened by Parachute Agent; human approval required to enable)
+      ? `// Parachute Draft Wrapper (opened by Jumpmaster; human approval required to enable)
 import { release } from "@parachute-dev/sdk";
 
 export async function ${fn}Wrapped(input: any, caller: { identity: string; traits?: Record<string, string | number | boolean> }) {
@@ -235,7 +235,7 @@ export async function ${fn}Wrapped(input: any, caller: { identity: string; trait
   );
 }
 `
-      : `// Parachute Draft Wrapper (opened by Parachute Agent; safe for shadow verification)
+      : `// Parachute Draft Wrapper (opened by Jumpmaster; safe for shadow verification)
 import { release } from "@parachute-dev/sdk";
 
 export async function ${fn}Wrapped(input: any, caller: { identity: string; traits?: Record<string, string | number | boolean> }) {

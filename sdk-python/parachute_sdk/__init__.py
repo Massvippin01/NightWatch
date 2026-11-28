@@ -7,6 +7,7 @@ from .release import (
     async_release,
     configure_parachute,
     release,
+    to_companion_flag_name,
     validate_release_config,
 )
 
@@ -21,6 +22,7 @@ __all__ = [
     "redact_string",
     "redact_value",
     "release",
+    "to_companion_flag_name",
     "validate_release_config",
     "verify_learned_contract",
 ]

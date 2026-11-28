@@ -61,7 +61,7 @@ export async function quoteDemoCheckoutPrice(params: {
   const { client, recentEvents } = getDemoParachute();
   const captured: ParachuteEvent[] = [];
   const startLen = recentEvents.length;
-  const flag = params.flagName || "pricing_v2";
+  const flag = params.flagName || process.env.FLAG_NAME || "new_checkout";
 
   if (!params.useFlagsmithConfig) {
     client.configStore.setStaticConfig(flag, {

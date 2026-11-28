@@ -2,6 +2,15 @@ import type { FlagsmithLike, ParachuteFlagConfig, ParachuteMode, SideEffectsMode
 
 const VALID_MODES = new Set<ParachuteMode>(["off", "shadow", "live", "released"]);
 
+/**
+ * Companion flag naming (MASTER §6): Parachute stores its remote config and
+ * overrides strictly on `pc_<flag>` and never repurposes an existing app flag.
+ */
+export function toCompanionFlagName(flag: string): string {
+  const clean = flag.trim();
+  return clean.startsWith("pc_") ? clean : `pc_${clean}`;
+}
+
 export class ParachuteConfigError extends Error {
   constructor(message: string) {
     super(message);
@@ -129,12 +138,13 @@ export class FlagConfigStore {
     caller: { identity?: string; traits?: Record<string, string | number | boolean> }
   ): Promise<ParachuteFlagConfig | null> {
     if (!this.flagsmith) return null;
+    const companionFlag = toCompanionFlagName(flag);
 
     // 1. When local evaluation is enabled on Flagsmith, getIdentityFlags evaluates overrides &
     // segments in-memory from the refreshed environment document (0 per-identity HTTP RTT, 0 leak).
     if (this.localEvaluation && caller.identity && this.flagsmith.getIdentityFlags) {
       const idFlags = await this.flagsmith.getIdentityFlags(caller.identity, caller.traits);
-      const raw = idFlags?.getFeatureValue?.(flag);
+      const raw = idFlags?.getFeatureValue?.(companionFlag);
       const idNorm = normalizeFlagConfig(raw);
       if (idNorm) {
         const isQuarantine = typeof raw === "string" && raw.includes('"quarantine":true');
@@ -143,7 +153,7 @@ export class FlagConfigStore {
         }
         return idNorm;
       }
-      if (idFlags?.isFeatureEnabled && idFlags.isFeatureEnabled(flag) === false) {
+      if (idFlags?.isFeatureEnabled && idFlags.isFeatureEnabled(companionFlag) === false) {
         return { mode: "off" };
       }
     }
@@ -151,9 +161,9 @@ export class FlagConfigStore {
     // 2. Otherwise use environment-level flags (never per-identity network fetches)
     if (this.flagsmith.getEnvironmentFlags) {
       const envFlags = await this.flagsmith.getEnvironmentFlags();
-      const raw = envFlags?.getFeatureValue?.(flag);
+      const raw = envFlags?.getFeatureValue?.(companionFlag);
       let envNorm = normalizeFlagConfig(raw);
-      if (!envNorm && envFlags?.isFeatureEnabled && envFlags.isFeatureEnabled(flag) === false) {
+      if (!envNorm && envFlags?.isFeatureEnabled && envFlags.isFeatureEnabled(companionFlag) === false) {
         envNorm = { mode: "off" };
       }
       if (envNorm) {
@@ -200,8 +210,12 @@ export class FlagConfigStore {
     flag: string,
     caller: { identity?: string; traits?: Record<string, string | number | boolean> } = {}
   ): Promise<ParachuteFlagConfig> {
+    const companion = toCompanionFlagName(flag);
     if (this.staticConfigs[flag]) {
       return this.staticConfigs[flag];
+    }
+    if (this.staticConfigs[companion]) {
+      return this.staticConfigs[companion];
     }
 
     // Local evaluation evaluates per-identity overrides/segments in memory against the environment doc

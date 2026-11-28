@@ -66,7 +66,6 @@ export function AppHeader() {
         else if (ch === "c") router.push("/setup");
         else if (ch === "s") router.push("/settings");
         else if (ch === "a") router.push("/audit");
-        else if (ch === "h") router.push("/history");
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -78,7 +77,6 @@ export function AppHeader() {
     { href: "/setup", label: "Connect" },
     { href: "/settings", label: "Project Settings" },
     { href: "/audit", label: "Audit Log" },
-    { href: "/history", label: "History" },
   ];
 
   const user = sessionState?.user ?? null;

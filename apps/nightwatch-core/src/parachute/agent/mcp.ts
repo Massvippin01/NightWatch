@@ -50,7 +50,7 @@ export const PARACHUTE_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: "apply_shadow",
     description:
-      "Provision Flagsmith flag + shadow remote config + Draft wrapper PR ONLY with a human Dashboard confirmationToken; otherwise returns the approval link.",
+      "Never mutates exposure directly; returns a human Dashboard passkey approval link for provisioning companion flag pc_<flag> in shadow mode.",
     inputSchema: {
       type: "object",
       properties: {

@@ -41,11 +41,12 @@ Claim: Parachute protects every user from crashes, timeouts and invalid results 
 - **G4**: if anything is unknown or unreachable, users get `current`.
 - **G5**: only passkey-verified humans (`owner`/`approver` accounts via WebAuthn step-up bound to the exact diff) raise risk — never `localhost`, API keys, or `viewer` accounts; every automatic action can be undone.
 - **G6**: a regression is only counted when `current` succeeds on the same request.
+- **G7**: agents can only increase exposure within a passkey-signed budget; anything beyond it requires a fresh passkey; any confirmed regression revokes the budget.
 
 ## 4. Modes
 
 `off` (`current` only) · `shadow` (`current` returned, `next` run on a sample and compared) · `live` (`next` with parachute) · `released` (`next` with parachute armed until cleanup).
-Mode and all release settings live in the flag's remote-config value in Flagsmith and are edited from the dashboard.
+Mode and all release settings live in Parachute's companion flag `pc_<flag>` remote-config value in Flagsmith and are edited from the dashboard; Parachute never repurposes a flag the app already reads.
 
 ---
 

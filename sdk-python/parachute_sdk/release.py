@@ -27,6 +27,12 @@ class ParachuteConfigError(ValueError):
     """Raised when configuration violates SPEC rules (e.g., shadow + sideEffects='yes')."""
 
 
+def to_companion_flag_name(flag: str) -> str:
+    """Parachute stores config strictly on `pc_<flag>`, never repurposing app flags."""
+    clean = flag.strip()
+    return clean if clean.startswith("pc_") else f"pc_{clean}"
+
+
 @dataclass
 class ReleaseContext:
     signal_aborted: bool = False
@@ -126,10 +132,11 @@ class ParachuteClient:
     def _fetch_flagsmith_sync(self, flag: str, identity: str, traits: dict[str, Any]) -> dict[str, Any] | None:
         if self.flagsmith is None:
             return None
+        companion = to_companion_flag_name(flag)
         try:
             if self._is_local_eval() and hasattr(self.flagsmith, "get_identity_flags"):
                 fl = self.flagsmith.get_identity_flags(identity, traits=traits)
-                raw = fl.get_feature_value(flag)
+                raw = fl.get_feature_value(companion)
                 norm = _normalize_config(raw)
                 if norm:
                     is_quarantine = isinstance(raw, str) and '"quarantine":true' in raw
@@ -138,7 +145,7 @@ class ParachuteClient:
                     return norm
             if hasattr(self.flagsmith, "get_environment_flags"):
                 efl = self.flagsmith.get_environment_flags()
-                norm = _normalize_config(efl.get_feature_value(flag))
+                norm = _normalize_config(efl.get_feature_value(companion))
                 if norm:
                     self._last_known[flag] = (norm, time.monotonic())
                     return norm
@@ -147,8 +154,11 @@ class ParachuteClient:
         return None
 
     def _resolve_config(self, flag: str, identity: str, traits: dict[str, Any]) -> dict[str, Any]:
+        companion = to_companion_flag_name(flag)
         if flag in self.static_configs:
             return self.static_configs[flag]
+        if companion in self.static_configs:
+            return self.static_configs[companion]
         if self._is_local_eval() and self.flagsmith is not None and hasattr(self.flagsmith, "get_identity_flags"):
             try:
                 fut = self._config_executor.submit(self._fetch_flagsmith_sync, flag, identity, traits)

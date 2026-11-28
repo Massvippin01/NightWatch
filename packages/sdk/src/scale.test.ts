@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ParachuteClient } from "./index.js";
+import { ParachuteClient, toCompanionFlagName } from "./index.js";
 
 describe("Parachute Scale & Local-Evaluation Guarantees", () => {
   it("resolves 100,000 distinct identities with local evaluation without unbounded memory growth or per-identity network fetches", async () => {
@@ -207,5 +207,44 @@ describe("Parachute Scale & Local-Evaluation Guarantees", () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it("reads companion flag pc_<flag> exclusively and never repurposes existing app flags", async () => {
+    expect(toCompanionFlagName("new_checkout")).toBe("pc_new_checkout");
+    expect(toCompanionFlagName("pc_already_prefixed")).toBe("pc_already_prefixed");
+
+    const queriedFlags: string[] = [];
+    const client = new ParachuteClient({
+      localEvaluation: true,
+      flagsmith: {
+        enableLocalEvaluation: true,
+        getIdentityFlags: async () => ({
+          getFeatureValue: (flagName: string) => {
+            queriedFlags.push(flagName);
+            // Simulate app's own feature flag having JSON payload that should NEVER activate Parachute
+            if (flagName === "new_checkout") {
+              return JSON.stringify({ mode: "live", appVariant: "treatment" });
+            }
+            if (flagName === "pc_new_checkout") {
+              return JSON.stringify({ mode: "shadow", shadowSample: 1.0, shadowKind: "refactor" });
+            }
+            return null;
+          },
+        }),
+      },
+    });
+
+    const out = await client.release(
+      "new_checkout",
+      {
+        sideEffects: "none",
+        current: () => "app-current",
+        next: () => "app-next",
+      },
+      { identity: "companion-user-1" }
+    );
+    expect(out).toBe("app-current");
+    expect(queriedFlags).toEqual(["pc_new_checkout"]);
+    expect(queriedFlags).not.toContain("new_checkout");
   });
 });

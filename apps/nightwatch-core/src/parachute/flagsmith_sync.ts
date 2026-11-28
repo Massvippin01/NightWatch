@@ -15,6 +15,15 @@ import {
 } from "../flagsmith.js";
 import { sanitizeSegmentSlug } from "../targeting.js";
 
+/**
+ * Companion flag naming (MASTER §6): Parachute ALWAYS stores its config, overrides,
+ * and health state in Flagsmith flag `pc_<flag>` and never repurposes an existing app flag.
+ */
+export function toCompanionFlagName(flag: string): string {
+  const clean = flag.trim();
+  return clean.startsWith("pc_") ? clean : `pc_${clean}`;
+}
+
 export interface FlagsmithSyncAdapter {
   ensureReleaseProvisioned(flag: string): Promise<{
     featureId: number;
@@ -64,12 +73,13 @@ export function createCliFlagsmithSyncAdapter(): FlagsmithSyncAdapter {
 
   return {
     async ensureReleaseProvisioned(flag: string) {
+      const companionFlag = toCompanionFlagName(flag);
       const envKey = getEnvKey();
       const projectId = getProjectId();
       if (!envKey) {
         return { featureId: parseInt(process.env.FLAGSMITH_FEATURE_ID || "1", 10) };
       }
-      const { featureId, mvOptionId } = await ensureFeatureReady(projectId, flag);
+      const { featureId, mvOptionId } = await ensureFeatureReady(projectId, companionFlag);
       const parachuteMetricId = await getOrCreateMetric(envKey, {
         name: "parachute",
         aggregation: "occurrence",
@@ -84,8 +94,8 @@ export function createCliFlagsmithSyncAdapter(): FlagsmithSyncAdapter {
       });
       const exp = await getOrCreateExperiment(envKey, {
         featureId,
-        name: `${flag}_parachute`,
-        hypothesis: `Parachute release monitoring for ${flag} (lower parachute/mismatch occurrence is better)`,
+        name: `${companionFlag}_parachute`,
+        hypothesis: `Parachute release monitoring for ${flag} on companion flag ${companionFlag}`,
         errorMetricId: parachuteMetricId,
         checkoutMetricId: mismatchMetricId,
         mvOptionId,
@@ -95,21 +105,23 @@ export function createCliFlagsmithSyncAdapter(): FlagsmithSyncAdapter {
     },
 
     async pushFlagConfig(flag, featureId, configJson) {
+      const companionFlag = toCompanionFlagName(flag);
       const envKey = getEnvKey();
       const projectId = getProjectId();
       if (!envKey) return;
-      const fid = featureId ?? (await ensureFeatureReady(projectId, flag)).featureId;
+      const fid = featureId ?? (await ensureFeatureReady(projectId, companionFlag)).featureId;
       await patchEnvironmentFeatureConfig(envKey, fid, configJson);
     },
 
     async quarantineIdentity({ flag, featureId, mvOptionId, identity, reason, expiresAt }) {
+      const companionFlag = toCompanionFlagName(flag);
       const envKey = getEnvKey();
       const projectId = getProjectId();
       if (!envKey) return {};
       let fid = featureId;
       let mvid = mvOptionId;
       if (!fid) {
-        const res = await ensureFeatureReady(projectId, flag);
+        const res = await ensureFeatureReady(projectId, companionFlag);
         fid = res.featureId;
         mvid = res.mvOptionId;
       }
@@ -130,18 +142,19 @@ export function createCliFlagsmithSyncAdapter(): FlagsmithSyncAdapter {
     },
 
     async stopSegment({ flag, featureId, mvOptionId, trait, value, reason }) {
+      const companionFlag = toCompanionFlagName(flag);
       const envKey = getEnvKey();
       const projectId = getProjectId();
       if (!envKey) return {};
       let fid = featureId;
       let mvid = mvOptionId;
       if (!fid) {
-        const res = await ensureFeatureReady(projectId, flag);
+        const res = await ensureFeatureReady(projectId, companionFlag);
         fid = res.featureId;
         mvid = res.mvOptionId;
       }
       const envId = await getEnvironmentIdByKey(envKey);
-      const segName = sanitizeSegmentSlug(`parachute_stop_${flag}_${trait}_${value}`);
+      const segName = sanitizeSegmentSlug(`parachute_stop_${companionFlag}_${trait}_${value}`);
       const seg = await getOrCreateSegment(projectId, {
         name: segName,
         trait,
@@ -168,8 +181,9 @@ export function createCliFlagsmithSyncAdapter(): FlagsmithSyncAdapter {
     },
 
     async reportFeatureHealth({ flag, status, reasonText }) {
+      const companionFlag = toCompanionFlagName(flag);
       await reportFeatureHealthFromEnv({
-        featureName: flag,
+        featureName: companionFlag,
         status,
         reasonText,
         title: status === "unhealthy" ? "Parachute Escalation" : "Parachute Healthy",
@@ -177,10 +191,11 @@ export function createCliFlagsmithSyncAdapter(): FlagsmithSyncAdapter {
     },
 
     async archiveFlag(flag, featureId) {
+      const companionFlag = toCompanionFlagName(flag);
       const envKey = getEnvKey();
       const projectId = getProjectId();
       if (!envKey) return;
-      const fid = featureId ?? (await ensureFeatureReady(projectId, flag)).featureId;
+      const fid = featureId ?? (await ensureFeatureReady(projectId, companionFlag)).featureId;
       await archiveFeature(projectId, fid);
     },
   };

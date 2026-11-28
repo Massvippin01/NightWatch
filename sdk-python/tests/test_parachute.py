@@ -294,3 +294,35 @@ def test_scale_dropped_counter_and_local_eval_bounded_memory():
     assert client.get_dropped_count() == 145  # 149 live events (10 regressions + 139 executions) into max_queue_size=4
 
 
+def test_companion_flag_pc_prefix_never_repurposes_app_flag():
+    seen_flags: list[str] = []
+
+    class CompanionOnlyFs:
+        enable_local_evaluation = True
+
+        def get_identity_flags(self, identifier, traits=None):
+            def _get_val(flag_name: str):
+                seen_flags.append(flag_name)
+                if flag_name == "new_checkout":
+                    # App's own feature value (must NOT be repurposed as Parachute config)
+                    return json.dumps({"mode": "live", "appVariant": "treatment"})
+                if flag_name == "pc_new_checkout":
+                    return json.dumps({"mode": "shadow", "shadowSample": 1.0, "shadowKind": "refactor"})
+                return None
+
+            return type("Flags", (), {"get_feature_value": lambda _s, f: _get_val(f)})()
+
+    client = ParachuteClient(flagsmith=CompanionOnlyFs(), local_evaluation=True)
+    out = client.release(
+        "new_checkout",
+        current=lambda: "old_val",
+        next=lambda _ctx: "new_val",
+        side_effects="none",
+        identity="user-pc-1",
+    )
+    assert out == "old_val"  # shadow mode from pc_new_checkout returns current!
+    assert seen_flags == ["pc_new_checkout"]
+    assert "new_checkout" not in seen_flags
+
+
+

@@ -226,7 +226,7 @@ export async function runAgentIntake(
     flag,
     "fast",
     `Summarize this release intake plan concisely (2 sentences max) with deterministic facts only:\n${deterministicSummary}\nReasons:\n${reasons.join("\n")}`,
-    "You are Parachute Agent. State factual observations only; never recommend skipping human approval.",
+    "You are Jumpmaster. State factual observations only; never recommend skipping human approval.",
     opts.aiDeps
   );
 
@@ -568,7 +568,7 @@ export async function runAgentWatchAndExplain(
           const pr = await opts.draftPrHook.openDraftPr({
             branch: `parachute/fix-${flag}-${Date.now()}`,
             title: `fix(${flag}): resolve ${topGroup ? topGroup.traitKey : topFp?.fingerprint}`,
-            body: `Deterministic evidence fix proposed by Parachute Agent (never auto-merged):\n${explanation}`,
+            body: `Deterministic evidence fix proposed by Jumpmaster (never auto-merged):\n${explanation}`,
             files: checked.map((c) => ({ path: c.path, content: c.content })),
           });
           draftPrUrl = pr.url;
@@ -773,7 +773,7 @@ export function agentProposeRaiseRiskInstead(
         flag,
         kind: targetMode === "released" ? "release" : targetMode === "live" ? "go_live" : "setup_shadow",
         title: `Human approval needed: raise '${flag}' -> ${targetMode}`,
-        reason: "Per SPEC G5, Parachute Agent cannot raise risk; human Dashboard confirmation required.",
+        reason: "Per SPEC G5/G7, Jumpmaster cannot raise exposure beyond human-signed passkey verification.",
         evidenceSummary: `Requested targetMode=${targetMode}`,
         targetMode,
         requiresConfirmationToken: true,
@@ -1003,7 +1003,7 @@ export async function answerAgentChat(
     targetFlag,
     "fast",
     `Question: ${q}\nGrounded facts:\n${deterministicReply}\nAnswer directly quoting these facts only.`,
-    "You are Parachute Agent answering from deterministic telemetry logs. Never execute or approve promotions.",
+    "You are Jumpmaster answering from deterministic telemetry logs. Never execute or approve promotions.",
     opts.aiDeps
   );
 

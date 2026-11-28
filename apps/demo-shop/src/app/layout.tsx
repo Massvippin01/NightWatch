@@ -42,7 +42,7 @@ export default function RootLayout({
                   fontWeight: 600,
                 }}
               >
-                Canary Target App
+                Protected Target App
               </span>
             </a>
 
@@ -59,9 +59,13 @@ export default function RootLayout({
         <main className="nw-main">{children}</main>
 
         <footer className="nw-footer">
-          Target App for Parachute · Flag:{" "}
+          Target App for Parachute · App Flag:{" "}
           <code style={{ backgroundColor: "#f1f5f9", padding: "2px 6px", borderRadius: "4px" }}>
             new_checkout
+          </code>{" "}
+          · Companion:{" "}
+          <code style={{ backgroundColor: "#f1f5f9", padding: "2px 6px", borderRadius: "4px" }}>
+            pc_new_checkout
           </code>
         </footer>
       </body>

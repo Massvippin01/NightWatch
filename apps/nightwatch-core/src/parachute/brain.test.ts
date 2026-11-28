@@ -8,7 +8,7 @@ import { ParachuteClient } from "@parachute-dev/sdk";
 import { ReleaseErrorBoundary } from "@parachute-dev/sdk/react";
 import { createReadOnlyApiServer } from "../api.js";
 import { createApiKeyRecord, loadParachuteDb, saveParachuteDb } from "./store.js";
-import type { FlagsmithSyncAdapter } from "./flagsmith_sync.js";
+import { toCompanionFlagName, type FlagsmithSyncAdapter } from "./flagsmith_sync.js";
 import {
   bootstrapAndRegisterPasskey,
   CookieJar,
@@ -77,31 +77,34 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
       return { featureId: 101, mvOptionId: 202, experimentId: 303 };
     },
     async pushFlagConfig(flag, _fid, configJson) {
-      pushedConfigs.set(flag, configJson);
+      pushedConfigs.set(toCompanionFlagName(flag), configJson);
     },
     async quarantineIdentity({ flag, identity, reason, expiresAt }) {
+      const cf = toCompanionFlagName(flag);
       const id = seqId++;
-      identityOverrides.set(`${flag}:${identity}`, {
+      identityOverrides.set(`${cf}:${identity}`, {
         featureStateId: id,
         value: JSON.stringify({ mode: "off", quarantine: true, reason, expiresAt }),
       });
       return { identityId: id, featureStateId: id };
     },
     async removeIdentityQuarantine({ flag, featureStateId }) {
+      const cf = toCompanionFlagName(flag);
       for (const [k, v] of identityOverrides.entries()) {
-        if (k.startsWith(`${flag}:`) && v.featureStateId === featureStateId) {
+        if (k.startsWith(`${cf}:`) && v.featureStateId === featureStateId) {
           identityOverrides.delete(k);
         }
       }
     },
     async stopSegment({ flag, trait, value, reason }) {
-      const list = segmentStops.get(flag) ?? [];
+      const cf = toCompanionFlagName(flag);
+      const list = segmentStops.get(cf) ?? [];
       list.push({
         trait,
         value,
         valueJson: JSON.stringify({ mode: "off", quarantine: true, reason }),
       });
-      segmentStops.set(flag, list);
+      segmentStops.set(cf, list);
       const id = seqId++;
       return { segmentId: id, featureStateId: id + 100, featureSegmentId: id + 200 };
     },
@@ -241,7 +244,8 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
     });
     expect(exactMatchRes.status).toBe(200);
     expect(exactMatchRes.body.settings.version).toBe(2);
-    expect(JSON.parse(pushedConfigs.get("pay_v2")!).mode).toBe("live");
+    expect(JSON.parse(pushedConfigs.get("pc_pay_v2")!).mode).toBe("live");
+    expect(pushedConfigs.has("pay_v2")).toBe(false);
 
     // (e) Replaying exact same single-use assertion after lowering back to off (identical bindingHash!) -> 403!
     const revertOffRes = await httpWithJar(port, "POST", "/api/parachute/releases/pay_v2/actions", {
@@ -446,7 +450,8 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
     const g1 = await callCheckout("guest-1", true);
     expect(g1.engine).toBe("current");
     await sdk.drain();
-    expect(identityOverrides.has("checkout_v2:guest-1")).toBe(true);
+    expect(identityOverrides.has("pc_checkout_v2:guest-1")).toBe(true);
+    expect(identityOverrides.has("checkout_v2:guest-1")).toBe(false);
 
     // Next request for guest-1 runs current() directly (quarantined)
     const g1Again = await callCheckout("guest-1", true);
@@ -805,5 +810,11 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
       body: { events: [{ flag: "browser_ui_flag", kind: "execution", identity: "u1" }] },
     });
     expect(wrongFlag.status).toBe(403);
+  });
+
+  it("maps all Flagsmith companion flags strictly to pc_<flag> without repurposing app flags", () => {
+    expect(toCompanionFlagName("new_checkout")).toBe("pc_new_checkout");
+    expect(toCompanionFlagName("pricing_v2")).toBe("pc_pricing_v2");
+    expect(toCompanionFlagName("pc_checkout_commit")).toBe("pc_checkout_commit");
   });
 });

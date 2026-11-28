@@ -853,14 +853,13 @@ Commands:
   start [flag] [--mode guarded|autopilot] [--ship auto|ask] [--steps 10,50,100] [--hold-minutes 3] [--hypothesis "..."]
                                         Initialize guarded rollout and open GitHub issue
   agent plan [--flag <name>] [--file <path>] [--diff <patch>] [--pr <n>] [--json]
-                                        Analyze PR/diff and create release() Plan Card
-  agent apply --flag <name> --approver <name> --confirm-token <tok> [--json]
-                                        Provision Flagsmith + shadow config (requires Dashboard confirmation token)
-  agent status [--flag <name>] [--json] Show compact Agent & release status
+                                        Analyze PR/diff with Jumpmaster and create release() Plan Card
+  agent apply --flag <name> [--json]    Returns Dashboard passkey approval link (never raises exposure via CLI)
+  agent status [--flag <name>] [--json] Show compact Jumpmaster & release status
   agent explain [--flag <name>] [--json]
                                         Explain shadow mismatches, failures & escalations in plain English
   agent lower-risk --flag <name> --action <lower_mode|quarantine|stop_segment>
-                                        Autonomously lower risk for a flag
+                                        Autonomously lower risk on companion flag pc_<flag>
   mcp                                   Start stdio JSON-RPC 2.0 MCP server for coding agents
   status [feature] [--json]             Show current rollout state
   pause [feature]                       Pause active rollout via Flagsmith CLI

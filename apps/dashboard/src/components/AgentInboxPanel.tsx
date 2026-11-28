@@ -292,9 +292,9 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
               <Bot className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
             </div>
             <div>
-              <CardTitle>{flag ? `Parachute Agent · ${flag}` : "Parachute Agent Inbox"}</CardTitle>
+              <CardTitle>{flag ? `Jumpmaster · ${flag}` : "Jumpmaster Inbox"}</CardTitle>
               <p className="text-xs text-zinc-500 dark:text-slate-400">
-                Deterministic brain &amp; Flagsmith CLI executor — plans, explains, proposes; human approves risk increases.
+                Workflow agent backed by Flagsmith CLI — plans, explains, proposes; human passkey approves exposure increases.
               </p>
             </div>
           </div>
@@ -473,12 +473,12 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
         <div className="space-y-2.5 pt-2 border-t border-zinc-100 dark:border-slate-800">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-slate-400">
             <MessageSquare className="h-3.5 w-3.5" />
-            Ask Parachute Agent (grounded in deterministic brain &amp; CLI log)
+            Ask Jumpmaster (grounded in deterministic brain &amp; CLI log)
           </div>
           <form onSubmit={handleChatSubmit} className="flex gap-2">
             <input
               type="text"
-              aria-label="Ask Parachute Agent"
+              aria-label="Ask Jumpmaster"
               placeholder='e.g. "why did you stop pricing_v2?"'
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
