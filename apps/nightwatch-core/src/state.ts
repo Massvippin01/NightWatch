@@ -4,6 +4,21 @@ import path from "node:path";
 import type { EvidenceReport } from "./evidence.js";
 import type { RolloutStageConfig, SegmentRuleSpec } from "./config.js";
 import type { FlagsmithTargetingCleanup } from "./flagsmith.js";
+import type { PrRiskAssessment, ReleaseWindowsConfig } from "./policy.js";
+
+export interface CleanupPrState {
+  number: number;
+  url: string;
+  branch: string;
+  draft: boolean;
+  cleanedFiles: string[];
+  skippedFiles: Array<{ path: string; reason: string }>;
+  createdAt: string;
+  merged?: boolean;
+  mergedBy?: string;
+  archived?: boolean;
+  archivedAt?: string;
+}
 
 export interface PartialRollbackRecord {
   trait: string;
@@ -77,6 +92,10 @@ export interface RolloutState {
   partialRollbacks?: PartialRollbackRecord[];
   pendingPartialTarget?: PendingPartialTarget;
   flagsmithCleanup?: FlagsmithTargetingCleanup;
+  releaseWindows?: ReleaseWindowsConfig;
+  riskAssessment?: PrRiskAssessment;
+  windowBlockedNoticeKey?: string;
+  cleanupPr?: CleanupPrState;
   status: "waiting" | "running" | "paused" | "killed" | "completed";
   currentStep: number;
   rolloutPercentage: number;
@@ -113,12 +132,12 @@ export interface RolloutState {
   lastStatusBody?: string;
   decisionCommentId?: number;
   pendingDecision?:
-    | "approve_step"
-    | "approve_plan"
-    | "kill_proposed"
-    | "partial_kill_proposed"
-    | "ship"
-    | "resume";
+  | "approve_step"
+  | "approve_plan"
+  | "kill_proposed"
+  | "partial_kill_proposed"
+  | "ship"
+  | "resume";
   lastGithubPollAt?: string;
   processedCommentIds?: number[];
   processedReactionIds?: number[];

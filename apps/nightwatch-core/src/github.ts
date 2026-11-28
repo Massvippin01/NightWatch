@@ -230,6 +230,8 @@ export function formatDecisionComment(
     minErrors?: number;
     minRatio?: number;
     killConfidencePct?: number;
+    riskSummary?: string;
+    releaseWindowNote?: string;
   } = {}
 ): string {
   if (kind === "approve_plan") {
@@ -243,10 +245,14 @@ export function formatDecisionComment(
       ? `- **Audience plan:** ${opts.stagePlanSummary}`
       : `- **Steps:** Step 1 (**5%** new version / 10% rollout) → Step 2 (**25%** / 50%) → Step 3 (**50%** / 100%)`;
     const targetLines = opts.targetingSummary ? [`- **Targeting:** ${opts.targetingSummary}`] : [];
+    const policyLines: string[] = [];
+    if (opts.riskSummary) policyLines.push(`- **PR risk check:** ${opts.riskSummary}`);
+    if (opts.releaseWindowNote) policyLines.push(`- **Release window:** ${opts.releaseWindowNote}`);
     return [
       "### 🤖 Autopilot Rollout Plan — One Approval Starts Full Guarded Rollout",
       stepsLine,
       ...targetLines,
+      ...policyLines,
       `- **Hold time:** \`${hold} min\` per step (auto-advances when Flagsmith/telemetry safety checks pass)`,
       `- **Safety rules:** \`>= ${minExp}\` exposed/version, \`>= ${minErr}\` new-version errors, \`>= ${minRatio}×\` current error rate, \`>= ${killConf}%\` sure on 2 consecutive checks → **auto-stop to 0%**`,
       `- **Final ship policy:** \`ship: ${shipMode}\` (${shipMode === "auto" ? "auto-ships 100% on Step 3 pass" : "asks human before 100% ship"})`,
@@ -286,11 +292,13 @@ export function formatDecisionComment(
     ].join("\n");
   }
   if (opts.stageLabel) {
-    return `Ready for stage: **${opts.stageLabel}**. 👍 to approve.`;
+    const riskExtra = opts.riskSummary ? `\n- **PR risk check:** ${opts.riskSummary}` : "";
+    return `Ready for stage: **${opts.stageLabel}**. 👍 to approve.${riskExtra}`;
   }
   const stepNum = opts.stepNumber ?? 1;
   const share = opts.treatmentShare ?? 5;
-  return `Ready to start at step ${stepNum} (${share}% of users see the new version). 👍 to approve.`;
+  const riskExtra = opts.riskSummary ? `\n- **PR risk check:** ${opts.riskSummary}` : "";
+  return `Ready to start at step ${stepNum} (${share}% of users see the new version). 👍 to approve.${riskExtra}`;
 }
 
 export class GithubRolloutClient {
@@ -597,7 +605,7 @@ export class GithubRolloutClient {
           issue_number: issueNumber,
           labels: toAdd,
         })
-        .catch(() => {});
+        .catch(() => { });
     }
 
     if (typeof issuesApi.removeLabel === "function") {
@@ -609,10 +617,236 @@ export class GithubRolloutClient {
             issue_number: issueNumber,
             name: lbl,
           })
-          .catch(() => {});
+          .catch(() => { });
       }
     }
   }
+
+  async getPullRequestDiffFiles(prNumber: number): Promise<{
+    number: number;
+    url: string;
+    title: string;
+    files: Array<{ filename: string; additions: number; deletions: number }>;
+  }> {
+    const [prRes, filesRes] = await Promise.all([
+      this.octokit.rest.pulls.get({
+        owner: this.owner,
+        repo: this.repo,
+        pull_number: prNumber,
+      }),
+      this.octokit.rest.pulls.listFiles({
+        owner: this.owner,
+        repo: this.repo,
+        pull_number: prNumber,
+        per_page: 100,
+      }),
+    ]);
+
+    return {
+      number: prRes.data.number,
+      url: prRes.data.html_url,
+      title: prRes.data.title || "",
+      files: (filesRes.data || []).map((f) => ({
+        filename: f.filename,
+        additions: f.additions ?? 0,
+        deletions: f.deletions ?? 0,
+      })),
+    };
+  }
+
+  async getPullRequestStatus(prNumber: number): Promise<{
+    number: number;
+    state: string;
+    merged: boolean;
+    mergedBy?: string;
+    url: string;
+  }> {
+    const res = await this.octokit.rest.pulls.get({
+      owner: this.owner,
+      repo: this.repo,
+      pull_number: prNumber,
+    });
+    return {
+      number: res.data.number,
+      state: res.data.state,
+      merged: Boolean(res.data.merged),
+      mergedBy: res.data.merged_by?.login || undefined,
+      url: res.data.html_url,
+    };
+  }
+
+  async listRepoCandidateSourceFiles(): Promise<{
+    defaultBranch: string;
+    baseCommitSha: string;
+    files: Array<{ path: string; content: string }>;
+  }> {
+    const repoRes = await this.octokit.rest.repos.get({
+      owner: this.owner,
+      repo: this.repo,
+    });
+    const defaultBranch = repoRes.data.default_branch || "main";
+    const refRes = await this.octokit.rest.git.getRef({
+      owner: this.owner,
+      repo: this.repo,
+      ref: `heads/${defaultBranch}`,
+    });
+    const baseCommitSha = refRes.data.object.sha;
+
+    const treeRes = await this.octokit.rest.git.getTree({
+      owner: this.owner,
+      repo: this.repo,
+      tree_sha: baseCommitSha,
+      recursive: "true",
+    });
+
+    const candidatePaths = (treeRes.data.tree || [])
+      .filter(
+        (item) =>
+          item.type === "blob" &&
+          item.path &&
+          /\.(ts|tsx|js|jsx|mjs|cjs|py)$/i.test(item.path) &&
+          !/(^|\/)(node_modules|dist|\.next)\//.test(item.path)
+      )
+      .slice(0, 60)
+      .map((item) => item.path!);
+
+    const files: Array<{ path: string; content: string }> = [];
+    for (const filePath of candidatePaths) {
+      try {
+        const res = await this.octokit.rest.repos.getContent({
+          owner: this.owner,
+          repo: this.repo,
+          path: filePath,
+          ref: defaultBranch,
+        });
+        const data: any = res.data;
+        if (data && data.encoding === "base64" && typeof data.content === "string") {
+          files.push({
+            path: filePath,
+            content: Buffer.from(data.content, "base64").toString("utf8"),
+          });
+        }
+      } catch {
+        // Ignore unreadable blob
+      }
+    }
+
+    return { defaultBranch, baseCommitSha, files };
+  }
+
+  async createCleanupDraftPr(params: {
+    flagName: string;
+    branchName: string;
+    defaultBranch: string;
+    baseCommitSha: string;
+    changedFiles: Array<{ path: string; content: string; summary: string }>;
+    skippedFiles: Array<{ path: string; reason: string }>;
+    issueUrl?: string;
+  }): Promise<{ number: number; url: string; branch: string }> {
+    // 1. Create branch from baseCommitSha
+    await this.octokit.rest.git.createRef({
+      owner: this.owner,
+      repo: this.repo,
+      ref: `refs/heads/${params.branchName}`,
+      sha: params.baseCommitSha,
+    });
+
+    // 2. Commit cleaned file blobs onto the branch
+    const baseCommit = await this.octokit.rest.git.getCommit({
+      owner: this.owner,
+      repo: this.repo,
+      commit_sha: params.baseCommitSha,
+    });
+    const treeItems: Array<{ path: string; mode: "100644"; type: "blob"; sha: string }> = [];
+    for (const file of params.changedFiles) {
+      const blob = await this.octokit.rest.git.createBlob({
+        owner: this.owner,
+        repo: this.repo,
+        content: file.content,
+        encoding: "utf-8",
+      });
+      treeItems.push({
+        path: file.path,
+        mode: "100644",
+        type: "blob",
+        sha: blob.data.sha,
+      });
+    }
+    const newTree = await this.octokit.rest.git.createTree({
+      owner: this.owner,
+      repo: this.repo,
+      base_tree: baseCommit.data.tree.sha,
+      tree: treeItems,
+    });
+    const newCommit = await this.octokit.rest.git.createCommit({
+      owner: this.owner,
+      repo: this.repo,
+      message: `chore(nightwatch): remove shipped flag '${params.flagName}'`,
+      tree: newTree.data.sha,
+      parents: [params.baseCommitSha],
+    });
+    await this.octokit.rest.git.updateRef({
+      owner: this.owner,
+      repo: this.repo,
+      ref: `heads/${params.branchName}`,
+      sha: newCommit.data.sha,
+    });
+
+    // 3. Open DRAFT PR — never auto-merges
+    const cleanedSection = params.changedFiles
+      .map((f) => `- \`${f.path}\` — ${f.summary}`)
+      .join("\n");
+    const skippedSection =
+      params.skippedFiles.length > 0
+        ? params.skippedFiles.map((s) => `- \`${s.path}\` — ${s.reason}`).join("\n")
+        : "- None — all simple checks cleaned.";
+
+    const body = [
+      `## 🧹 Nightwatch Post-Ship Cleanup Draft PR (\`${params.flagName}\`)`,
+      "",
+      `\`${params.flagName}\` was shipped to 100% of users${params.issueUrl ? ` (${params.issueUrl})` : ""}.`,
+      "This **draft PR** removes simple `if/else` and ternary checks for the old version while keeping the shipped new code.",
+      "**Nightwatch never merges PRs.** Review, run CI, and merge when ready — Nightwatch will archive the Flagsmith flag on its next poll.",
+      "",
+      "### Cleaned files",
+      cleanedSection,
+      "",
+      "### Files NOT cleaned automatically (review manually)",
+      skippedSection,
+      "",
+      "<sub>🌙 Nightwatch · Self-driving releases for Flagsmith</sub>",
+    ].join("\n");
+
+    const prRes = await this.octokit.rest.pulls.create({
+      owner: this.owner,
+      repo: this.repo,
+      title: `chore: clean up shipped flag '${params.flagName}'`,
+      head: params.branchName,
+      base: params.defaultBranch,
+      body,
+      draft: true,
+    });
+
+    return {
+      number: prRes.data.number,
+      url: prRes.data.html_url,
+      branch: params.branchName,
+    };
+  }
+}
+
+export function extractPrNumberFromAutoStartIssue(issue: {
+  title?: string;
+  body?: string | null;
+}): number | null {
+  const body = issue.body || "";
+  const marker = body.match(/<!--\s*nightwatch-pr:(\d+)\s*-->/);
+  if (marker?.[1]) return parseInt(marker[1], 10);
+  const urlMatch = body.match(/\/pull\/(\d+)/);
+  if (urlMatch?.[1]) return parseInt(urlMatch[1], 10);
+  const labelMatch = body.match(/(?:\*\*PR:\*\*|PR:)\s*#?(\d+)/i);
+  if (labelMatch?.[1]) return parseInt(labelMatch[1], 10);
+  return null;
 }
 
 export function extractFlagFromAutoStartIssue(issue: {

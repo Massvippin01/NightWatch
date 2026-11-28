@@ -14,6 +14,7 @@
     "dev": "node --experimental-strip-types src/index.ts"
   },
   "dependencies": {
+    "@nightwatch/ai": "workspace:*",
     "@nightwatch/flagsmith-client": "workspace:*",
     "@nightwatch/shared": "workspace:*",
     "@nightwatch/stats": "workspace:*",

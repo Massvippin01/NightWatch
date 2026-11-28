@@ -503,6 +503,31 @@ Verified live against self-hosted Flagsmith (`http://localhost:8000`) + `flagsmi
 
 ---
 
+## Phase 10C Policy & Two-Tier Gemini AI Evidence (Release Windows, PR Risk Score, Affected Users & Cleanup PR)
+- **Release Windows (`apps/nightwatch-core/src/policy.ts`, `config.ts`, `loop.ts`)**:
+  - Configurable `release_windows` (`timezone`, `blocked: [{ start, end, reason }]`) in `nightwatch.yml` evaluated cleanly via `evaluateReleaseWindow`.
+  - When a scheduled ramp step or auto-ship falls inside a blocked window, Accelerator holds at `WAITING_RELEASE_WINDOW` with a clear GitHub comment; `executeBrakeCycle` (errors / latency / segment brake) ALWAYS runs unhindered.
+- **Rule-Based PR Diff Risk Score (`policy.ts`, `github.ts`, `autostart.ts`, `cli.ts`)**:
+  - Zero-AI deterministic PR diff scoring (`evaluatePrRisk`) checks configurable `sensitive_paths` (`checkout|payment|auth|billing`), changed lines, file count, and missing test files (`Low` / `Medium` / `High`).
+  - `High` risk automatically upgrades policy (`applyHighRiskPolicyToConfig`): switches `autopilot` -> `guarded`, prepends an `internal` (`is_internal=true`) stage, and raises hold times; displayed with exact reasons in both GitHub plan comments and the Dashboard Risk card.
+- **Affected Users View & CSV Export (`events.ts`, `api.ts`, `apps/dashboard/src/components/AffectedUsersCard.tsx`, `/api/rollouts/[id]/affected-users`)**:
+  - Queries Postgres directly (`getAffectedUsersReport`) for treatment-exposed users and error-affected users with masked identifiers (`maskUserId`), grouped by segment/trait (`platform`, `user_type`, `country`), plus `?format=csv` export (`formatAffectedUsersCsv`) for support teams.
+- **Post-Ship Draft Cleanup PR & Flag Archival (`cleanup.ts`, `flagsmith.ts`, `loop.ts`, `github.ts`)**:
+  - `transformFlagFile` and `planFlagCleanupChanges` strip simple `if/else` and ternary flag checks in TS/JS and Python (keeping the new branch, validating TS/JS syntax via TypeScript AST, and listing complex files like `switch` or multi-branch helpers under `skippedFiles`).
+  - Opens an unmerged **Draft** PR on a clean `nightwatch/cleanup-...` branch (`never auto-merges`), then detects human merge on poll (`pollPendingCleanupPrs`) and archives the feature in Flagsmith via `flagsmith` CLI (`archiveFeature`).
+- **Two-Tier Gemini AI Integration & Bake-Off (`packages/ai/`, `scripts/ai-bakeoff.ts`, `docs/ai-eval.md`, `.env.example`)**:
+  - Added `@nightwatch/ai` with strictly env-configured model IDs (`AI_MODEL_STRONG` + `AI_MODEL_STRONG_FALLBACKS` at 5 RPM / 20 RPD per model; `AI_MODEL_FAST` + `AI_MODEL_FAST_FALLBACKS` at 15 RPM / 500 RPD per model), disk quota tracking (`ai-quota.json`), SHA-256 input-hash disk cache (`ai-cache/`), and `AI_ENABLED=false` / `AI_CACHE_ONLY=true` benchmark guards.
+  - 5-planted-bug TypeScript bake-off (`docs/ai-eval.md`): **`gemini-4-hydrogen` won 4/5** (5/5 strict TypeScript compile, **10,129 ms** avg latency) vs `gemini-3.8-flash` (3/5, 52,921 ms avg latency, HTTP 503 + 120s timeout on harder bugs); updated `AI_MODEL_STRONG=gemini-4-hydrogen` in `.env` while keeping `AI_ENABLED=false` for deterministic benchmarks.
+- **Verification**:
+  - `pnpm build`, `pnpm test`, and `pnpm nightwatch verify-safety` pass cleanly (`policy.test.ts`, `cleanup.test.ts`, `packages/ai/src/index.test.ts`).
+  - Live E2E (`AI_ENABLED=false`, `--rounds 1`):
+    - `policy-window` (#82): PASSED — Accelerator held inside frozen window while Brake auto-killed in `16.7s` detect / `0.15s` live cutoff, protecting `1,523 (94.6%)` users.
+    - `policy-risk-and-ship` (#85): PASSED — High-Risk PR #83 (`score 8`: sensitive paths + 258 lines + no tests) upgraded to `guarded` + `internal` stage + longer hold; Affected Users API & CSV matched SQL (`226` exposed: `109` current / `117` new); post-ship Draft Cleanup PR #86 (`src/checkout/pricing.ts`) compiled cleanly with zero TS diagnostics; merging PR #86 triggered Flagsmith CLI archival (`is_archived: true`).
+
+**PHASE 10C POLICY: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

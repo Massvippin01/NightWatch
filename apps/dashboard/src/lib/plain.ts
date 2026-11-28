@@ -92,6 +92,29 @@ export interface PlainPartialRollback {
   confidence?: number;
 }
 
+export interface PlainRiskAssessment {
+  level: "Low" | "Medium" | "High";
+  score: number;
+  reasons: string[];
+  appliedActions: string[];
+  prNumber?: number;
+  prUrl?: string;
+  prTitle?: string;
+  filesChanged: number;
+  linesChanged: number;
+}
+
+export interface PlainCleanupPr {
+  number: number;
+  url: string;
+  branch: string;
+  draft: boolean;
+  cleanedFiles: string[];
+  skippedFiles: Array<{ path: string; reason: string }>;
+  merged?: boolean;
+  archived?: boolean;
+}
+
 export interface PlainRolloutDetail extends PlainRolloutSummary {
   controlExposed: number;
   controlErrors: number;
@@ -107,6 +130,9 @@ export interface PlainRolloutDetail extends PlainRolloutSummary {
   excludedIdentities?: string[];
   excludedSegments?: PlainSegmentRuleSpec[];
   partialRollbacks?: PlainPartialRollback[];
+  riskAssessment?: PlainRiskAssessment;
+  releaseWindowStatus?: { allowed: boolean; timezone: string; reason?: string; nextOpenSummary?: string };
+  cleanupPr?: PlainCleanupPr;
   gateChecklist?: {
     minExposed: boolean;
     minErrors: boolean;
@@ -350,6 +376,26 @@ export function buildStoryTimeline(rollout: PlainRolloutDetail): StoryStep[] {
         time,
         sentence: ev.details || `Stopped new version for failing segment only — healthy users kept rolling out`,
         tone: "amber",
+      });
+      continue;
+    }
+
+    if (act === "cleanup_pr") {
+      steps.push({
+        id: `${i}-cleanup-pr`,
+        time,
+        sentence: ev.details || `Opened draft cleanup PR to remove old flag checks`,
+        tone: "green",
+      });
+      continue;
+    }
+
+    if (act === "archive_flag") {
+      steps.push({
+        id: `${i}-archive-flag`,
+        time,
+        sentence: ev.details || `Cleanup PR merged — archived Flagsmith flag`,
+        tone: "green",
       });
       continue;
     }

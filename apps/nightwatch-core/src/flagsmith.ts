@@ -633,6 +633,21 @@ export async function setFeatureDescription(
   });
 }
 
+/**
+ * Archive a Flagsmith feature flag cleanly via the Flagsmith CLI once cleanup PR is merged.
+ */
+export async function archiveFeature(
+  projectId: number,
+  featureId: number,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<void> {
+  flagsmithCliApi(`/api/v1/projects/${projectId}/features/${featureId}/`, {
+    ...cliOpts,
+    method: "PATCH",
+    body: { is_archived: true },
+  });
+}
+
 export interface FlagsmithTargetingCleanup {
   segmentIds: number[];
   featureSegmentIds: number[];

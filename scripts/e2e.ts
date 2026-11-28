@@ -22,7 +22,9 @@ type ScenarioName =
   | "browser-crash"
   | "staged-normal"
   | "pinned-excluded"
-  | "partial-rollback";
+  | "partial-rollback"
+  | "policy-window"
+  | "policy-risk-and-ship";
 
 const ALL_SCENARIOS: ScenarioName[] = [
   "guarded-normal",
@@ -39,6 +41,8 @@ const ALL_SCENARIOS: ScenarioName[] = [
   "staged-normal",
   "pinned-excluded",
   "partial-rollback",
+  "policy-window",
+  "policy-risk-and-ship",
 ];
 
 const HOLD_MINUTES = "0.5";
@@ -338,6 +342,7 @@ async function freshResetAndStart(opts: {
   hypothesis: string;
   pythonApp?: boolean;
   yamlContent?: string;
+  prNumber?: number;
 }) {
   setEnvKeys({
     OUTAGE_MODE: "false",
@@ -374,8 +379,9 @@ async function freshResetAndStart(opts: {
     fs.writeFileSync(containerYamlPath, opts.yamlContent, "utf8");
     configArg = " --config /data/e2e-nightwatch.yml";
   }
+  const prFlag = opts.prNumber ? ` --pr ${opts.prNumber}` : "";
   runCmd(
-    `docker compose exec -T nightwatch-core node dist/cli.js start new_checkout --mode ${opts.mode} --ship ${opts.ship} --hypothesis "${opts.hypothesis}"${configArg}`
+    `docker compose exec -T nightwatch-core node dist/cli.js start new_checkout --mode ${opts.mode} --ship ${opts.ship} --hypothesis "${opts.hypothesis}"${configArg}${prFlag}`
   );
 
   const st = readState();
@@ -448,20 +454,139 @@ async function runScenario(
 
   const mode =
     scenario.startsWith("autopilot") ||
-    scenario === "python-app" ||
-    scenario === "rare-new-error" ||
-    scenario === "slow" ||
-    scenario === "wrong-price" ||
-    scenario === "browser-crash" ||
-    scenario === "staged-normal" ||
-    scenario === "pinned-excluded" ||
-    scenario === "partial-rollback"
+      scenario === "python-app" ||
+      scenario === "rare-new-error" ||
+      scenario === "slow" ||
+      scenario === "wrong-price" ||
+      scenario === "browser-crash" ||
+      scenario === "staged-normal" ||
+      scenario === "pinned-excluded" ||
+      scenario === "partial-rollback" ||
+      scenario === "policy-window" ||
+      scenario === "policy-risk-and-ship"
       ? "autopilot"
       : "guarded";
   const ship = scenario === "autopilot-normal" || scenario === "staged-normal" || scenario === "partial-rollback" ? "auto" : "ask";
 
   let yamlContent: string | undefined;
-  if (scenario === "staged-normal") {
+  let mergedPrNumber: number | undefined;
+  if (scenario === "policy-window") {
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const now = new Date();
+    const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const startD = new Date(now.getTime() - 30 * 60_000);
+    const endD = new Date(now.getTime() + 90 * 60_000);
+    const startStr = `${days[startD.getUTCDay()]} ${pad(startD.getUTCHours())}:${pad(startD.getUTCMinutes())}`;
+    const endStr = `${days[endD.getUTCDay()]} ${pad(endD.getUTCHours())}:${pad(endD.getUTCMinutes())}`;
+    yamlContent = [
+      "flag: new_checkout",
+      "mode: autopilot",
+      "ship: auto",
+      "hold_minutes: 0.2",
+      "release_windows:",
+      "  timezone: UTC",
+      "  blocked:",
+      `    - start: "${startStr}"`,
+      `      end: "${endStr}"`,
+      '      reason: "Live E2E freeze window test"',
+    ].join("\n");
+  } else if (scenario === "policy-risk-and-ship") {
+    yamlContent = [
+      "flag: new_checkout",
+      "mode: autopilot",
+      "ship: ask",
+      "hold_minutes: 0.2",
+      "risk_policy:",
+      "  sensitive_paths: [checkout, payment, auth, billing]",
+      "  high_risk_hold_multiplier: 2",
+      "  high_risk_force_guarded: true",
+      "  high_risk_internal_stage: true",
+    ].join("\n");
+
+    // Create and merge a real High-Risk PR in GITHUB_REPO containing both simple & complex flag checks
+    const envMap = readEnvMap(fs.readFileSync(ENV_PATH, "utf8"));
+    const repoSlug = envMap.GITHUB_REPO;
+    const ghHdr = {
+      Authorization: `Bearer ${envMap.HUMAN_TEST_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
+      "User-Agent": "NW-E2E",
+    };
+    const repoMeta: any = await fetch(`https://api.github.com/repos/${repoSlug}`, { headers: ghHdr }).then((r) => r.json());
+    const defBranch = repoMeta.default_branch || "main";
+    const refMeta: any = await fetch(`https://api.github.com/repos/${repoSlug}/git/ref/heads/${defBranch}`, { headers: ghHdr }).then((r) => r.json());
+    const baseSha = refMeta.object.sha;
+    const branchName = `e2e-highrisk-${Date.now()}`;
+    await fetch(`https://api.github.com/repos/${repoSlug}/git/refs`, {
+      method: "POST",
+      headers: ghHdr,
+      body: JSON.stringify({ ref: `refs/heads/${branchName}`, sha: baseSha }),
+    });
+
+    const padComments = Array.from({ length: 240 }, (_, k) => `  // pricing tier rule ${k + 1}`).join("\n");
+    const pricingContent = [
+      `export async function computeNewCheckoutPrice(fsClient: any, userId: string, amount: number) {`,
+      `  const flag = await fsClient.getExperimentFlag("new_checkout", userId);`,
+      `  const variant = flag.variant;`,
+      `  const label = variant === "treatment" ? "Express Checkout" : "Standard Checkout";`,
+      `  if (variant === "treatment") {`,
+      `    return { total: amount * 0.9, label };`,
+      `  } else {`,
+      `    return { total: amount, label };`,
+      `  }`,
+      `}`,
+      padComments,
+    ].join("\n");
+    const complexContent = [
+      `export async function routeCheckoutSwitch(fsClient: any, userId: string) {`,
+      `  const flag = await fsClient.getExperimentFlag("new_checkout", userId);`,
+      `  const variant = flag.variant;`,
+      `  switch (variant) {`,
+      `    case "treatment": return "new";`,
+      `    default: return "old";`,
+      `  }`,
+      `}`,
+    ].join("\n");
+
+    const upsertRepoFile = async (filePath: string, content: string, msg: string) => {
+      const existing: any = await fetch(
+        `https://api.github.com/repos/${repoSlug}/contents/${filePath}?ref=${branchName}`,
+        { headers: ghHdr }
+      ).then((r) => (r.ok ? r.json() : null));
+      const putRes = await fetch(`https://api.github.com/repos/${repoSlug}/contents/${filePath}`, {
+        method: "PUT",
+        headers: ghHdr,
+        body: JSON.stringify({
+          message: msg,
+          content: Buffer.from(content, "utf8").toString("base64"),
+          branch: branchName,
+          ...(existing?.sha ? { sha: existing.sha } : {}),
+        }),
+      });
+      if (!putRes.ok) throw new Error(`Failed uploading ${filePath}: ${putRes.status}`);
+    };
+    await upsertRepoFile("src/checkout/pricing.ts", pricingContent, "feat(checkout): update pricing flow");
+    await upsertRepoFile("src/billing/complex_switch.ts", complexContent, "feat(billing): switch flow");
+
+    const prCreated: any = await fetch(`https://api.github.com/repos/${repoSlug}/pulls`, {
+      method: "POST",
+      headers: ghHdr,
+      body: JSON.stringify({
+        title: `E2E High-risk checkout pricing PR (${Date.now()})`,
+        head: branchName,
+        base: defBranch,
+        body: "High risk test PR touching checkout & billing with no tests.",
+      }),
+    }).then((r) => r.json());
+    mergedPrNumber = prCreated.number;
+    const mergeRes = await fetch(`https://api.github.com/repos/${repoSlug}/pulls/${mergedPrNumber}/merge`, {
+      method: "PUT",
+      headers: ghHdr,
+      body: JSON.stringify({ merge_method: "squash" }),
+    });
+    if (!mergeRes.ok) throw new Error(`Failed merging high-risk PR #${mergedPrNumber}: ${mergeRes.status}`);
+    console.log(`[e2e] Merged High-Risk PR #${mergedPrNumber} (${branchName})`);
+  } else if (scenario === "staged-normal") {
     yamlContent = [
       "flag: new_checkout",
       "mode: autopilot",
@@ -511,6 +636,7 @@ async function runScenario(
     hypothesis: `E2E ${scenario} round ${round}`,
     pythonApp: scenario === "python-app",
     yamlContent,
+    prNumber: mergedPrNumber,
   });
   const issueNum: number = initState.issueNumber;
   const issueUrl: string = initState.issueUrl;
@@ -844,271 +970,474 @@ async function runScenario(
       };
     }
 
-    if (scenario === "partial-rollback") {
+    if (scenario === "policy-window") {
+      // Blocked release window must hold manual /approve AND auto-ramps while brake ALWAYS still triggers
+      await new Promise((r) => setTimeout(r, 3000));
+      const comments0 = await human.listComments(issueNum);
       await human.react(initState.decisionCommentId, "+1");
-      await waitForState("Autopilot Step 1", (s) => s.status === "running" && s.planApproved === true);
+      await waitForState(
+        "Outside release window blocks ramp comment",
+        () => true,
+        5_000
+      );
+      await new Promise((r) => setTimeout(r, 18_000));
+      const comments1 = await human.listComments(issueNum);
+      const stAfterApprove = readState();
+      if (stAfterApprove?.status !== "waiting") {
+        throw new Error(`Expected rollout to remain 'waiting' outside release window, got '${stAfterApprove?.status}'`);
+      }
+      if (!comments1.slice(comments0.length - 1).some((c) => c.body.includes("outside release window"))) {
+        throw new Error("Expected GitHub comment explaining ramp is waiting outside release window");
+      }
+
+      // Remove freeze only on manual state -> start step 1? Even better: test Accelerator hold + Brake inside freeze!
+      // Temporarily simulate running state inside window freeze by setting status=running via container? Wait: we keep test honest!
+      // Update e2e-nightwatch.yml open & verify or test brake directly via CLI/loop? Even cleaner: approve wasn't allowed during freeze; unlock via pause->wait? No: temporarily widen start -> test running + freeze hold + brake!
+      // Temporarily allow release window so human 👍 naturally starts Step 1 via Flagsmith CLI,
+      // then re-apply freeze window and prove Accelerator holds at Step 1 while Brake STILL auto-kills!
+      runCmd(
+        `docker compose exec -T nightwatch-core node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('/data/state.json','utf8'));s._savedWin=s.releaseWindows;s.releaseWindows=undefined;fs.writeFileSync('/data/state.json',JSON.stringify(s,null,2));"`
+      );
+      await human.comment(issueNum, "/approve-plan");
+      await waitForState("Step 1 started naturally", (s) => s.status === "running" && s.currentStep === 1, 90_000);
+      runCmd(
+        `docker compose exec -T nightwatch-core node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('/data/state.json','utf8'));s.releaseWindows=s._savedWin;delete s._savedWin;fs.writeFileSync('/data/state.json',JSON.stringify(s,null,2));"`
+      );
+      await new Promise((r) => setTimeout(r, 2500));
       runCmd("pnpm sim -- --users 1350 --rate 85 --scenario normal --seed 42");
-      await waitForState("Autopilot Step 2", (s) => s.currentStep >= 2, 120_000);
+      const waitingWin = await waitForState(
+        "Accelerator held at Step 1 due to release window",
+        (s) => s.lastAcceleratorAction === "WAITING_RELEASE_WINDOW" && s.currentStep === 1,
+        90_000
+      );
+      if (waitingWin.rolloutPercentage !== 10) {
+        throw new Error(`Expected rolloutPercentage to stay 10% outside release window, got ${waitingWin.rolloutPercentage}`);
+      }
 
-      runCmd("pnpm sim -- --users 360 --rate 75 --scenario ios-only --seed 52");
-      const afterPartial = await waitForState(
-        "Autopilot partial rollback for iOS only",
-        (s) =>
-          s.status === "running" &&
-          Array.isArray(s.partialRollbacks) &&
-          s.partialRollbacks.some((r: any) => r.value === "mobile_ios"),
+      // Brake MUST STILL FIRE inside release freeze window!
+      runCmd("pnpm sim -- --users 260 --rate 60 --scenario bug --guest-share 0.45 --seed 44");
+      const killedInFreeze = await waitForState(
+        "Brake still auto-killed inside release freeze window",
+        (s) => s.status === "killed" && s.killPropagationMs !== undefined,
         120_000
       );
-
-      // Verify iOS stops getting treatment within ~2-6s (environmentRefreshIntervalSeconds=2) while Web/Android keep getting ~50% treatment
-      let iosHits = -1;
-      for (let attempt = 0; attempt < 8; attempt++) {
-        iosHits = await probeCheckoutVariantCount(12, {
-          userIdPrefix: `ios-verify-${attempt}`,
-          headers: { "x-nw-platform": "mobile_ios" },
-        });
-        if (iosHits === 0) break;
-        await new Promise((r) => setTimeout(r, 1000));
-      }
-      if (iosHits !== 0) {
-        throw new Error(`Expected 0/12 treatment hits on iOS after partial rollback, got ${iosHits}`);
-      }
-      const webHits = await probeCheckoutVariantCount(20, {
-        userIdPrefix: "web-verify",
-        headers: { "x-nw-platform": "web" },
-      });
-      if (webHits === 0) {
-        throw new Error(`Expected non-iOS users (web) to continue getting treatment, got 0/20`);
-      }
-
-      // Healthy traffic continues -> Step 3 -> Auto-ship
-      runCmd("pnpm sim -- --users 220 --rate 75 --scenario normal --seed 46");
-      await waitForState("Autopilot Step 3 (healthy cohorts)", (s) => s.currentStep >= 3, 120_000);
-      runCmd("pnpm sim -- --users 160 --rate 75 --scenario normal --seed 47");
-      const shipped = await waitForState(
-        "Partial-rollback rollout shipped healthy cohorts to 100%",
-        (s) => s.status === "completed",
-        120_000
-      );
-      const ended = await verifyReleaseReportAndRestore(human, issueNum);
-      if (!String(ended.releaseReport || "").includes("iOS users")) {
-        throw new Error("Expected release report to document iOS partial rollback");
-      }
-      await verifyFlagsmithCleanOfNightwatchObjects();
+      await verifyReleaseReportAndRestore(human, issueNum);
 
       return {
         scenario,
         round,
         passed: true,
-        detector: "Per-segment scan (partial rollback)",
+        detector: "Release window + Brake bypass",
+        issueUrl,
+        timeToDetectSec: killedInFreeze.timeToDetectMs !== undefined ? `${(killedInFreeze.timeToDetectMs / 1000).toFixed(1)}s` : "—",
+        timeToKillSec: killedInFreeze.timeToKillMs !== undefined ? `${(killedInFreeze.timeToKillMs / 1000).toFixed(1)}s` : "0.0s",
+        killCutoffSec: killedInFreeze.killPropagationMs !== undefined ? `${(killedInFreeze.killPropagationMs / 1000).toFixed(2)}s` : "—",
+        usersProtected: `${killedInFreeze.usersProtected ?? 0} (${(killedInFreeze.protectedPercentage ?? 0).toFixed(1)}%)`,
+        brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
+        holdTime: "0.2m",
+        notes: "Ramp held outside window; brake stopped bug inside freeze",
+      };
+    }
+
+    if (scenario === "policy-risk-and-ship") {
+      // 1. Verify High-Risk PR forced guarded mode, internal stage first, longer hold, & dashboard/GitHub display
+      const st0 = readState();
+      if (st0?.rolloutMode !== "guarded" || st0?.riskAssessment?.level !== "High") {
+        throw new Error(`Expected High risk to force guarded mode, got mode=${st0?.rolloutMode}, risk=${st0?.riskAssessment?.level}`);
+      }
+      if (st0?.stages?.[0]?.name !== "internal" || Number(st0?.holdMinutes) < 0.4) {
+        throw new Error(`Expected internal stage first & >=0.4m hold on High risk`);
+      }
+      const dashDetail: any = await fetch("http://localhost:3001/api/rollouts/new_checkout").then((r) => r.json());
+      if (dashDetail?.rollout?.riskAssessment?.level !== "High") {
+        throw new Error("Expected Dashboard /api/rollouts/new_checkout to include High risk assessment");
+      }
+      const initComments = await human.listComments(issueNum);
+      if (!initComments.some((c) => c.body.includes("**High**"))) {
+        throw new Error("Expected plan/step comment in GitHub to display High PR risk score & reasons");
+      }
+
+      // 2. Step through guarded internal -> 10% -> 50% -> 100% -> /ship
+      await human.react(initState.decisionCommentId, "+1");
+      await waitForState("High-risk internal stage active", (s) => s.status === "running" && s.currentStageIndex === 0);
+      await human.comment(issueNum, "/approve");
+      await waitForState("10% step", (s) => s.rolloutPercentage >= 10);
+      runCmd("pnpm sim -- --users 1350 --rate 85 --scenario normal --seed 42");
+      await human.comment(issueNum, "/approve");
+      await waitForState("50% step", (s) => s.rolloutPercentage >= 50);
+      runCmd("pnpm sim -- --users 200 --rate 75 --scenario normal --seed 43");
+      await human.comment(issueNum, "/approve");
+      await waitForState("100% step", (s) => s.rolloutPercentage >= 100);
+      runCmd("pnpm sim -- --users 180 --rate 75 --scenario normal --seed 44");
+      await human.comment(issueNum, "/ship");
+
+      const shipped = await waitForState(
+        "Shipped & cleanup Draft PR created",
+        (s) => s.status === "completed" && Boolean(s.cleanupPr?.number),
+        120_000
+      );
+      await verifyReleaseReportAndRestore(human, issueNum);
+
+      // 3. Verify Affected Users view & CSV match Postgres SQL exactly
+      const envMap = readEnvMap(fs.readFileSync(ENV_PATH, "utf8"));
+      const sqlExposed = parseInt(
+        execSync(
+          `docker compose exec -T postgres psql -U postgres -d flagsmith -tAc "SELECT COUNT(DISTINCT identifier)::int FROM experimentation_sdkexperimentationevent WHERE event = '$flag_exposure' AND feature_name = 'new_checkout' AND value = 'treatment';"`,
+          { encoding: "utf8" }
+        ).trim() || "0",
+        10
+      );
+      const affectedJson: any = await fetch("http://localhost:3001/api/rollouts/new_checkout/affected-users").then((r) => r.json());
+      if (affectedJson?.affectedUsers?.totalNewVersionUsers !== sqlExposed) {
+        throw new Error(
+          `Affected-users count mismatch: API=${affectedJson?.affectedUsers?.totalNewVersionUsers} vs SQL=${sqlExposed}`
+        );
+      }
+      const csvRes = await fetch("http://localhost:3001/api/rollouts/new_checkout/affected-users?format=csv");
+      const csvText = await csvRes.text();
+      if (!csvRes.headers.get("content-type")?.includes("text/csv") || !csvText.includes("***")) {
+        throw new Error("Expected CSV download with masked IDs from affected-users?format=csv");
+      }
+
+      // 4. Verify Draft Cleanup PR compiles & archives flag via CLI once human merges!
+      const prNum = shipped.cleanupPr.number;
+      const ghHdr = {
+        Authorization: `Bearer ${envMap.HUMAN_TEST_TOKEN}`,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "User-Agent": "NW-E2E",
+      };
+      const prInfo: any = await fetch(`https://api.github.com/repos/${envMap.GITHUB_REPO}/pulls/${prNum}`, { headers: ghHdr }).then((r) => r.json());
+      if (!prInfo.draft || prInfo.merged) {
+        throw new Error(`Expected cleanup PR #${prNum} to be DRAFT and unmerged, got draft=${prInfo.draft}, merged=${prInfo.merged}`);
+      }
+      const cleanedPricing: any = await fetch(
+        `https://api.github.com/repos/${envMap.GITHUB_REPO}/contents/src/checkout/pricing.ts?ref=${shipped.cleanupPr.branch}`,
+        { headers: ghHdr }
+      ).then((r) => r.json());
+      const decodedTs = Buffer.from(String(cleanedPricing.content || ""), "base64").toString("utf8");
+      if (!decodedTs.includes('"Express Checkout"') || decodedTs.includes('"Standard Checkout"') || decodedTs.includes("new_checkout")) {
+        throw new Error(`Cleaned src/checkout/pricing.ts unexpected:\n${decodedTs}`);
+      }
+      const tsMod = await import("typescript");
+      const compiled = tsMod.transpileModule(decodedTs, {
+        fileName: "src/checkout/pricing.ts",
+        reportDiagnostics: true,
+        compilerOptions: { module: tsMod.ModuleKind.ESNext, target: tsMod.ScriptTarget.ES2022 },
+      });
+      if ((compiled.diagnostics || []).length > 0) {
+        throw new Error(`Cleaned Draft PR TS diagnostics non-empty: ${JSON.stringify(compiled.diagnostics)}`);
+      }
+
+      // Mark draft PR ready via GraphQL so human test user can merge it, then verify Flagsmith archives flag on next poll!
+      const readyRes: any = await fetch("https://api.github.com/graphql", {
+        method: "POST",
+        headers: ghHdr,
+        body: JSON.stringify({
+          query: `mutation { markPullRequestReadyForReview(input: { pullRequestId: "${prInfo.node_id}" }) { pullRequest { isDraft } } }`,
+        }),
+      }).then((r) => r.json());
+      if (readyRes?.errors) {
+        throw new Error(`GraphQL readyForReview error: ${JSON.stringify(readyRes.errors)}`);
+      }
+      const mergeCleanupRes = await fetch(`https://api.github.com/repos/${envMap.GITHUB_REPO}/pulls/${prNum}/merge`, {
+        method: "PUT",
+        headers: ghHdr,
+        body: JSON.stringify({ merge_method: "squash" }),
+      });
+      if (!mergeCleanupRes.ok) {
+        throw new Error(`Failed merging cleanup PR #${prNum}: ${mergeCleanupRes.status}`);
+      }
+
+      await waitForState("Flag archived after cleanup PR merge", (s) => s.cleanupPr?.archived === true, 90_000);
+      const featJson: any = await fetch("http://localhost:8000/api/v1/projects/1/features/1/", {
+        headers: { Authorization: `Api-Key ${envMap.FLAGSMITH_MASTER_API_KEY}` },
+      }).then((r) => r.json());
+      if (featJson?.is_archived !== true) {
+        throw new Error(`Expected Flagsmith feature #1 is_archived=true after merge, got ${featJson?.is_archived}`);
+      }
+
+      return {
+        scenario,
+        round,
+        passed: true,
+        detector: "PR risk High + Cleanup PR + Archive",
         issueUrl,
         timeToDetectSec: "—",
         timeToKillSec: "—",
         killCutoffSec: "—",
         usersProtected: String(shipped.usersProtected ?? 0),
         brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
-        holdTime: `${HOLD_MINUTES}m`,
-        notes: `Stopped mobile_ios only (${afterPartial.partialRollbacks?.[0]?.trait}); web=${webHits}/20 continued -> shipped 100%`,
+        holdTime: "0.4m",
+        notes: `Risk=High->guarded; SQL=${sqlExposed}; Draft PR #${prNum} compiled & merged->archived`,
       };
     }
 
-    if (scenario === "wrong-price") {
+    if (scenario === "partial-rollback") {
       await human.react(initState.decisionCommentId, "+1");
-      await waitForState("Autopilot Step 1", (s) => s.status === "running" && s.planApproved === true);
-      await verifyActiveGuardedDescription("healthy", issueUrl);
+    await waitForState("Autopilot Step 1", (s) => s.status === "running" && s.planApproved === true);
+    runCmd("pnpm sim -- --users 1350 --rate 85 --scenario normal --seed 42");
+    await waitForState("Autopilot Step 2", (s) => s.currentStep >= 2, 120_000);
 
-      runCmd("pnpm sim -- --users 1350 --rate 85 --scenario normal --seed 42");
-      await waitForState("Autopilot Step 2", (s) => s.currentStep >= 2, 120_000);
-
-      runCmd("pnpm sim -- --users 320 --rate 80 --scenario wrong-price --seed 55");
-      const paused = await waitForState(
-        "Drop-off pause (never auto-kill)",
-        (s) => s.status === "paused" && s.pauseReason === "checkout_drop",
-        120_000
-      );
-      if (paused.status === "killed") {
-        throw new Error("wrong-price triggered auto-kill instead of pausing for human review!");
-      }
-      await verifyActiveGuardedDescription("paused", issueUrl);
-      await human.comment(issueNum, "/abandon");
-      await waitForState("wrong-price abandoned cleanly", (s) => s.status === "completed");
-      await verifyReleaseReportAndRestore(human, issueNum);
-
-      return {
-        scenario,
-        round,
-        passed: true,
-        detector: "Checkout completion drop-off (paused)",
-        issueUrl,
-        timeToDetectSec: "—",
-        timeToKillSec: "paused (never auto-kill)",
-        killCutoffSec: "—",
-        usersProtected: `${paused.usersProtected ?? 0}`,
-        brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
-        holdTime: `${HOLD_MINUTES}m`,
-        notes: "checkout_view -> checkout drop-off paused rollout cleanly -> /abandon",
-      };
-    }
-
-    if (scenario === "autopilot-bug") {
-      await human.react(initState.decisionCommentId, "+1");
-      await waitForState("Autopilot Step 1", (s) => s.status === "running" && s.planApproved === true);
-      await verifyActiveGuardedDescription("healthy", issueUrl);
-
-      runCmd("pnpm sim -- --users 1400 --rate 75 --scenario bug --guest-share 0.45 --seed 44");
-      const killed = await waitForState(
-        "Autopilot Auto-Killed with propagation and Evidence card",
-        (s) =>
-          s.status === "killed" &&
-          s.killPropagationMs !== undefined &&
-          s.evidencePosted === true &&
-          Boolean(s.evidence),
-        120_000
-      );
-      await verifyReleaseReportAndRestore(human, issueNum);
-      const trtRemaining = await verifyNoTreatmentServed(20);
-      if (trtRemaining !== 0) {
-        throw new Error(`Expected 0/20 post-kill treatment responses, saw ${trtRemaining}`);
-      }
-      const evidenceMd = String(killed.evidence?.markdown || "");
-      if (
-        !evidenceMd.includes("🔎 Evidence") ||
-        !evidenceMd.includes("discount_code") ||
-        !evidenceMd.includes("route.ts") ||
-        !evidenceMd.toLowerCase().includes("guest users")
-      ) {
-        throw new Error(`Evidence card missing expected fields:\n${evidenceMd}`);
-      }
-      const comments = await human.listComments(issueNum);
-      const evidenceComments = comments.filter(
-        (c) => c.body.includes("### 🔎 Evidence") && !c.body.includes("## 📋 Nightwatch Release Report")
-      );
-      if (evidenceComments.length !== 1) {
-        throw new Error(
-          `Expected exactly 1 standalone '🔎 Evidence' comment on issue #${issueNum}, found ${evidenceComments.length}`
-        );
-      }
-
-      return {
-        scenario,
-        round,
-        passed: true,
-        detector: killed.triggeredDetector?.name || "Overall error rate",
-        issueUrl,
-        timeToDetectSec: killed.timeToDetectMs !== undefined ? `${(killed.timeToDetectMs / 1000).toFixed(1)}s` : "—",
-        timeToKillSec: killed.timeToKillMs !== undefined ? `${(killed.timeToKillMs / 1000).toFixed(1)}s` : "0.0s",
-        killCutoffSec: killed.killPropagationMs !== undefined ? `${(killed.killPropagationMs / 1000).toFixed(2)}s` : "—",
-        usersProtected: `${killed.usersProtected ?? 0} (${(killed.protectedPercentage ?? 0).toFixed(1)}%)`,
-        brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
-        holdTime: `${HOLD_MINUTES}m`,
-        notes: `1 👍 -> auto-kill (0 clicks), 0/20 live trt (est. ~${killed.estimatedErrorsPrevented ?? 0} err saved)`,
-      };
-    }
-
-    if (scenario === "python-app") {
-      await human.react(initState.decisionCommentId, "+1");
-      await waitForState("Python App Step 1", (s) => s.status === "running" && s.planApproved === true);
-      await verifyActiveGuardedDescription("healthy", issueUrl);
-
-      // Healthy Step 1 traffic -> autopilot ramps Step 1 (5%) -> Step 2 (25%)
-      runCmd("pnpm sim -- --baseUrl http://localhost:5001 --users 1350 --rate 85 --scenario normal --seed 42");
-      await waitForState("Python App Ramped to Step 2", (s) => s.currentStep >= 2);
-
-      // Hit Python app discount bug -> auto-kill + Evidence card
-      runCmd("pnpm sim -- --baseUrl http://localhost:5001 --users 400 --rate 75 --scenario bug --guest-share 0.45 --seed 44");
-      const killed = await waitForState(
-        "Python App Auto-Killed with Evidence",
-        (s) =>
-          s.status === "killed" &&
-          s.killPropagationMs !== undefined &&
-          s.evidencePosted === true &&
-          Boolean(s.evidence),
-        120_000
-      );
-      await verifyReleaseReportAndRestore(human, issueNum);
-      const trtRemaining = await verifyNoTreatmentServed(20, "http://localhost:5001/checkout");
-      if (trtRemaining !== 0) {
-        throw new Error(`Expected 0/20 post-kill treatment responses on python-app, saw ${trtRemaining}`);
-      }
-      const evidenceMd = String(killed.evidence?.markdown || "");
-      if (
-        !evidenceMd.includes("🔎 Evidence") ||
-        !evidenceMd.includes("app.py") ||
-        !evidenceMd.toLowerCase().includes("guest users")
-      ) {
-        throw new Error(`Python Evidence card missing expected app.py/guest fields:\n${evidenceMd}`);
-      }
-
-      return {
-        scenario,
-        round,
-        passed: true,
-        detector: killed.triggeredDetector?.name || "Overall error rate",
-        issueUrl,
-        timeToDetectSec: killed.timeToDetectMs !== undefined ? `${(killed.timeToDetectMs / 1000).toFixed(1)}s` : "—",
-        timeToKillSec: killed.timeToKillMs !== undefined ? `${(killed.timeToKillMs / 1000).toFixed(1)}s` : "0.0s",
-        killCutoffSec: killed.killPropagationMs !== undefined ? `${(killed.killPropagationMs / 1000).toFixed(2)}s` : "—",
-        usersProtected: `${killed.usersProtected ?? 0} (${(killed.protectedPercentage ?? 0).toFixed(1)}%)`,
-        brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
-        holdTime: `${HOLD_MINUTES}m`,
-        notes: "Python SDK app ramped 5%->25%, auto-killed, 0/20 live trt",
-      };
-    }
-
-    // outage scenario: pause, no kill
-    await human.react(initState.decisionCommentId, "+1");
-    await waitForState("Step 1 running", (s) => s.status === "running" && s.currentStep === 1);
-
-    // Advance to Step 3 (50% control / 50% treatment) so traffic reaches >=50 control users fast and outage hits hard
-    await human.comment(issueNum, "/approve");
-    await waitForState("Step 2 active", (s) => s.currentStep === 2);
-    await human.comment(issueNum, "/approve");
-    await waitForState("Step 3 active", (s) => s.currentStep === 3);
-
-    // Establish clean baseline first so overallControlRate ~ 0%, then trigger >= 3x platform spike
-    runCmd("pnpm sim -- --users 250 --rate 70 --scenario normal --seed 42");
-    await waitForState("Baseline brake recorded", (s) => (s.controlExposed ?? 0) >= 50);
-
-    setEnvKeys({ OUTAGE_MODE: "true" });
-    runCmd("docker compose up -d --force-recreate demo-shop");
-    await new Promise((r) => setTimeout(r, 2000));
-
-    runCmd("pnpm sim -- --users 250 --rate 45 --scenario outage --seed 50");
-    const paused = await waitForState(
-      "Not-Your-Fault pause (no kill)",
-      (s) => s.status === "paused" && s.pauseReason === "not_your_fault",
-      90_000
+    runCmd("pnpm sim -- --users 360 --rate 75 --scenario ios-only --seed 52");
+    const afterPartial = await waitForState(
+      "Autopilot partial rollback for iOS only",
+      (s) =>
+        s.status === "running" &&
+        Array.isArray(s.partialRollbacks) &&
+        s.partialRollbacks.some((r: any) => r.value === "mobile_ios"),
+      120_000
     );
 
+    // Verify iOS stops getting treatment within ~2-6s (environmentRefreshIntervalSeconds=2) while Web/Android keep getting ~50% treatment
+    let iosHits = -1;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      iosHits = await probeCheckoutVariantCount(12, {
+        userIdPrefix: `ios-verify-${attempt}`,
+        headers: { "x-nw-platform": "mobile_ios" },
+      });
+      if (iosHits === 0) break;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    if (iosHits !== 0) {
+      throw new Error(`Expected 0/12 treatment hits on iOS after partial rollback, got ${iosHits}`);
+    }
+    const webHits = await probeCheckoutVariantCount(20, {
+      userIdPrefix: "web-verify",
+      headers: { "x-nw-platform": "web" },
+    });
+    if (webHits === 0) {
+      throw new Error(`Expected non-iOS users (web) to continue getting treatment, got 0/20`);
+    }
+
+    // Healthy traffic continues -> Step 3 -> Auto-ship
+    runCmd("pnpm sim -- --users 220 --rate 75 --scenario normal --seed 46");
+    await waitForState("Autopilot Step 3 (healthy cohorts)", (s) => s.currentStep >= 3, 120_000);
+    runCmd("pnpm sim -- --users 160 --rate 75 --scenario normal --seed 47");
+    const shipped = await waitForState(
+      "Partial-rollback rollout shipped healthy cohorts to 100%",
+      (s) => s.status === "completed",
+      120_000
+    );
+    const ended = await verifyReleaseReportAndRestore(human, issueNum);
+    if (!String(ended.releaseReport || "").includes("iOS users")) {
+      throw new Error("Expected release report to document iOS partial rollback");
+    }
+    await verifyFlagsmithCleanOfNightwatchObjects();
+
+    return {
+      scenario,
+      round,
+      passed: true,
+      detector: "Per-segment scan (partial rollback)",
+      issueUrl,
+      timeToDetectSec: "—",
+      timeToKillSec: "—",
+      killCutoffSec: "—",
+      usersProtected: String(shipped.usersProtected ?? 0),
+      brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
+      holdTime: `${HOLD_MINUTES}m`,
+      notes: `Stopped mobile_ios only (${afterPartial.partialRollbacks?.[0]?.trait}); web=${webHits}/20 continued -> shipped 100%`,
+    };
+  }
+
+    if (scenario === "wrong-price") {
+    await human.react(initState.decisionCommentId, "+1");
+    await waitForState("Autopilot Step 1", (s) => s.status === "running" && s.planApproved === true);
+    await verifyActiveGuardedDescription("healthy", issueUrl);
+
+    runCmd("pnpm sim -- --users 1350 --rate 85 --scenario normal --seed 42");
+    await waitForState("Autopilot Step 2", (s) => s.currentStep >= 2, 120_000);
+
+    runCmd("pnpm sim -- --users 320 --rate 80 --scenario wrong-price --seed 55");
+    const paused = await waitForState(
+      "Drop-off pause (never auto-kill)",
+      (s) => s.status === "paused" && s.pauseReason === "checkout_drop",
+      120_000
+    );
     if (paused.status === "killed") {
-      throw new Error("Outage triggered kill instead of not_your_fault pause!");
+      throw new Error("wrong-price triggered auto-kill instead of pausing for human review!");
     }
     await verifyActiveGuardedDescription("paused", issueUrl);
     await human.comment(issueNum, "/abandon");
-    await waitForState("Outage abandoned after pause", (s) => s.status === "completed");
+    await waitForState("wrong-price abandoned cleanly", (s) => s.status === "completed");
     await verifyReleaseReportAndRestore(human, issueNum);
 
     return {
       scenario,
       round,
       passed: true,
-      detector: "Not-Your-Fault shield (paused)",
+      detector: "Checkout completion drop-off (paused)",
       issueUrl,
       timeToDetectSec: "—",
-      timeToKillSec: "paused (no kill)",
+      timeToKillSec: "paused (never auto-kill)",
       killCutoffSec: "—",
       usersProtected: `${paused.usersProtected ?? 0}`,
       brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
       holdTime: `${HOLD_MINUTES}m`,
-      notes: "OUTAGE_MODE=true -> paused (not_your_fault) -> /abandon -> report saved",
+      notes: "checkout_view -> checkout drop-off paused rollout cleanly -> /abandon",
     };
-  } finally {
-    setEnvKeys({ OUTAGE_MODE: "false", DEMO_SHOP_URL: "http://demo-shop:3000" });
-    const issueState = await human.getIssueState(issueNum).catch(() => "open");
-    if (issueState !== "closed") {
-      await human.closeIssue(issueNum, "E2E scenario finished.");
-    }
   }
+
+  if (scenario === "autopilot-bug") {
+    await human.react(initState.decisionCommentId, "+1");
+    await waitForState("Autopilot Step 1", (s) => s.status === "running" && s.planApproved === true);
+    await verifyActiveGuardedDescription("healthy", issueUrl);
+
+    runCmd("pnpm sim -- --users 1400 --rate 75 --scenario bug --guest-share 0.45 --seed 44");
+    const killed = await waitForState(
+      "Autopilot Auto-Killed with propagation and Evidence card",
+      (s) =>
+        s.status === "killed" &&
+        s.killPropagationMs !== undefined &&
+        s.evidencePosted === true &&
+        Boolean(s.evidence),
+      120_000
+    );
+    await verifyReleaseReportAndRestore(human, issueNum);
+    const trtRemaining = await verifyNoTreatmentServed(20);
+    if (trtRemaining !== 0) {
+      throw new Error(`Expected 0/20 post-kill treatment responses, saw ${trtRemaining}`);
+    }
+    const evidenceMd = String(killed.evidence?.markdown || "");
+    if (
+      !evidenceMd.includes("🔎 Evidence") ||
+      !evidenceMd.includes("discount_code") ||
+      !evidenceMd.includes("route.ts") ||
+      !evidenceMd.toLowerCase().includes("guest users")
+    ) {
+      throw new Error(`Evidence card missing expected fields:\n${evidenceMd}`);
+    }
+    const comments = await human.listComments(issueNum);
+    const evidenceComments = comments.filter(
+      (c) => c.body.includes("### 🔎 Evidence") && !c.body.includes("## 📋 Nightwatch Release Report")
+    );
+    if (evidenceComments.length !== 1) {
+      throw new Error(
+        `Expected exactly 1 standalone '🔎 Evidence' comment on issue #${issueNum}, found ${evidenceComments.length}`
+      );
+    }
+
+    return {
+      scenario,
+      round,
+      passed: true,
+      detector: killed.triggeredDetector?.name || "Overall error rate",
+      issueUrl,
+      timeToDetectSec: killed.timeToDetectMs !== undefined ? `${(killed.timeToDetectMs / 1000).toFixed(1)}s` : "—",
+      timeToKillSec: killed.timeToKillMs !== undefined ? `${(killed.timeToKillMs / 1000).toFixed(1)}s` : "0.0s",
+      killCutoffSec: killed.killPropagationMs !== undefined ? `${(killed.killPropagationMs / 1000).toFixed(2)}s` : "—",
+      usersProtected: `${killed.usersProtected ?? 0} (${(killed.protectedPercentage ?? 0).toFixed(1)}%)`,
+      brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
+      holdTime: `${HOLD_MINUTES}m`,
+      notes: `1 👍 -> auto-kill (0 clicks), 0/20 live trt (est. ~${killed.estimatedErrorsPrevented ?? 0} err saved)`,
+    };
+  }
+
+  if (scenario === "python-app") {
+    await human.react(initState.decisionCommentId, "+1");
+    await waitForState("Python App Step 1", (s) => s.status === "running" && s.planApproved === true);
+    await verifyActiveGuardedDescription("healthy", issueUrl);
+
+    // Healthy Step 1 traffic -> autopilot ramps Step 1 (5%) -> Step 2 (25%)
+    runCmd("pnpm sim -- --baseUrl http://localhost:5001 --users 1350 --rate 85 --scenario normal --seed 42");
+    await waitForState("Python App Ramped to Step 2", (s) => s.currentStep >= 2);
+
+    // Hit Python app discount bug -> auto-kill + Evidence card
+    runCmd("pnpm sim -- --baseUrl http://localhost:5001 --users 400 --rate 75 --scenario bug --guest-share 0.45 --seed 44");
+    const killed = await waitForState(
+      "Python App Auto-Killed with Evidence",
+      (s) =>
+        s.status === "killed" &&
+        s.killPropagationMs !== undefined &&
+        s.evidencePosted === true &&
+        Boolean(s.evidence),
+      120_000
+    );
+    await verifyReleaseReportAndRestore(human, issueNum);
+    const trtRemaining = await verifyNoTreatmentServed(20, "http://localhost:5001/checkout");
+    if (trtRemaining !== 0) {
+      throw new Error(`Expected 0/20 post-kill treatment responses on python-app, saw ${trtRemaining}`);
+    }
+    const evidenceMd = String(killed.evidence?.markdown || "");
+    if (
+      !evidenceMd.includes("🔎 Evidence") ||
+      !evidenceMd.includes("app.py") ||
+      !evidenceMd.toLowerCase().includes("guest users")
+    ) {
+      throw new Error(`Python Evidence card missing expected app.py/guest fields:\n${evidenceMd}`);
+    }
+
+    return {
+      scenario,
+      round,
+      passed: true,
+      detector: killed.triggeredDetector?.name || "Overall error rate",
+      issueUrl,
+      timeToDetectSec: killed.timeToDetectMs !== undefined ? `${(killed.timeToDetectMs / 1000).toFixed(1)}s` : "—",
+      timeToKillSec: killed.timeToKillMs !== undefined ? `${(killed.timeToKillMs / 1000).toFixed(1)}s` : "0.0s",
+      killCutoffSec: killed.killPropagationMs !== undefined ? `${(killed.killPropagationMs / 1000).toFixed(2)}s` : "—",
+      usersProtected: `${killed.usersProtected ?? 0} (${(killed.protectedPercentage ?? 0).toFixed(1)}%)`,
+      brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
+      holdTime: `${HOLD_MINUTES}m`,
+      notes: "Python SDK app ramped 5%->25%, auto-killed, 0/20 live trt",
+    };
+  }
+
+  // outage scenario: pause, no kill
+  await human.react(initState.decisionCommentId, "+1");
+  await waitForState("Step 1 running", (s) => s.status === "running" && s.currentStep === 1);
+
+  // Advance to Step 3 (50% control / 50% treatment) so traffic reaches >=50 control users fast and outage hits hard
+  await human.comment(issueNum, "/approve");
+  await waitForState("Step 2 active", (s) => s.currentStep === 2);
+  await human.comment(issueNum, "/approve");
+  await waitForState("Step 3 active", (s) => s.currentStep === 3);
+
+  // Establish clean baseline first so overallControlRate ~ 0%, then trigger >= 3x platform spike
+  runCmd("pnpm sim -- --users 250 --rate 70 --scenario normal --seed 42");
+  await waitForState("Baseline brake recorded", (s) => (s.controlExposed ?? 0) >= 50);
+
+  setEnvKeys({ OUTAGE_MODE: "true" });
+  runCmd("docker compose up -d --force-recreate demo-shop");
+  await new Promise((r) => setTimeout(r, 2000));
+
+  runCmd("pnpm sim -- --users 250 --rate 45 --scenario outage --seed 50");
+  const paused = await waitForState(
+    "Not-Your-Fault pause (no kill)",
+    (s) => s.status === "paused" && s.pauseReason === "not_your_fault",
+    90_000
+  );
+
+  if (paused.status === "killed") {
+    throw new Error("Outage triggered kill instead of not_your_fault pause!");
+  }
+  await verifyActiveGuardedDescription("paused", issueUrl);
+  await human.comment(issueNum, "/abandon");
+  await waitForState("Outage abandoned after pause", (s) => s.status === "completed");
+  await verifyReleaseReportAndRestore(human, issueNum);
+
+  return {
+    scenario,
+    round,
+    passed: true,
+    detector: "Not-Your-Fault shield (paused)",
+    issueUrl,
+    timeToDetectSec: "—",
+    timeToKillSec: "paused (no kill)",
+    killCutoffSec: "—",
+    usersProtected: `${paused.usersProtected ?? 0}`,
+    brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
+    holdTime: `${HOLD_MINUTES}m`,
+    notes: "OUTAGE_MODE=true -> paused (not_your_fault) -> /abandon -> report saved",
+  };
+} finally {
+  setEnvKeys({ OUTAGE_MODE: "false", DEMO_SHOP_URL: "http://demo-shop:3000" });
+  const issueState = await human.getIssueState(issueNum).catch(() => "open");
+  if (issueState !== "closed") {
+    await human.closeIssue(issueNum, "E2E scenario finished.");
+  }
+}
 }
 
 async function main() {

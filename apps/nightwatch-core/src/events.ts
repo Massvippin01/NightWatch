@@ -659,3 +659,223 @@ export async function getKillErrorRows(
     };
   });
 }
+
+export interface AffectedUserRow {
+  maskedId: string;
+  sawNewVersionAt: string;
+  hitError: boolean;
+  errorAt?: string;
+  errorMessage?: string;
+  platform?: string;
+  userType?: string;
+  country?: string;
+  segments: Record<string, string>;
+}
+
+export interface AffectedSegmentGroup {
+  trait: string;
+  value: string;
+  label: string;
+  exposedCount: number;
+  errorCount: number;
+}
+
+export interface AffectedUsersReport {
+  featureName: string;
+  totalNewVersionUsers: number;
+  totalErrorUsers: number;
+  bySegment: AffectedSegmentGroup[];
+  users: AffectedUserRow[];
+}
+
+export function maskUserId(identifier: string): string {
+  const id = String(identifier || "").trim();
+  if (!id) return "";
+  if (id.length <= 4) {
+    return `${"*".repeat(Math.max(1, id.length - 1))}${id.slice(-1)}`;
+  }
+  if (id.length <= 8) {
+    return `${id.slice(0, 2)}***${id.slice(-2)}`;
+  }
+  return `${id.slice(0, 4)}***${id.slice(-3)}`;
+}
+
+function csvEscapeCell(raw: string): string {
+  const s = String(raw ?? "");
+  if (/[,"\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+export function formatAffectedUsersCsv(report: AffectedUsersReport): string {
+  const header = [
+    "masked_user_id",
+    "saw_new_version_at",
+    "hit_error",
+    "error_at",
+    "error_message",
+    "platform",
+    "user_type",
+    "country",
+  ].join(",");
+
+  const lines = report.users.map((u) =>
+    [
+      u.maskedId,
+      u.sawNewVersionAt,
+      u.hitError ? "true" : "false",
+      u.errorAt || "",
+      u.errorMessage || "",
+      u.platform || "",
+      u.userType || "",
+      u.country || "",
+    ]
+      .map(csvEscapeCell)
+      .join(",")
+  );
+
+  return [header, ...lines].join("\n");
+}
+
+/**
+ * Query Postgres for users who saw the new version and users who hit a post-exposure error,
+ * partially masked and grouped by segment for the dashboard & support CSV export.
+ */
+export async function getAffectedUsersReport(
+  featureName: string,
+  startedAt: Date,
+  environmentKey: string,
+  eventNames: Pick<EventNameConfig, "guardrailEvents" | "segmentTraits"> = {}
+): Promise<AffectedUsersReport> {
+  const pool = getEventsDbPool();
+  const defaults = getDefaultDetectorThresholds();
+  const guardrailEvents =
+    eventNames.guardrailEvents && eventNames.guardrailEvents.length > 0
+      ? eventNames.guardrailEvents
+      : ["error"];
+  const segmentTraits =
+    eventNames.segmentTraits && eventNames.segmentTraits.length > 0
+      ? eventNames.segmentTraits
+      : defaults.segmentTraits;
+
+  const exposedRes = await pool.query<{
+    identifier: string;
+    first_exposure_ts: Date;
+    traits: any;
+  }>(
+    `
+      SELECT identifier, MIN(timestamp) as first_exposure_ts, MAX(traits) as traits
+      FROM experimentation_sdkexperimentationevent
+      WHERE event = '$flag_exposure'
+        AND feature_name = $1
+        AND timestamp >= $2
+        AND environment_key = $3
+        AND value = 'treatment'
+      GROUP BY identifier
+      ORDER BY MIN(timestamp) DESC;
+    `,
+    [featureName, startedAt, environmentKey]
+  );
+
+  const errRes = await pool.query<{
+    identifier: string;
+    error_ts: Date;
+    traits: any;
+    metadata: any;
+  }>(
+    `
+      WITH trt_exposures AS (
+        SELECT identifier, MIN(timestamp) as first_exposure_ts
+        FROM experimentation_sdkexperimentationevent
+        WHERE event = '$flag_exposure'
+          AND feature_name = $1
+          AND timestamp >= $2
+          AND environment_key = $3
+          AND value = 'treatment'
+        GROUP BY identifier
+      )
+      SELECT DISTINCT ON (ev.identifier)
+        ev.identifier,
+        ev.timestamp as error_ts,
+        ev.traits,
+        ev.metadata
+      FROM trt_exposures e
+      JOIN experimentation_sdkexperimentationevent ev
+        ON e.identifier = ev.identifier
+      WHERE ev.event = ANY($4)
+        AND ev.timestamp >= e.first_exposure_ts
+        AND ev.environment_key = $3
+      ORDER BY ev.identifier, ev.timestamp ASC;
+    `,
+    [featureName, startedAt, environmentKey, guardrailEvents]
+  );
+
+  const errByUser = new Map<
+    string,
+    { errorAt: string; errorMessage: string; traits: Record<string, unknown> }
+  >();
+  for (const row of errRes.rows) {
+    const meta = parseJsonRecord(row.metadata);
+    const errTraits = parseJsonRecord(row.traits);
+    const msg = String(meta.message || meta.code || "Error recorded").trim();
+    errByUser.set(row.identifier, {
+      errorAt: new Date(row.error_ts).toISOString(),
+      errorMessage: msg,
+      traits: errTraits,
+    });
+  }
+
+  const segMap = new Map<string, AffectedSegmentGroup>();
+  const users: AffectedUserRow[] = [];
+
+  for (const row of exposedRes.rows) {
+    const baseTraits = parseJsonRecord(row.traits);
+    const errInfo = errByUser.get(row.identifier);
+    const mergedTraits = { ...baseTraits, ...(errInfo?.traits || {}) };
+    const segments: Record<string, string> = {};
+
+    for (const trait of segmentTraits) {
+      const val = mergedTraits[trait];
+      if (val === undefined || val === null || String(val).trim() === "") continue;
+      const valStr = String(val).trim();
+      segments[trait] = valStr;
+      const key = `${trait}::${valStr}`;
+      const grp = segMap.get(key) ?? {
+        trait,
+        value: valStr,
+        label: `${trait}=${valStr}`,
+        exposedCount: 0,
+        errorCount: 0,
+      };
+      grp.exposedCount++;
+      if (errInfo) grp.errorCount++;
+      segMap.set(key, grp);
+    }
+
+    users.push({
+      maskedId: maskUserId(row.identifier),
+      sawNewVersionAt: new Date(row.first_exposure_ts).toISOString(),
+      hitError: Boolean(errInfo),
+      ...(errInfo ? { errorAt: errInfo.errorAt, errorMessage: errInfo.errorMessage } : {}),
+      ...(mergedTraits.platform ? { platform: String(mergedTraits.platform) } : {}),
+      ...(mergedTraits.user_type ? { userType: String(mergedTraits.user_type) } : {}),
+      ...(mergedTraits.country ? { country: String(mergedTraits.country) } : {}),
+      segments,
+    });
+  }
+
+  users.sort((a, b) => Number(b.hitError) - Number(a.hitError));
+
+  const bySegment = Array.from(segMap.values()).sort(
+    (a, b) => b.errorCount - a.errorCount || b.exposedCount - a.exposedCount
+  );
+
+  return {
+    featureName,
+    totalNewVersionUsers: exposedRes.rows.length,
+    totalErrorUsers: errRes.rows.length,
+    bySegment,
+    users,
+  };
+}

@@ -203,6 +203,27 @@ export function renderReleaseReport(params: {
     }
   }
 
+  if (state.riskAssessment) {
+    sections.push(
+      "",
+      "### PR Risk Check",
+      `- **Level:** **${state.riskAssessment.level}** (score ${state.riskAssessment.score})`,
+      `- **Reasons:** ${state.riskAssessment.reasons.join("; ")}`
+    );
+    if (state.riskAssessment.appliedActions.length > 0) {
+      sections.push(`- **Policy applied:** ${state.riskAssessment.appliedActions.join("; ")}`);
+    }
+  }
+
+  if (state.cleanupPr) {
+    sections.push(
+      "",
+      "### Cleanup Draft PR",
+      `- **PR:** [#${state.cleanupPr.number}](${state.cleanupPr.url}) (\`${state.cleanupPr.branch}\`)`,
+      `- **Flagsmith archive:** ${state.cleanupPr.archived ? "archived via CLI after merge" : "pending merge"}`
+    );
+  }
+
   sections.push(
     "",
     "### Final Flagsmith Results",

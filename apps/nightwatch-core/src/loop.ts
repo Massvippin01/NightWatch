@@ -22,12 +22,15 @@ import {
   refreshExperimentResults,
   setFeatureDescription,
   cleanupNightwatchTargeting,
+  archiveFeature,
 } from "./flagsmith.js";
 import {
   activateStageSegmentOverride,
   applyPartialRollbackOverride,
   formatStageSummary,
 } from "./targeting.js";
+import { planFlagCleanupChanges } from "./cleanup.js";
+import { evaluateReleaseWindow } from "./policy.js";
 import {
   renderReleaseReport,
   saveReleaseReportFile,
@@ -221,7 +224,7 @@ async function executePartialRollback(
   }
   if (params.handlers.setFeatureDescription) {
     await syncFlagsmithDescription(updated, "healthy", params.handlers.setFeatureDescription).catch(
-      () => {}
+      () => { }
     );
   }
   return updated;
@@ -254,10 +257,10 @@ export async function finalizeRolloutRelease(
 
   const hasTargetingCleanup = Boolean(
     latest.flagsmithCleanup &&
-      (latest.flagsmithCleanup.identityOverrides.length > 0 ||
-        latest.flagsmithCleanup.featureStateIds.length > 0 ||
-        latest.flagsmithCleanup.featureSegmentIds.length > 0 ||
-        latest.flagsmithCleanup.segmentIds.length > 0)
+    (latest.flagsmithCleanup.identityOverrides.length > 0 ||
+      latest.flagsmithCleanup.featureStateIds.length > 0 ||
+      latest.flagsmithCleanup.featureSegmentIds.length > 0 ||
+      latest.flagsmithCleanup.segmentIds.length > 0)
   );
   if (
     hasTargetingCleanup &&
@@ -291,6 +294,72 @@ export async function finalizeRolloutRelease(
 
   if (latest.releaseReportPosted) {
     return latest;
+  }
+
+  if (
+    outcome === "shipped" &&
+    githubClient &&
+    !latest.cleanupPr &&
+    typeof githubClient.listRepoCandidateSourceFiles === "function" &&
+    typeof githubClient.createCleanupDraftPr === "function"
+  ) {
+    try {
+      const repoSnapshot = await githubClient.listRepoCandidateSourceFiles();
+      const plan = await planFlagCleanupChanges(repoSnapshot.files, latest.featureName);
+      if (plan.changedFiles.length > 0) {
+        const branchName = `nightwatch/cleanup-${latest.featureName}-${Date.now()}`
+          .toLowerCase()
+          .replace(/[^a-z0-9/_-]+/g, "-");
+        const pr = await githubClient.createCleanupDraftPr({
+          flagName: latest.featureName,
+          branchName,
+          defaultBranch: repoSnapshot.defaultBranch,
+          baseCommitSha: repoSnapshot.baseCommitSha,
+          changedFiles: plan.changedFiles,
+          skippedFiles: plan.skippedFiles,
+          issueUrl: latest.issueUrl,
+        });
+        latest = updateState({
+          cleanupPr: {
+            number: pr.number,
+            url: pr.url,
+            branch: pr.branch,
+            draft: true,
+            cleanedFiles: plan.changedFiles.map((f) => f.path),
+            skippedFiles: plan.skippedFiles,
+            createdAt: new Date().toISOString(),
+            merged: false,
+            archived: false,
+          },
+          timeline: appendTimeline(latest, {
+            actor: "nightwatch",
+            source: "system",
+            action: "cleanup_pr",
+            details: `Opened draft cleanup PR #${pr.number} (${pr.url}) — never auto-merges`,
+          }),
+        });
+        if (latest.issueNumber) {
+          await githubClient.postComment(
+            latest.issueNumber,
+            [
+              `🧹 **Draft Cleanup PR opened:** [#${pr.number}](${pr.url})`,
+              `- Cleaned simple flag checks in: ${plan.changedFiles.map((f) => `\`${f.path}\``).join(", ")}`,
+              ...(plan.skippedFiles.length > 0
+                ? [`- Needs manual cleanup: ${plan.skippedFiles.map((s) => `\`${s.path}\` (${s.reason})`).join(", ")}`]
+                : []),
+              "- **Never auto-merged.** Merge when ready and Nightwatch will archive the flag in Flagsmith on the next poll.",
+            ].join("\n")
+          );
+        }
+      } else if (plan.skippedFiles.length > 0 && latest.issueNumber) {
+        await githubClient.postComment(
+          latest.issueNumber,
+          `🧹 **Cleanup scan:** No simple flag checks could be auto-cleaned safely (${plan.skippedFiles.map((s) => `\`${s.path}\`: ${s.reason}`).join("; ")}).`
+        );
+      }
+    } catch (err: any) {
+      console.error("[CLEANUP PR] Non-blocking cleanup PR step failed:", err.message);
+    }
   }
 
   let officialResults: any = null;
@@ -427,6 +496,15 @@ export async function applyGithubActionsCycle(
 
     try {
       if (cmd === "approve_plan") {
+        const rw = evaluateReleaseWindow(state.releaseWindows);
+        if (!rw.allowed) {
+          await githubClient.postComment(
+            state.issueNumber!,
+            `⏸️ **Ramp waiting (outside release window)** — ${rw.reason}. Safety brake monitoring remains active 24/7; resumes ${rw.nextOpenSummary}.`
+          );
+          persistIds();
+          continue;
+        }
         if (state.status === "waiting" && state.rolloutMode === "autopilot") {
           const projectId = parseInt(process.env.FLAGSMITH_PROJECT_ID || "1", 10);
           await handlers.startExperiment(envApiKey, state.experimentId);
@@ -481,6 +559,15 @@ export async function applyGithubActionsCycle(
           );
         }
       } else if (cmd === "approve") {
+        const rw = evaluateReleaseWindow(state.releaseWindows);
+        if (!rw.allowed) {
+          await githubClient.postComment(
+            state.issueNumber!,
+            `⏸️ **Ramp waiting (outside release window)** — ${rw.reason}. Safety brake monitoring remains active 24/7; resumes ${rw.nextOpenSummary}.`
+          );
+          persistIds();
+          continue;
+        }
         const projectId = parseInt(process.env.FLAGSMITH_PROJECT_ID || "1", 10);
         if (state.status === "waiting" && state.rolloutMode === "autopilot" && !state.planApproved) {
           await githubClient.postComment(
@@ -1075,15 +1162,15 @@ export async function executeBrakeCycle(
     const failingSeg = decision.details?.failingSegment;
     const alreadyRolledBack = Boolean(
       failingSeg &&
-        (latestState.partialRollbacks || []).some(
-          (r) => r.trait === failingSeg.trait && r.value === failingSeg.value
-        )
+      (latestState.partialRollbacks || []).some(
+        (r) => r.trait === failingSeg.trait && r.value === failingSeg.value
+      )
     );
     const canAutoPartialStop = Boolean(
       decision.details?.detector?.id === "segment" &&
-        failingSeg &&
-        !alreadyRolledBack &&
-        failingSeg.confidence >= failingSeg.bonferroniThreshold
+      failingSeg &&
+      !alreadyRolledBack &&
+      failingSeg.confidence >= failingSeg.bonferroniThreshold
     );
 
     if (canAutoPartialStop && failingSeg) {
@@ -1119,7 +1206,7 @@ export async function executeBrakeCycle(
       }
       try {
         await syncGithubStatusComment(latestState, data, decision, githubClient);
-      } catch {}
+      } catch { }
       return decision;
     }
 
@@ -1474,6 +1561,28 @@ export async function executeAcceleratorCycle(
   const checkTs = (officialPopulated && officialPopulated.asOf) || new Date(nowMs).toISOString();
 
   if (decision.readyForApproval) {
+    const rw = evaluateReleaseWindow(state.releaseWindows, new Date(nowMs));
+    if (!rw.allowed) {
+      const blockKey = `${rw.matchedRuleKey || "blocked"}:${hasStages ? (curStageIdx ?? 0) : state.currentStep}`;
+      let posted = state.windowBlockedNoticeKey === blockKey;
+      if (!posted && githubClient && state.issueNumber) {
+        await githubClient.postComment(
+          state.issueNumber,
+          `⏸️ **Ramp waiting (outside release window)** — ${rw.reason} (local time: ${rw.currentLocalTime}; resumes ${rw.nextOpenSummary}). Safety brake remains active 24/7.`
+        );
+        posted = true;
+      }
+      updateState({
+        lastAcceleratorCheck: checkTs,
+        lastAcceleratorAction: "WAITING_RELEASE_WINDOW",
+        ...(posted ? { windowBlockedNoticeKey: blockKey } : {}),
+      });
+      return decision;
+    }
+    if (state.windowBlockedNoticeKey) {
+      updateState({ windowBlockedNoticeKey: undefined });
+    }
+
     const evidenceStr = isSegmentStage
       ? `Stage '${curStage!.name}' (${curStage!.segment || `${curStage!.trait}=${curStage!.value}`}) · Hold ${holdMinutesElapsed.toFixed(1)}m ≥ ${stageConfig.HOLD_MINUTES}m · No brake alarm`
       : `Control ${metricsSource.control.exposed} (${metricsSource.control.errors} err, ${metricsSource.control.checkouts} chk) · Treatment ${metricsSource.treatment.exposed} (${metricsSource.treatment.errors} err, ${metricsSource.treatment.checkouts} chk) · Hold ${holdMinutesElapsed.toFixed(1)}m ≥ ${stageConfig.HOLD_MINUTES}m · No brake alarm (${sourceLabel})`;
@@ -1515,7 +1624,7 @@ export async function executeAcceleratorCycle(
             }),
           });
           if (actionHandlers.setFeatureDescription) {
-            await syncFlagsmithDescription(advanced, "healthy", actionHandlers.setFeatureDescription).catch(() => {});
+            await syncFlagsmithDescription(advanced, "healthy", actionHandlers.setFeatureDescription).catch(() => { });
             advanced = updateState({ lastFlagDescription: advanced.lastFlagDescription });
           }
           if (githubClient && state.issueNumber) {
@@ -1701,6 +1810,63 @@ export async function executeAcceleratorCycle(
   return decision;
 }
 
+export async function pollPendingCleanupPrs(
+  githubClient: GithubRolloutClient,
+  archiveFn: typeof archiveFeature = archiveFeature
+): Promise<void> {
+  if (typeof githubClient.getPullRequestStatus !== "function") return;
+  const current = loadState();
+  if (!current) return;
+
+  const projectId = parseInt(process.env.FLAGSMITH_PROJECT_ID || "1", 10);
+  const candidates: RolloutState[] = [
+    current,
+    ...(current.history ?? []),
+  ];
+
+  let dirty = false;
+  for (const item of candidates) {
+    if (!item.cleanupPr || item.cleanupPr.archived) continue;
+    try {
+      const prStatus = await githubClient.getPullRequestStatus(item.cleanupPr.number);
+      if (prStatus.merged) {
+        const fId = item.featureId ?? parseInt(process.env.FLAGSMITH_FEATURE_ID || "1", 10);
+        await archiveFn(projectId, fId);
+        const nowIso = new Date().toISOString();
+        item.cleanupPr.merged = true;
+        item.cleanupPr.mergedBy = prStatus.mergedBy;
+        item.cleanupPr.archived = true;
+        item.cleanupPr.archivedAt = nowIso;
+        item.timeline = [
+          ...(item.timeline || []),
+          {
+            timestamp: nowIso,
+            actor: prStatus.mergedBy || "human",
+            source: "github",
+            action: "archive_flag",
+            details: `Cleanup PR #${prStatus.number} merged by @${prStatus.mergedBy || "human"}; archived '${item.featureName}' via Flagsmith CLI`,
+          },
+        ];
+        dirty = true;
+        if (item.issueNumber) {
+          await githubClient
+            .postComment(
+              item.issueNumber,
+              `🗄️ Cleanup PR [#${prStatus.number}](${prStatus.url}) merged${prStatus.mergedBy ? ` by @${prStatus.mergedBy}` : ""}. Archived flag \`${item.featureName}\` in Flagsmith via CLI.`
+            )
+            .catch(() => { });
+        }
+      }
+    } catch (err: any) {
+      console.error(`[ARCHIVE POLL] Failed checking cleanup PR #${item.cleanupPr.number}:`, err.message);
+    }
+  }
+
+  if (dirty) {
+    saveState(current);
+  }
+}
+
 /**
  * Main watch loop running the 30s GitHub poll, 30s brake check, and 5m accelerator check.
  */
@@ -1772,6 +1938,8 @@ export async function runWatchLoop(options: WatchLoopOptions = {}): Promise<void
           if (state && state.issueNumber && state.status !== "completed") {
             state = await applyGithubActionsCycle(state, githubClient);
           }
+          await pollPendingCleanupPrs(githubClient);
+          state = loadState();
           lastGithubPollTime = Date.now();
         } catch (err: any) {
           console.error("[LOOP] Error during GitHub poll:", err.message);

@@ -123,7 +123,7 @@ export default function SetupWizardPage() {
           setAlreadyConfigured(true);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   // Poll for app events automatically on Step 3
@@ -141,7 +141,7 @@ export default function SetupWizardPage() {
         if (!active) return;
         setEventsReceived(Boolean(data.received));
         setEventCount(data.count || 0);
-      } catch {}
+      } catch { }
     };
     poll();
     const timer = setInterval(poll, 2000);
@@ -211,7 +211,7 @@ export default function SetupWizardPage() {
     setSendingDemoVisit(true);
     try {
       await fetch("/api/setup/ping-demo", { method: "POST" });
-    } catch {}
+    } catch { }
     setTimeout(() => setSendingDemoVisit(false), 1200);
   };
 
@@ -252,33 +252,32 @@ export default function SetupWizardPage() {
   const handleDoneGoHome = async () => {
     try {
       await callSetupPost("complete", {});
-    } catch {}
+    } catch { }
     router.push("/");
   };
 
   const eventsRoot = `${displayApiUrl.replace(/\/api\/v1\/?$/, "")}/api`;
   const sdkKeyPreview = serverSdkKey || "YOUR_FLAGSMITH_SERVER_KEY";
 
-  const nodeSnippet = `const fs = new Flagsmith({ environmentKey: "${sdkKeyPreview}", apiUrl: "${displayApiUrl}", eventProcessorConfig: { eventsApiUrl: "${eventsRoot}" } });
-const flag = await fs.getExperimentFlag("${flagName}", userId);
-await fs.trackEvent("checkout", { identifier: userId }); // or "error" on failure`;
+  const nodeSnippet = `const flag = await flagsmith.getExperimentFlag("${flagName}", userId);
+await flagsmith.trackEvent("checkout_view", { identifier: userId });
+await flagsmith.trackEvent("checkout", { identifier: userId }); // or "error" on failure`;
 
-  const pythonSnippet = `fs = Flagsmith(environment_key="${sdkKeyPreview}", api_url="${displayApiUrl}", events_api_url="${eventsRoot}")
-variant = fs.get_experiment_flag("${flagName}", user_id).value or "control"
-fs.track_event("checkout", identifier=user_id)  # or "error" on failure`;
+  const pythonSnippet = `variant = fs.get_experiment_flag("${flagName}", user_id).value or "control"
+fs.track_event("checkout_view", identifier=user_id)
+fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
 
   const renderCheckList = (items: CheckItem[]) => (
     <div className="space-y-2.5 pt-2">
       {items.map((c) => (
         <div
           key={c.id}
-          className={`rounded-xl border px-4 py-3 text-sm ${
-            c.status === "pass"
-              ? "border-emerald-200 bg-emerald-50/80 dark:border-emerald-500/30 dark:bg-emerald-500/10"
-              : c.status === "warn"
+          className={`rounded-xl border px-4 py-3 text-sm ${c.status === "pass"
+            ? "border-emerald-200 bg-emerald-50/80 dark:border-emerald-500/30 dark:bg-emerald-500/10"
+            : c.status === "warn"
               ? "border-amber-200 bg-amber-50/80 dark:border-amber-500/30 dark:bg-amber-500/10"
               : "border-red-200 bg-red-50/80 dark:border-red-500/30 dark:bg-red-500/10"
-          }`}
+            }`}
         >
           <div className="flex items-start gap-2.5">
             {c.status === "pass" ? (
@@ -571,22 +570,20 @@ fs.track_event("checkout", identifier=user_id)  # or "error" on failure`;
                   <button
                     type="button"
                     onClick={() => setSdkTab("node")}
-                    className={`px-3 py-1 rounded-lg transition-colors ${
-                      sdkTab === "node"
-                        ? "bg-white dark:bg-slate-800 text-zinc-950 dark:text-white shadow-sm"
-                        : "text-zinc-600 dark:text-slate-400"
-                    }`}
+                    className={`px-3 py-1 rounded-lg transition-colors ${sdkTab === "node"
+                      ? "bg-white dark:bg-slate-800 text-zinc-950 dark:text-white shadow-sm"
+                      : "text-zinc-600 dark:text-slate-400"
+                      }`}
                   >
                     Node.js
                   </button>
                   <button
                     type="button"
                     onClick={() => setSdkTab("python")}
-                    className={`px-3 py-1 rounded-lg transition-colors ${
-                      sdkTab === "python"
-                        ? "bg-white dark:bg-slate-800 text-zinc-950 dark:text-white shadow-sm"
-                        : "text-zinc-600 dark:text-slate-400"
-                    }`}
+                    className={`px-3 py-1 rounded-lg transition-colors ${sdkTab === "python"
+                      ? "bg-white dark:bg-slate-800 text-zinc-950 dark:text-white shadow-sm"
+                      : "text-zinc-600 dark:text-slate-400"
+                      }`}
                   >
                     Python
                   </button>
@@ -599,7 +596,7 @@ fs.track_event("checkout", identifier=user_id)  # or "error" on failure`;
                       await navigator.clipboard.writeText(sdkTab === "node" ? nodeSnippet : pythonSnippet);
                       setCopiedSdk(true);
                       setTimeout(() => setCopiedSdk(false), 1800);
-                    } catch {}
+                    } catch { }
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-slate-700 text-xs font-medium text-zinc-700 dark:text-slate-200 hover:bg-zinc-50 dark:hover:bg-slate-800"
                 >
@@ -615,11 +612,10 @@ fs.track_event("checkout", identifier=user_id)  # or "error" on failure`;
 
             {/* Live event check panel */}
             <div
-              className={`rounded-2xl border p-5 flex flex-wrap items-center justify-between gap-4 transition-colors ${
-                eventsReceived
-                  ? "border-emerald-300 bg-emerald-50/90 dark:border-emerald-500/40 dark:bg-emerald-500/10"
-                  : "border-amber-200 bg-amber-50/80 dark:border-amber-500/30 dark:bg-amber-500/10"
-              }`}
+              className={`rounded-2xl border p-5 flex flex-wrap items-center justify-between gap-4 transition-colors ${eventsReceived
+                ? "border-emerald-300 bg-emerald-50/90 dark:border-emerald-500/40 dark:bg-emerald-500/10"
+                : "border-amber-200 bg-amber-50/80 dark:border-amber-500/30 dark:bg-amber-500/10"
+                }`}
             >
               <div className="flex items-center gap-3">
                 {eventsReceived ? (
@@ -692,11 +688,10 @@ fs.track_event("checkout", identifier=user_id)  # or "error" on failure`;
               <button
                 type="button"
                 onClick={() => setMode("guarded")}
-                className={`text-left rounded-2xl border p-5 transition-colors ${
-                  mode === "guarded"
-                    ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-500/10"
-                    : "border-zinc-200 dark:border-slate-800 hover:border-zinc-300 dark:hover:border-slate-700"
-                }`}
+                className={`text-left rounded-2xl border p-5 transition-colors ${mode === "guarded"
+                  ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-500/10"
+                  : "border-zinc-200 dark:border-slate-800 hover:border-zinc-300 dark:hover:border-slate-700"
+                  }`}
               >
                 <div className="text-base font-semibold text-zinc-950 dark:text-white">Guarded</div>
                 <p className="mt-1 text-sm text-zinc-600 dark:text-slate-300">
@@ -707,11 +702,10 @@ fs.track_event("checkout", identifier=user_id)  # or "error" on failure`;
               <button
                 type="button"
                 onClick={() => setMode("autopilot")}
-                className={`text-left rounded-2xl border p-5 transition-colors ${
-                  mode === "autopilot"
-                    ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-500/10"
-                    : "border-zinc-200 dark:border-slate-800 hover:border-zinc-300 dark:hover:border-slate-700"
-                }`}
+                className={`text-left rounded-2xl border p-5 transition-colors ${mode === "autopilot"
+                  ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-500/10"
+                  : "border-zinc-200 dark:border-slate-800 hover:border-zinc-300 dark:hover:border-slate-700"
+                  }`}
               >
                 <div className="text-base font-semibold text-zinc-950 dark:text-white">Autopilot</div>
                 <p className="mt-1 text-sm text-zinc-600 dark:text-slate-300">
@@ -744,7 +738,7 @@ fs.track_event("checkout", identifier=user_id)  # or "error" on failure`;
                       await navigator.clipboard.writeText(GITHUB_ACTION_SNIPPET);
                       setCopiedAction(true);
                       setTimeout(() => setCopiedAction(false), 1800);
-                    } catch {}
+                    } catch { }
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-zinc-200 dark:border-slate-700 text-xs font-medium text-zinc-700 dark:text-slate-200"
                 >

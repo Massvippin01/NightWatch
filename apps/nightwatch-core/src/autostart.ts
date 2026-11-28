@@ -10,10 +10,12 @@ import {
 import {
   extractFlagFromAutoStartIssue,
   extractHypothesisFromAutoStartIssue,
+  extractPrNumberFromAutoStartIssue,
   formatDecisionComment,
   formatStatusComment,
   GithubRolloutClient,
 } from "./github.js";
+import { assessAndApplyPrRisk, formatRiskSummaryLine } from "./policy.js";
 import { syncFlagsmithDescription } from "./report.js";
 import { getDefaultRulesConfig } from "./rules.js";
 import {
@@ -114,6 +116,7 @@ export async function initializeRolloutForIssue(
   params: {
     featureName: string;
     hypothesis?: string;
+    prNumber?: number;
     issueNumber: number;
     issueUrl: string;
     mode?: "autopilot" | "guarded";
@@ -130,10 +133,20 @@ export async function initializeRolloutForIssue(
   }
   const projectId = parseInt(process.env.FLAGSMITH_PROJECT_ID || "1", 10);
 
-  const cfg = loadNightwatchConfig({
+  let cfg = loadNightwatchConfig({
     flag: params.featureName,
     mode: params.mode ?? "autopilot",
   });
+  let riskAssessment = undefined as Awaited<ReturnType<typeof assessAndApplyPrRisk>>["risk"];
+  if (params.prNumber) {
+    try {
+      const assessed = await assessAndApplyPrRisk(cfg, params.prNumber, githubClient);
+      cfg = assessed.config;
+      riskAssessment = assessed.risk;
+    } catch {
+      // Non-blocking if PR metadata unavailable
+    }
+  }
   const rulesCfg = { ...getDefaultRulesConfig(), HOLD_MINUTES: cfg.holdMinutes };
   const hypText =
     params.hypothesis ||
@@ -182,6 +195,8 @@ export async function initializeRolloutForIssue(
     ...(cfg.pinnedIdentities ? { pinnedIdentities: cfg.pinnedIdentities } : {}),
     ...(cfg.excludedIdentities ? { excludedIdentities: cfg.excludedIdentities } : {}),
     ...(cfg.excludedSegments ? { excludedSegments: cfg.excludedSegments } : {}),
+    ...(cfg.releaseWindows ? { releaseWindows: cfg.releaseWindows } : {}),
+    ...(riskAssessment ? { riskAssessment } : {}),
     flagsmithCleanup: initialCleanup,
     status: "waiting",
     currentStep: 0,
@@ -249,6 +264,10 @@ export async function initializeRolloutForIssue(
   state.lastStatusBody = initialStatusBody;
 
   const planFields = buildAudiencePlanDecisionFields(cfg);
+  const riskSummary = riskAssessment ? formatRiskSummaryLine(riskAssessment) : undefined;
+  const releaseWindowNote = cfg.releaseWindows
+    ? `${cfg.releaseWindows.blocked.map((b) => `${b.start}–${b.end}`).join(", ")} (${cfg.releaseWindows.timezone})`
+    : undefined;
   const decId =
     cfg.mode === "autopilot"
       ? await githubClient.postComment(
@@ -262,6 +281,8 @@ export async function initializeRolloutForIssue(
             killConfidencePct: Math.round(rulesCfg.KILL_CONFIDENCE * 100),
             stagePlanSummary: planFields.stagePlanSummary,
             targetingSummary: planFields.targetingSummary,
+            riskSummary,
+            releaseWindowNote,
           })
         )
       : await githubClient.postComment(
@@ -270,6 +291,7 @@ export async function initializeRolloutForIssue(
             stepNumber: 1,
             treatmentShare: step1.expectedTreatmentShare,
             stageLabel: cfg.stages?.[0] ? planFields.firstStageLabel : undefined,
+            riskSummary,
           })
         );
 
@@ -307,6 +329,7 @@ export async function pollAndHandleAutoStartIssues(
       continue;
     }
     const hypothesis = extractHypothesisFromAutoStartIssue(issue);
+    const prNumber = extractPrNumberFromAutoStartIssue(issue) ?? undefined;
 
     if (isRolloutActive(currentState) && currentState) {
       const existingQueue = currentState.queuedStarts ?? [];
@@ -348,6 +371,7 @@ export async function pollAndHandleAutoStartIssues(
       {
         featureName,
         hypothesis,
+        prNumber,
         issueNumber: issue.issueNumber,
         issueUrl: issue.issueUrl,
         mode: "autopilot",

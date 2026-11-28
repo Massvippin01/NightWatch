@@ -1,6 +1,8 @@
 import * as http from "node:http";
 import { loadState, RolloutState } from "./state.js";
 import { evaluateBrakeRules, getDefaultRulesConfig } from "./rules.js";
+import { formatAffectedUsersCsv, getAffectedUsersReport } from "./events.js";
+import { evaluateReleaseWindow } from "./policy.js";
 import {
   applyWizardConfigToEnv,
   checkRecentEventsWizardStep,
@@ -262,11 +264,11 @@ export function createReadOnlyApiServer(): http.Server {
     if (urlPath === "/api/rollouts") {
       const rollouts = state
         ? [
-            toRolloutSummary(state),
-            ...(state.history ?? []).map((item) =>
-              toRolloutSummary(item, `${item.featureName}-${item.experimentId}`)
-            ),
-          ]
+          toRolloutSummary(state),
+          ...(state.history ?? []).map((item) =>
+            toRolloutSummary(item, `${item.featureName}-${item.experimentId}`)
+          ),
+        ]
         : [];
       res.statusCode = 200;
       res.end(JSON.stringify({ rollouts }));
@@ -276,7 +278,16 @@ export function createReadOnlyApiServer(): http.Server {
     if (urlPath.startsWith("/api/rollouts/")) {
       const rest = urlPath.slice("/api/rollouts/".length);
       const isReportDownload = rest.endsWith("/report");
-      const id = decodeURIComponent(isReportDownload ? rest.slice(0, -"/report".length) : rest);
+      const isAffectedUsers = rest.endsWith("/affected-users") || rest.endsWith("/affected-users.csv");
+      const id = decodeURIComponent(
+        isReportDownload
+          ? rest.slice(0, -"/report".length)
+          : rest.endsWith("/affected-users.csv")
+            ? rest.slice(0, -"/affected-users.csv".length)
+            : isAffectedUsers
+              ? rest.slice(0, -"/affected-users".length)
+              : rest
+      );
       let target: RolloutState | undefined;
       let resolvedId: string | undefined;
       if (state && (state.featureName === id || String(state.experimentId) === id)) {
@@ -296,6 +307,37 @@ export function createReadOnlyApiServer(): http.Server {
         res.statusCode = 404;
         res.end(JSON.stringify({ error: `Rollout '${id}' not found` }));
         return;
+      }
+      if (isAffectedUsers) {
+        const parsedQuery = new URL(req.url || "/", "http://127.0.0.1").searchParams;
+        const wantsCsv =
+          rest.endsWith(".csv") || parsedQuery.get("format") === "csv";
+        const envApiKey = process.env.FLAGSMITH_CLIENT_KEY || "";
+        try {
+          const report = await getAffectedUsersReport(
+            target.featureName,
+            new Date(target.startedAt),
+            envApiKey,
+            { guardrailEvents: target.guardrailEvents }
+          );
+          if (wantsCsv) {
+            res.statusCode = 200;
+            res.setHeader("Content-Type", "text/csv; charset=utf-8");
+            res.setHeader(
+              "Content-Disposition",
+              `attachment; filename="${target.featureName}-affected-users.csv"`
+            );
+            res.end(formatAffectedUsersCsv(report) + "\n");
+            return;
+          }
+          res.statusCode = 200;
+          res.end(JSON.stringify({ affectedUsers: report }));
+          return;
+        } catch (err: any) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ error: err?.message || "Failed querying affected users" }));
+          return;
+        }
       }
       if (isReportDownload) {
         if (!target.releaseReport) {
@@ -340,6 +382,12 @@ export function createReadOnlyApiServer(): http.Server {
             excludedIdentities: target.excludedIdentities,
             excludedSegments: target.excludedSegments,
             partialRollbacks: target.partialRollbacks,
+            riskAssessment: target.riskAssessment,
+            releaseWindows: target.releaseWindows,
+            releaseWindowStatus: target.releaseWindows
+              ? evaluateReleaseWindow(target.releaseWindows)
+              : undefined,
+            cleanupPr: target.cleanupPr,
             evidence: target.evidence,
             releaseReport: target.releaseReport,
             releaseReportPath: target.releaseReportPath,

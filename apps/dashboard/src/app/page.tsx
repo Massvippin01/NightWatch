@@ -27,7 +27,7 @@ export default function ReleasesPage() {
           router.replace("/setup");
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     const load = async () => {
       try {

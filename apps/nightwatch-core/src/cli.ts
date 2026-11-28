@@ -44,6 +44,8 @@ import { runWatchLoop, finalizeRolloutRelease } from "./loop.js";
 import { provisionFlagsmithForRollout } from "./autostart.js";
 import { applyWizardConfigToEnv } from "./wizard.js";
 import { buildAudiencePlanDecisionFields, provisionInitialTargeting } from "./targeting.js";
+import { assessAndApplyPrRisk, formatRiskSummaryLine } from "./policy.js";
+import { draftFlowStepsText } from "@nightwatch/ai";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 applyWizardConfigToEnv();
@@ -82,10 +84,24 @@ async function cmdStart(
   hypothesis?: string,
   overrides: ConfigCliOverrides = {}
 ) {
-  const cfg = loadNightwatchConfig({
+  let cfg = loadNightwatchConfig({
     ...overrides,
     ...(featureNameArg ? { flag: featureNameArg } : {}),
   });
+  const gh = createGithubClientFromEnv();
+  let riskAssessment = undefined as Awaited<ReturnType<typeof assessAndApplyPrRisk>>["risk"];
+  if (overrides.prNumber && gh) {
+    try {
+      const assessed = await assessAndApplyPrRisk(cfg, overrides.prNumber, gh);
+      cfg = assessed.config;
+      riskAssessment = assessed.risk;
+      if (riskAssessment) {
+        console.log(`[nightwatch] PR #${overrides.prNumber} risk: ${formatRiskSummaryLine(riskAssessment)}`);
+      }
+    } catch (err: any) {
+      console.warn(`[nightwatch] Could not assess PR #${overrides.prNumber} risk: ${err?.message || err}`);
+    }
+  }
   const featureName = cfg.flag;
 
   const existing = loadState();
@@ -143,6 +159,8 @@ async function cmdStart(
     ...(cfg.pinnedIdentities ? { pinnedIdentities: cfg.pinnedIdentities } : {}),
     ...(cfg.excludedIdentities ? { excludedIdentities: cfg.excludedIdentities } : {}),
     ...(cfg.excludedSegments ? { excludedSegments: cfg.excludedSegments } : {}),
+    ...(cfg.releaseWindows ? { releaseWindows: cfg.releaseWindows } : {}),
+    ...(riskAssessment ? { riskAssessment } : {}),
     flagsmithCleanup: initialCleanup,
     status: "waiting",
     currentStep: 0,
@@ -166,7 +184,6 @@ async function cmdStart(
   };
 
   // 3. Open GitHub rollout issue + status comment + initial Step 1 decision comment
-  const gh = createGithubClientFromEnv();
   if (gh) {
     const issue = await gh.createRolloutIssue(featureName, hypText);
     state.issueNumber = issue.issueNumber;
@@ -200,6 +217,10 @@ async function cmdStart(
     state.lastStatusBody = initialStatusBody;
 
     const planFields = buildAudiencePlanDecisionFields(cfg);
+    const riskSummary = riskAssessment ? formatRiskSummaryLine(riskAssessment) : undefined;
+    const releaseWindowNote = cfg.releaseWindows
+      ? `${cfg.releaseWindows.blocked.map((b) => `${b.start}–${b.end}`).join(", ")} (${cfg.releaseWindows.timezone})`
+      : undefined;
     const decId =
       rolloutMode === "autopilot"
         ? await gh.postComment(
@@ -213,6 +234,8 @@ async function cmdStart(
               killConfidencePct: Math.round(rulesCfg.KILL_CONFIDENCE * 100),
               stagePlanSummary: planFields.stagePlanSummary,
               targetingSummary: planFields.targetingSummary,
+              riskSummary,
+              releaseWindowNote,
             })
           )
         : await gh.postComment(
@@ -221,6 +244,7 @@ async function cmdStart(
               stepNumber: 1,
               treatmentShare: step1.expectedTreatmentShare,
               stageLabel: cfg.stages?.[0] ? planFields.firstStageLabel : undefined,
+              riskSummary,
             })
           );
     state.decisionCommentId = decId;
@@ -460,6 +484,7 @@ async function main() {
       const successArg = parseFlagArg(args, "--success-event");
       const viewArg = parseFlagArg(args, "--view-event");
       const configArg = parseFlagArg(args, "--config");
+      const prArg = parseFlagArg(args, "--pr");
       await cmdStart(featureFlag, hypothesis, {
         ...(modeArg !== undefined ? { mode: modeArg } : {}),
         ...(shipArg !== undefined ? { ship: shipArg } : {}),
@@ -469,6 +494,7 @@ async function main() {
         ...(successArg !== undefined ? { successEvent: successArg } : {}),
         ...(viewArg !== undefined ? { viewEvent: viewArg } : {}),
         ...(configArg !== undefined ? { configPath: configArg } : {}),
+        ...(prArg !== undefined && /^\d+$/.test(prArg) ? { prNumber: parseInt(prArg, 10) } : {}),
       });
       break;
     }
@@ -492,6 +518,21 @@ async function main() {
     case "verify-safety":
       await cmdVerifySafety(args.includes("--json"));
       break;
+    case "draft-flows": {
+      const flag = parseFlagArg(args, "--flag") ?? args[1] ?? loadNightwatchConfig().flag;
+      const hyp = parseFlagArg(args, "--hypothesis") ?? `Guarded rollout for ${flag}`;
+      const text = await draftFlowStepsText({
+        featureName: flag,
+        hypothesis: hyp,
+        routes: ["/", "/cart", "/checkout", "/api/checkout"],
+      });
+      if (!text) {
+        console.log("[nightwatch] AI flow drafting skipped (set AI_ENABLED=true and GEMINI_API_KEY in .env).");
+      } else {
+        console.log(text);
+      }
+      break;
+    }
     case undefined:
     case "--help":
     case "-h":

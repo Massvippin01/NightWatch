@@ -17,6 +17,7 @@ import { EvidenceCard } from "./EvidenceCard";
 import { BrakeSafetyPanel } from "./BrakeSafetyPanel";
 import { ReleaseReportCard } from "./ReleaseReportCard";
 import { AudiencePlanCard } from "./AudiencePlanCard";
+import { AffectedUsersCard } from "./AffectedUsersCard";
 import {
   buildStatusSentence,
   buildStoryTimeline,
@@ -205,7 +206,79 @@ export function ReleaseDetailView({ id }: { id: string }) {
         </Card>
       </div>
 
-      {/* Audience Plan (stages, pinned, excluded, partial rollbacks) */}
+      {/* Audience Plan (stages, pinned, excluded, partial rollbacks) + Policy Risk & Window */}
+      {(rollout.riskAssessment || rollout.cleanupPr || (rollout.releaseWindowStatus && !rollout.releaseWindowStatus.allowed)) && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {rollout.riskAssessment && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">PR risk check</CardTitle>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                    rollout.riskAssessment.level === "High"
+                      ? "bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300"
+                      : rollout.riskAssessment.level === "Medium"
+                        ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                        : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                  }`}
+                >
+                  {rollout.riskAssessment.level} risk (score {rollout.riskAssessment.score})
+                </span>
+              </CardHeader>
+              <CardContent className="space-y-2 text-sm text-zinc-700 dark:text-slate-300">
+                <ul className="list-disc pl-5 space-y-1">
+                  {rollout.riskAssessment.reasons.map((r, i) => (
+                    <li key={i}>{r}</li>
+                  ))}
+                </ul>
+                {rollout.riskAssessment.appliedActions.length > 0 && (
+                  <div className="pt-2 border-t border-zinc-100 dark:border-slate-800 text-xs text-zinc-600 dark:text-slate-400">
+                    Policy applied: {rollout.riskAssessment.appliedActions.join(" · ")}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {rollout.cleanupPr && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Flag cleanup PR</CardTitle>
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-zinc-100 text-zinc-800 dark:bg-slate-800 dark:text-slate-200">
+                  {rollout.cleanupPr.archived
+                    ? "Merged · Flag archived"
+                    : rollout.cleanupPr.merged
+                      ? "Merged"
+                      : "Draft PR open"}
+                </span>
+              </CardHeader>
+              <CardContent className="space-y-2 text-sm text-zinc-700 dark:text-slate-300">
+                <p>
+                  <a
+                    href={rollout.cleanupPr.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold underline hover:text-zinc-950 dark:hover:text-white"
+                  >
+                    PR #{rollout.cleanupPr.number} ({rollout.cleanupPr.branch})
+                  </a>
+                </p>
+                {rollout.cleanupPr.cleanedFiles.length > 0 && (
+                  <div className="text-xs text-zinc-500 dark:text-slate-400">
+                    Cleaned: {rollout.cleanupPr.cleanedFiles.join(", ")}
+                  </div>
+                )}
+                {rollout.cleanupPr.skippedFiles.length > 0 && (
+                  <div className="text-xs text-amber-700 dark:text-amber-300">
+                    Manual review needed: {rollout.cleanupPr.skippedFiles.map((s) => s.path).join(", ")}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
+
       <AudiencePlanCard rollout={rollout} />
 
       {/* Main Element: Story Timeline */}
@@ -250,10 +323,11 @@ export function ReleaseDetailView({ id }: { id: string }) {
         </CardContent>
       </Card>
 
-      {/* Error-Rate Chart & Evidence Card */}
+      {/* Error-Rate Chart, Evidence & Affected Users */}
       <div className="space-y-6">
         <RolloutTelemetryChart timeseries={rollout.timeseries} />
         <EvidenceCard evidence={rollout.evidence} />
+        <AffectedUsersCard rolloutId={rollout.id} />
       </div>
 
       {/* Collapsed Statistical & Safety-Check Details */}

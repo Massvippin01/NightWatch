@@ -2,6 +2,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { FEATURE_NAME, METRIC_NAMES } from "@nightwatch/shared";
 import { DetectorThresholds, getDefaultDetectorThresholds } from "./detectors.js";
+import {
+  BlockedWindowRule,
+  getDefaultRiskPolicy,
+  parseWindowEndpoint,
+  ReleaseWindowsConfig,
+  RiskPolicyConfig,
+  validateTimezone,
+} from "./policy.js";
 
 export interface SegmentRuleSpec {
   name?: string;
@@ -38,6 +46,8 @@ export interface NightwatchConfig {
   pinnedIdentities?: string[];
   excludedIdentities?: string[];
   excludedSegments?: SegmentRuleSpec[];
+  releaseWindows?: ReleaseWindowsConfig;
+  riskPolicy?: RiskPolicyConfig;
 }
 
 export interface ConfigCliOverrides {
@@ -50,6 +60,7 @@ export interface ConfigCliOverrides {
   successEvent?: string;
   viewEvent?: string;
   configPath?: string;
+  prNumber?: number;
 }
 
 const ALLOWED_KEYS = new Set([
@@ -64,6 +75,8 @@ const ALLOWED_KEYS = new Set([
   "stages",
   "pinned",
   "excluded",
+  "release_windows",
+  "risk_policy",
   "new_error_min_users",
   "new_error_min_consecutive",
   "segment_traits",
@@ -390,8 +403,8 @@ function resolveGuardrailEvents(raw: unknown, sourceLabel: string): string[] {
   const list = Array.isArray(raw)
     ? raw
     : typeof raw === "string"
-    ? raw.split(",").map((s) => s.trim())
-    : null;
+      ? raw.split(",").map((s) => s.trim())
+      : null;
   if (!list || list.length === 0) {
     throw new Error(
       `${sourceLabel} 'guardrail_events' must be a non-empty list of event names (default ["error"]).`
@@ -438,8 +451,8 @@ function resolveStringList(raw: unknown, field: string, sourceLabel: string): st
   const list = Array.isArray(raw)
     ? raw
     : typeof raw === "string"
-    ? raw.split(",").map((s) => s.trim())
-    : null;
+      ? raw.split(",").map((s) => s.trim())
+      : null;
   if (!list || list.length === 0) {
     throw new Error(`${sourceLabel} '${field}' must be a non-empty list of strings.`);
   }
@@ -716,6 +729,91 @@ function resolveExcluded(
   };
 }
 
+function resolveReleaseWindows(raw: unknown, sourceLabel: string): ReleaseWindowsConfig {
+  if (!isPlainObject(raw)) {
+    throw new Error(`${sourceLabel} 'release_windows' must be a mapping with 'timezone' and 'blocked'.`);
+  }
+  for (const k of Object.keys(raw)) {
+    if (k !== "timezone" && k !== "blocked" && k !== "freeze_windows") {
+      throw new Error(`${sourceLabel} 'release_windows' contains unknown key '${k}'.`);
+    }
+  }
+  const tzRaw = typeof raw.timezone === "string" && raw.timezone.trim() ? raw.timezone.trim() : "UTC";
+  let timezone = "UTC";
+  try {
+    timezone = validateTimezone(tzRaw);
+  } catch {
+    throw new Error(`${sourceLabel} 'release_windows.timezone' is invalid IANA timezone '${tzRaw}'.`);
+  }
+  const listRaw = raw.blocked ?? raw.freeze_windows;
+  if (!Array.isArray(listRaw) || listRaw.length === 0) {
+    throw new Error(`${sourceLabel} 'release_windows.blocked' must be a non-empty list of { start, end } rules.`);
+  }
+  const blocked: BlockedWindowRule[] = [];
+  for (let i = 0; i < listRaw.length; i++) {
+    const entry = listRaw[i];
+    if (!isPlainObject(entry) || typeof entry.start !== "string" || typeof entry.end !== "string") {
+      throw new Error(`${sourceLabel} 'release_windows.blocked[${i}]' must define string 'start' and 'end'.`);
+    }
+    parseWindowEndpoint(entry.start);
+    parseWindowEndpoint(entry.end);
+    blocked.push({
+      start: entry.start.trim(),
+      end: entry.end.trim(),
+      ...(typeof entry.reason === "string" && entry.reason.trim() ? { reason: entry.reason.trim() } : {}),
+    });
+  }
+  return { timezone, blocked };
+}
+
+function resolveRiskPolicy(raw: unknown, sourceLabel: string): RiskPolicyConfig {
+  if (!isPlainObject(raw)) {
+    throw new Error(`${sourceLabel} 'risk_policy' must be a mapping.`);
+  }
+  const base = getDefaultRiskPolicy();
+  const allowed = new Set([
+    "sensitive_paths",
+    "high_risk_force_guarded",
+    "high_risk_internal_stage",
+    "high_risk_hold_multiplier",
+    "high_risk_hold_minutes",
+  ]);
+  for (const k of Object.keys(raw)) {
+    if (!allowed.has(k)) {
+      throw new Error(`${sourceLabel} 'risk_policy' contains unknown key '${k}'.`);
+    }
+  }
+  const out: RiskPolicyConfig = { ...base };
+  if (raw.sensitive_paths !== undefined) {
+    out.sensitivePaths = resolveGuardrailEvents(raw.sensitive_paths, `${sourceLabel} risk_policy.sensitive_paths`);
+  }
+  if (raw.high_risk_force_guarded !== undefined) {
+    if (typeof raw.high_risk_force_guarded !== "boolean") {
+      throw new Error(`${sourceLabel} 'risk_policy.high_risk_force_guarded' must be true or false.`);
+    }
+    out.highRiskForceGuarded = raw.high_risk_force_guarded;
+  }
+  if (raw.high_risk_internal_stage !== undefined) {
+    if (typeof raw.high_risk_internal_stage !== "boolean") {
+      throw new Error(`${sourceLabel} 'risk_policy.high_risk_internal_stage' must be true or false.`);
+    }
+    out.highRiskInternalStageFirst = raw.high_risk_internal_stage;
+  }
+  if (raw.high_risk_hold_multiplier !== undefined) {
+    out.highRiskHoldMultiplier = resolveHoldMinutes(
+      raw.high_risk_hold_multiplier,
+      `${sourceLabel} risk_policy.high_risk_hold_multiplier`
+    );
+  }
+  if (raw.high_risk_hold_minutes !== undefined) {
+    out.highRiskHoldMinutes = resolveHoldMinutes(
+      raw.high_risk_hold_minutes,
+      `${sourceLabel} risk_policy.high_risk_hold_minutes`
+    );
+  }
+  return out;
+}
+
 export function loadNightwatchConfig(
   cliOverrides: ConfigCliOverrides = {},
   cwd = process.cwd()
@@ -861,6 +959,8 @@ export function loadNightwatchConfig(
   let pinnedIdentities: string[] | undefined;
   let excludedIdentities: string[] | undefined;
   let excludedSegments: SegmentRuleSpec[] | undefined;
+  let releaseWindows: ReleaseWindowsConfig | undefined;
+  let riskPolicy: RiskPolicyConfig | undefined;
 
   if (yamlData.pinned !== undefined) {
     pinnedIdentities = resolveIdentityList(yamlData.pinned, "pinned", yamlLabel);
@@ -869,6 +969,12 @@ export function loadNightwatchConfig(
     const excl = resolveExcluded(yamlData.excluded, yamlLabel);
     if (excl.identities.length > 0) excludedIdentities = excl.identities;
     if (excl.segments.length > 0) excludedSegments = excl.segments;
+  }
+  if (yamlData.release_windows !== undefined) {
+    releaseWindows = resolveReleaseWindows(yamlData.release_windows, yamlLabel);
+  }
+  if (yamlData.risk_policy !== undefined) {
+    riskPolicy = resolveRiskPolicy(yamlData.risk_policy, yamlLabel);
   }
 
   // 2. Environment variable overrides
@@ -943,6 +1049,8 @@ export function loadNightwatchConfig(
     ...(pinnedIdentities ? { pinnedIdentities } : {}),
     ...(excludedIdentities ? { excludedIdentities } : {}),
     ...(excludedSegments ? { excludedSegments } : {}),
+    ...(releaseWindows ? { releaseWindows } : {}),
+    ...(riskPolicy ? { riskPolicy } : {}),
   };
 }
 
