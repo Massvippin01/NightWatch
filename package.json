@@ -8,6 +8,7 @@
     "sim": "pnpm --filter simulator run sim",
     "demo": "node --experimental-strip-types scripts/demo.ts",
     "e2e": "node --experimental-strip-types scripts/e2e.ts",
+    "benchmark": "node --experimental-strip-types scripts/benchmark.ts",
     "test": "pnpm --recursive run test",
     "build": "pnpm --recursive run build"
   },

@@ -610,6 +610,71 @@ Verified live against self-hosted Flagsmith (`http://localhost:8000`) + `flagsmi
 
 ---
 
+## Phase 12D Benchmark (Implemented & Verified Live Across 70 Clean Runs)
+- **Harness (`scripts/benchmark.ts`, `package.json`)**:
+  - `pnpm benchmark` executed **70 live Docker runs** from clean Flagsmith/Postgres state (`AI_ENABLED=false`, `ROLLOUT_MODE=autopilot`, `AUTOPILOT_SHIP=auto`, `HOLD_MINUTES=0.35`, `BRAKE_INTERVAL_SECONDS=5`, `ACCELERATOR_INTERVAL_SECONDS=12`) using `HUMAN_TEST_TOKEN` for plan approvals/aborts: 5 bug classes × 5 runs × 2 (Preflight ON & OFF) = 50 bug runs + 20 healthy runs.
+  - Full report & ledger saved in [docs/benchmark.md](file:///C:/Users/massv/Desktop/NightWatch/docs/benchmark.md) and visual chart rendered to [docs/benchmark-chart.png](file:///C:/Users/massv/Desktop/NightWatch/docs/benchmark-chart.png).
+
+| Scenario | Mode | Caught | Caught By (Preflight / Live) | Median Detect | Worst Detect | Median Users Harmed | Max Users Harmed | Partial Rollback |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Guest crash** | Preflight ON | `5/5` | `5 pre / 0 live` | `17.8s` | `19.0s` | **`0`** | **`0`** | `0/5` |
+| Guest crash | Preflight OFF | `5/5` | `0 pre / 5 live` | `78.8s` | `81.3s` | `8` | `12` | `0/5` |
+| **Rare new error** | Preflight ON | `5/5` | `0 pre / 5 live` | `14.9s` | `19.1s` | `4` | `4` | `0/5` |
+| Rare new error | Preflight OFF | `5/5` | `0 pre / 5 live` | `16.3s` | `18.2s` | `4` | `4` | `0/5` |
+| **iOS-only bug** | Preflight ON | `3/5` | `0 pre / 3 live` | `21.7s` | `21.8s` | `13` | `24` | `1/5` |
+| iOS-only bug | Preflight OFF | `5/5` | `0 pre / 5 live` | `21.7s` | `27.2s` | `13` | `19` | `2/5` |
+| **Latency regression (`slow`)** | Preflight ON | `5/5` | `0 pre / 5 live` | `26.0s` | `26.6s` | `0` | `0` | `0/5` |
+| Latency regression (`slow`) | Preflight OFF | `5/5` | `0 pre / 5 live` | `23.4s` | `26.9s` | `0` | `0` | `0/5` |
+| **Conversion drop (`wrong-price`)** | Preflight ON | `1/5` | `0 pre / 1 live` | `21.2s` | `21.2s` | `0` | `0` | `0/5` |
+| Conversion drop (`wrong-price`) | Preflight OFF | `1/5` | `0 pre / 1 live` | `20.0s` | `20.0s` | `0` | `0` | `0/5` |
+| **Healthy (`normal`)** | Preflight ON | — | `0/20` false alarms | — | — | `0` | `0` | `0/20` |
+
+- **Key Takeaways & Honest Misses**:
+  - **Overall Catch Rate:** `40/50` (`80.0%`); **Healthy False Alarms:** `0/20` (`0.0%`); **Partial-Rollback Share:** `3/50` (`6.0%`) of bug runs (`3/10` / `30.0%` of `ios-only` runs).
+  - **Preflight vs Live:** Preflight blocked `5/5` `guest-crash` faults before Step 1 (`0` real users harmed vs `8` median / `12` max harmed without Preflight), while generic smoke flows passed `0/20` runtime/statistical faults (`rare-new-error`, `ios-only`, `slow`, `wrong-price`), leaving live detectors (`14/20`) responsible in production. Under fast `0.35m` (`21s`) holds, `wrong-price` missed `4/5` per mode and `ios-only` (Preflight ON) missed `2/5` runs.
+
+**PHASE 12D BENCHMARK: PASSED**
+
+---
+
+## Phase 12D Benchmark (Live 70-Run Matrix, AI_ENABLED=false)
+- **Harness & Outputs**: Added [scripts/benchmark.ts](file:///C:/Users/massv/Desktop/NightWatch/scripts/benchmark.ts) (`pnpm benchmark`), [docs/benchmark.md](file:///C:/Users/massv/Desktop/NightWatch/docs/benchmark.md), and [docs/benchmark-chart.png](file:///C:/Users/massv/Desktop/NightWatch/docs/benchmark-chart.png), run live from clean state in autopilot mode with `HUMAN_TEST_TOKEN`, `AI_ENABLED=false`, `HOLD_MINUTES=0.35`, `BRAKE_INTERVAL_SECONDS=5`, `ACCELERATOR_INTERVAL_SECONDS=12`.
+- **Headline Summary**: **40/50 (80.0%)** bug catch rate across 5 fault classes (honestly recording misses on 2 `ios-only` runs and 8 `wrong-price` runs under fast 21s hold acceleration), **0/20 (0.0%)** false alarms on healthy rollouts, and **3/50 (6.0%)** partial-rollback share overall (**3/10 (30.0%)** on `ios-only`).
+  - `Guest crash`: Preflight ON caught **5/5** before Step 1 (`17.8s` median / `19.0s` worst, **0 median / 0 max harmed**) vs Preflight OFF **5/5** via live brake (`78.8s` median / `81.3s` worst, **8 median / 12 max harmed**).
+  - `Rare new error`: **5/5** ON (`14.9s` / `19.1s`, `4` harmed) & **5/5** OFF (`16.3s` / `18.2s`, `4` harmed).
+  - `iOS-only bug`: **3/5** ON (`21.7s` / `21.8s`, `13` / `24` harmed, `1/5` partial rollback) & **5/5** OFF (`21.7s` / `27.2s`, `13` / `19` harmed, `2/5` partial rollback).
+  - `Latency regression (slow)`: **5/5** ON (`26.0s` / `26.6s`, `0` harmed) & **5/5** OFF (`23.4s` / `26.9s`, `0` harmed).
+  - `Conversion drop (wrong-price)`: **1/5** ON (`21.2s`, `0` harmed) & **1/5** OFF (`20.0s`, `0` harmed).
+  - `Healthy (normal)`: **0/20** false alarms (`20/20` shipped cleanly).
+
+**PHASE 12D BENCHMARK: PASSED**
+
+---
+
+## Phase 12D Live Benchmark Evidence (`scripts/benchmark.ts`, `docs/benchmark.md`, `docs/benchmark-chart.png`)
+- **Methodology**: Clean-state live Docker runs (`AI_ENABLED=false`, `ROLLOUT_MODE=autopilot`, `AUTOPILOT_SHIP=auto`, `HOLD_MINUTES=0.35`, `BRAKE_INTERVAL_SECONDS=5`, `ACCELERATOR_INTERVAL_SECONDS=12`) using `HUMAN_TEST_TOKEN` for plan approvals across **70 total runs**: 5 bug scenarios × 5 runs each × 2 (Preflight ON & Preflight OFF) + 20 healthy baseline runs.
+- **Results Table** (100% real measured numbers from [docs/benchmark.md](file:///C:/Users/massv/Desktop/NightWatch/docs/benchmark.md) & [docs/benchmark-chart.png](file:///C:/Users/massv/Desktop/NightWatch/docs/benchmark-chart.png)):
+
+| Scenario | Mode | Caught | Preflight / Live | Median Detect | Worst Detect | Median Harmed | Max Harmed | Partial Rollback |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Guest crash** | Preflight ON | `5/5` | `5 pre / 0 live` | `17.8s` | `19.0s` | **`0`** | **`0`** | `0/5` |
+| Guest crash | Preflight OFF | `5/5` | `0 pre / 5 live` | `78.8s` | `81.3s` | `8` | `12` | `0/5` |
+| **Rare new error** | Preflight ON | `5/5` | `0 pre / 5 live` | `14.9s` | `19.1s` | `4` | `4` | `0/5` |
+| Rare new error | Preflight OFF | `5/5` | `0 pre / 5 live` | `16.3s` | `18.2s` | `4` | `4` | `0/5` |
+| **iOS-only bug** | Preflight ON | `3/5` | `0 pre / 3 live` | `21.7s` | `21.8s` | `13` | `24` | `1/5` |
+| iOS-only bug | Preflight OFF | `5/5` | `0 pre / 5 live` | `21.7s` | `27.2s` | `13` | `19` | `2/5` |
+| **Latency regression (slow)** | Preflight ON | `5/5` | `0 pre / 5 live` | `26.0s` | `26.6s` | `0` | `0` | `0/5` |
+| Latency regression (slow) | Preflight OFF | `5/5` | `0 pre / 5 live` | `23.4s` | `26.9s` | `0` | `0` | `0/5` |
+| **Conversion drop (wrong-price)** | Preflight ON | `1/5` | `0 pre / 1 live` | `21.2s` | `21.2s` | `0` | `0` | `0/5` |
+| Conversion drop (wrong-price) | Preflight OFF | `1/5` | `0 pre / 1 live` | `20.0s` | `20.0s` | `0` | `0` | `0/5` |
+| **Healthy (normal)** | Preflight ON | `—` | `—` | `—` | `—` | `0` | `0` | False alarms: **`0/20`** |
+
+- **Honest Summary**: `40/50` (`80.0%`) total bug catch rate (`5/5` deterministic `guest-crash` caught pre-release with `0` real users harmed under Preflight ON; `0/20` healthy false alarms; `3/10` `ios-only` runs triggered partial rollback while shipping Web/Android, `5/10` full stopped, `2/10` missed at `0.35m` hold; `wrong-price` caught `2/10` with `0.35m` holds due to prior Step 1 healthy conversions diluting the Step 2 cumulative drop-off ratio).
+
+**PHASE 12D BENCHMARK: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.
