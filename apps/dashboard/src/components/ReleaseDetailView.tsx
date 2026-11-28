@@ -284,6 +284,27 @@ export function ReleaseDetailView({ id }: { id: string }) {
 
       <PreflightCard preflight={rollout.preflight} />
 
+      {rollout.aiRiskHints && rollout.aiRiskHints.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">What could break, for whom</CardTitle>
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+              AI draft, may be wrong
+            </span>
+          </CardHeader>
+          <CardContent className="space-y-1.5 text-sm text-zinc-700 dark:text-slate-300">
+            <ul className="list-disc pl-5 space-y-1">
+              {rollout.aiRiskHints.slice(0, 3).map((h, i) => (
+                <li key={i}>
+                  <strong>{h.forWhom}</strong>
+                  {h.trait && h.value ? ` (${h.trait}=${h.value})` : ""}: {h.whatCouldBreak}
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Main Element: Story Timeline */}
       <Card>
         <CardHeader>
@@ -326,10 +347,56 @@ export function ReleaseDetailView({ id }: { id: string }) {
         </CardContent>
       </Card>
 
-      {/* Error-Rate Chart, Evidence & Affected Users */}
+      {/* Error-Rate Chart, AI Incident Summary, Evidence & Affected Users */}
       <div className="space-y-6">
         <RolloutTelemetryChart timeseries={rollout.timeseries} />
+        {rollout.aiIncidentSummary && (
+          <Card className="border-amber-200 dark:border-amber-500/30">
+            <CardHeader>
+              <CardTitle className="text-base">Plain-English incident summary</CardTitle>
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                {rollout.aiIncidentSummary.label || "AI draft, may be wrong"}
+              </span>
+            </CardHeader>
+            <CardContent className="text-sm text-zinc-800 dark:text-slate-200 leading-relaxed">
+              {rollout.aiIncidentSummary.text}
+            </CardContent>
+          </Card>
+        )}
         <EvidenceCard evidence={rollout.evidence} />
+        {rollout.aiFixPr && (
+          <Card className="border-zinc-200 dark:border-slate-700">
+            <CardHeader>
+              <CardTitle className="text-base">Suggested minimal fix</CardTitle>
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                {rollout.aiFixPr.label || "AI draft, may be wrong"}
+              </span>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm text-zinc-700 dark:text-slate-300">
+              {rollout.aiFixPr.status === "draft_pr_opened" && rollout.aiFixPr.prUrl ? (
+                <p>
+                  <a
+                    href={rollout.aiFixPr.prUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold underline hover:text-zinc-950 dark:hover:text-white"
+                  >
+                    Draft PR #{rollout.aiFixPr.prNumber} ({rollout.aiFixPr.branch})
+                  </a>{" "}
+                  · {rollout.aiFixPr.explanation}
+                </p>
+              ) : (
+                <p>{rollout.aiFixPr.explanation}</p>
+              )}
+              <div className="text-xs text-zinc-500 dark:text-slate-400">
+                Target: <code>{rollout.aiFixPr.filePath}</code> ({rollout.aiFixPr.errorLocation}) ·{" "}
+                {rollout.aiFixPr.checksPassed ? "✅" : "⚠️"}{" "}
+                {rollout.aiFixPr.checkCommand || "verification"}:{" "}
+                {rollout.aiFixPr.checkOutput || "completed"} · Never auto-merged
+              </div>
+            </CardContent>
+          </Card>
+        )}
         <AffectedUsersCard rolloutId={rollout.id} />
       </div>
 

@@ -165,32 +165,52 @@ export function formatPreflightSummaryComment(result: PreflightResultState): str
 
 /**
  * Discover target cohorts from 7d non-synthetic SQL events, falling back to nightwatch.yml cohorts or defaults.
+ * Moves AI risk-hinted cohorts to the front so Preflight tests risky cohorts first.
  */
 export async function discoverPreflightCohorts(
   params: {
     envApiKey: string;
     traits?: string[];
     fallbackCohorts?: PreflightCohortSpec[];
+    priorityCohorts?: PreflightCohortSpec[];
     lookbackDays?: number;
   },
   deps: Pick<PreflightDeps, "discoverSqlCohorts"> = {}
 ): Promise<{ source: PreflightResultState["source"]; cohorts: PreflightCohortSpec[] }> {
   const traits = params.traits && params.traits.length > 0 ? params.traits : ["user_type", "platform"];
   const sqlDiscover = deps.discoverSqlCohorts ?? ((ek, tr, days) => discoverCohortsFromEvents(ek, tr, days));
+  let source: PreflightResultState["source"] = "default";
+  let cohorts: PreflightCohortSpec[] = getDefaultPreflightCohorts();
   try {
     const discovered = await sqlDiscover(params.envApiKey, traits, params.lookbackDays ?? 7);
     if (discovered.length > 0) {
-      return { source: "sql_7d", cohorts: discovered };
+      source = "sql_7d";
+      cohorts = discovered;
+    } else if (params.fallbackCohorts && params.fallbackCohorts.length > 0) {
+      source = "config_fallback";
+      cohorts = params.fallbackCohorts;
     }
   } catch {
-    // DB unreachable or empty -> fall back cleanly
+    if (params.fallbackCohorts && params.fallbackCohorts.length > 0) {
+      source = "config_fallback";
+      cohorts = params.fallbackCohorts;
+    }
   }
 
-  if (params.fallbackCohorts && params.fallbackCohorts.length > 0) {
-    return { source: "config_fallback", cohorts: params.fallbackCohorts };
+  if (params.priorityCohorts && params.priorityCohorts.length > 0) {
+    const seen = new Set<string>();
+    const ordered: PreflightCohortSpec[] = [];
+    for (const c of [...params.priorityCohorts, ...cohorts]) {
+      const k = `${c.trait}=${c.value}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        ordered.push(c);
+      }
+    }
+    cohorts = ordered;
   }
 
-  return { source: "default", cohorts: getDefaultPreflightCohorts() };
+  return { source, cohorts };
 }
 
 /**
@@ -250,6 +270,7 @@ export async function runPreflightChecks(
     featureId: number;
     mvOptionId: number;
     preflightConfig?: PreflightConfig;
+    priorityCohorts?: PreflightCohortSpec[];
     guardrailEvents?: string[];
     appBaseUrl?: string;
     sourceDir?: string;
@@ -284,6 +305,7 @@ export async function runPreflightChecks(
       envApiKey: params.envApiKey,
       traits,
       fallbackCohorts: cfg?.cohorts,
+      priorityCohorts: params.priorityCohorts,
     },
     deps
   );

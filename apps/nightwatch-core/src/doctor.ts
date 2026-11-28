@@ -14,6 +14,7 @@ import {
 import { maskWebhookUrl } from "./health.js";
 import { persistEnvUpdatesToRepoRoot } from "./setup.js";
 import { parseGithubRepo } from "./github.js";
+import { getAiStatusReport } from "@nightwatch/ai";
 
 export type DoctorStatus = "pass" | "warn" | "fail";
 
@@ -439,6 +440,30 @@ export async function runDoctorChecks(overrides: DoctorDeps = {}): Promise<Docto
   }
 
   const ok = checks.every((c) => c.status !== "fail");
+
+  // Optional Check 11: AI provider chain status & daily call counter (never blocks)
+  try {
+    const aiStatus = await getAiStatusReport(env, { checkReachable: false });
+    const configured = aiStatus.providers.filter((p) => p.configured);
+    const workingText =
+      configured.length > 0
+        ? configured.map((p) => `${p.label} (${p.models.join(",")})`).join(" -> ")
+        : "none configured";
+    checks.push({
+      id: "ai_providers",
+      label: "Optional AI layer",
+      status: aiStatus.enabled && configured.length > 0 ? "pass" : "warn",
+      detail: `${aiStatus.enabled ? "enabled" : "disabled"} · providers: ${workingText} · calls today: ${aiStatus.callsUsedToday} (max ${aiStatus.maxCallsPerRelease}/release)`,
+    });
+  } catch {
+    checks.push({
+      id: "ai_providers",
+      label: "Optional AI layer",
+      status: "warn",
+      detail: "status unavailable (optional)",
+    });
+  }
+
   if (!ok && resolvedWebhookUrl && (!overrides.env || overrides.reportPreflightHealth)) {
     const failedLabels = checks
       .filter((c) => c.status === "fail")

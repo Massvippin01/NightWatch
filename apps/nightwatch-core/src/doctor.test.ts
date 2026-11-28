@@ -39,11 +39,12 @@ function allPassDeps(): DoctorDeps {
 }
 
 describe("Nightwatch Doctor Checks", () => {
-  it("passes all 10 checks when everything is healthy and bot differs from owner", async () => {
+  it("passes all 10 core checks + optional AI status check when healthy and bot differs from owner", async () => {
     const summary = await runDoctorChecks(allPassDeps());
     expect(summary.ok).toBe(true);
-    expect(summary.checks).toHaveLength(10);
-    expect(summary.checks.every((c) => c.status === "pass")).toBe(true);
+    expect(summary.checks).toHaveLength(11);
+    expect(summary.checks.filter((c) => c.id !== "ai_providers").every((c) => c.status === "pass")).toBe(true);
+    expect(summary.checks.find((c) => c.id === "ai_providers")?.status).toBe("warn");
     expect(formatDoctorReport(summary)).toContain("DOCTOR PASSED");
   });
 
@@ -163,5 +164,11 @@ describe("Nightwatch Doctor Checks", () => {
     expect(preflightPosts).toHaveLength(1);
     expect(preflightPosts[0].status).toBe("unhealthy");
     expect(preflightPosts[0].reasonText).toContain("Preflight blocked:");
+
+    // 10. Optional AI status check shows providers & daily calls without blocking ok=true
+    const aiCheck = res.checks.find((c) => c.id === "ai_providers");
+    expect(aiCheck).toBeDefined();
+    expect(aiCheck?.status).toBe("warn");
+    expect(aiCheck?.detail).toContain("calls today:");
   });
 });

@@ -7,6 +7,7 @@ import { RolloutState } from "./state.js";
 export type GithubCommandName =
   | "approve"
   | "approve_plan"
+  | "approve_preflight_draft"
   | "partial_kill"
   | "kill"
   | "pause"
@@ -231,7 +232,9 @@ export function formatDecisionComment(
     minRatio?: number;
     killConfidencePct?: number;
     riskSummary?: string;
+    aiRiskHints?: Array<{ whatCouldBreak: string; forWhom: string; trait?: string; value?: string }>;
     releaseWindowNote?: string;
+    draftSummary?: string;
   } = {}
 ): string {
   if (kind === "approve_plan") {
@@ -247,6 +250,13 @@ export function formatDecisionComment(
     const targetLines = opts.targetingSummary ? [`- **Targeting:** ${opts.targetingSummary}`] : [];
     const policyLines: string[] = [];
     if (opts.riskSummary) policyLines.push(`- **PR risk check:** ${opts.riskSummary}`);
+    if (opts.aiRiskHints && opts.aiRiskHints.length > 0) {
+      policyLines.push("- **AI risk hints (_AI draft, may be wrong_ — tested first in preflight):**");
+      for (const h of opts.aiRiskHints.slice(0, 3)) {
+        const cohortTag = h.trait && h.value ? ` (\`${h.trait}=${h.value}\`)` : "";
+        policyLines.push(`  - **${h.forWhom}**${cohortTag}: ${h.whatCouldBreak}`);
+      }
+    }
     if (opts.releaseWindowNote) policyLines.push(`- **Release window:** ${opts.releaseWindowNote}`);
     return [
       "### 🤖 Autopilot Rollout Plan — One Approval Starts Full Guarded Rollout",
@@ -291,14 +301,24 @@ export function formatDecisionComment(
       "Reply `/resume` to continue at the current step · or `/kill` to stop new version",
     ].join("\n");
   }
+  const formatHintsBlock = (
+    hints?: Array<{ whatCouldBreak: string; forWhom: string; trait?: string; value?: string }>
+  ) => {
+    if (!hints || hints.length === 0) return "";
+    const items = hints.slice(0, 3).map((h) => {
+      const cohortTag = h.trait && h.value ? ` (\`${h.trait}=${h.value}\`)` : "";
+      return `\n  - **${h.forWhom}**${cohortTag}: ${h.whatCouldBreak}`;
+    });
+    return `\n- **AI risk hints (_AI draft, may be wrong_ — tested first in preflight):**${items.join("")}`;
+  };
   if (opts.stageLabel) {
     const riskExtra = opts.riskSummary ? `\n- **PR risk check:** ${opts.riskSummary}` : "";
-    return `Ready for stage: **${opts.stageLabel}**. 👍 to approve.${riskExtra}`;
+    return `Ready for stage: **${opts.stageLabel}**. 👍 to approve.${riskExtra}${formatHintsBlock(opts.aiRiskHints)}`;
   }
   const stepNum = opts.stepNumber ?? 1;
   const share = opts.treatmentShare ?? 5;
   const riskExtra = opts.riskSummary ? `\n- **PR risk check:** ${opts.riskSummary}` : "";
-  return `Ready to start at step ${stepNum} (${share}% of users see the new version). 👍 to approve.${riskExtra}`;
+  return `Ready to start at step ${stepNum} (${share}% of users see the new version). 👍 to approve.${riskExtra}${formatHintsBlock(opts.aiRiskHints)}`;
 }
 
 export class GithubRolloutClient {
@@ -479,6 +499,7 @@ export class GithubRolloutClient {
   async pollPendingActions(options: {
     issueNumber: number;
     decisionCommentId?: number;
+    preflightDraftCommentId?: number;
     pendingDecision?: RolloutState["pendingDecision"];
     since?: string;
     processedCommentIds: number[];
@@ -511,6 +532,30 @@ export class GithubRolloutClient {
       });
     }
 
+    if (
+      options.preflightDraftCommentId &&
+      options.preflightDraftCommentId !== options.decisionCommentId
+    ) {
+      const draftReactions = await this.octokit.rest.reactions.listForIssueComment({
+        owner: this.owner,
+        repo: this.repo,
+        comment_id: options.preflightDraftCommentId,
+        per_page: 100,
+      });
+      for (const r of draftReactions.data) {
+        if (seenReactions.has(r.id) || r.content !== "+1") continue;
+        actions.push({
+          source: "reaction",
+          actionId: r.id,
+          username: r.user?.login || "",
+          userType: r.user?.type || "User",
+          command: "approve_preflight_draft",
+          rawText: r.content,
+          createdAt: r.created_at,
+        });
+      }
+    }
+
     if (options.decisionCommentId) {
       const reactionsRes = await this.octokit.rest.reactions.listForIssueComment({
         owner: this.owner,
@@ -523,7 +568,9 @@ export class GithubRolloutClient {
         if (seenReactions.has(r.id)) continue;
         let mapped: GithubCommandName | null = null;
         if (r.content === "+1") {
-          if (options.pendingDecision === "approve_plan") {
+          if (options.pendingDecision === "approve_preflight_draft") {
+            mapped = "approve_preflight_draft";
+          } else if (options.pendingDecision === "approve_plan") {
             mapped = "approve_plan";
           } else if (options.pendingDecision === "partial_kill_proposed") {
             mapped = "partial_kill";
@@ -626,7 +673,7 @@ export class GithubRolloutClient {
     number: number;
     url: string;
     title: string;
-    files: Array<{ filename: string; additions: number; deletions: number }>;
+    files: Array<{ filename: string; additions: number; deletions: number; patch?: string }>;
   }> {
     const [prRes, filesRes] = await Promise.all([
       this.octokit.rest.pulls.get({
@@ -650,8 +697,22 @@ export class GithubRolloutClient {
         filename: f.filename,
         additions: f.additions ?? 0,
         deletions: f.deletions ?? 0,
+        ...(typeof f.patch === "string" ? { patch: f.patch } : {}),
       })),
     };
+  }
+
+  async getLatestMergedPrNumber(): Promise<number | null> {
+    const res = await this.octokit.rest.pulls.list({
+      owner: this.owner,
+      repo: this.repo,
+      state: "closed",
+      sort: "updated",
+      direction: "desc",
+      per_page: 10,
+    });
+    const merged = (res.data || []).find((pr) => Boolean(pr.merged_at));
+    return merged ? merged.number : null;
   }
 
   async getPullRequestStatus(prNumber: number): Promise<{
@@ -821,6 +882,88 @@ export class GithubRolloutClient {
       owner: this.owner,
       repo: this.repo,
       title: `chore: clean up shipped flag '${params.flagName}'`,
+      head: params.branchName,
+      base: params.defaultBranch,
+      body,
+      draft: true,
+    });
+
+    return {
+      number: prRes.data.number,
+      url: prRes.data.html_url,
+      branch: params.branchName,
+    };
+  }
+
+  async createAiFixDraftPr(params: {
+    flagName: string;
+    branchName: string;
+    defaultBranch: string;
+    baseCommitSha: string;
+    filePath: string;
+    patchedContent: string;
+    explanation: string;
+    errorLocation: string;
+    checkCommand: string;
+    checkOutput: string;
+    issueUrl?: string;
+    label: string;
+  }): Promise<{ number: number; url: string; branch: string }> {
+    await this.octokit.rest.git.createRef({
+      owner: this.owner,
+      repo: this.repo,
+      ref: `refs/heads/${params.branchName}`,
+      sha: params.baseCommitSha,
+    });
+
+    const baseCommit = await this.octokit.rest.git.getCommit({
+      owner: this.owner,
+      repo: this.repo,
+      commit_sha: params.baseCommitSha,
+    });
+    const blob = await this.octokit.rest.git.createBlob({
+      owner: this.owner,
+      repo: this.repo,
+      content: params.patchedContent,
+      encoding: "utf-8",
+    });
+    const newTree = await this.octokit.rest.git.createTree({
+      owner: this.owner,
+      repo: this.repo,
+      base_tree: baseCommit.data.tree.sha,
+      tree: [{ path: params.filePath, mode: "100644", type: "blob", sha: blob.data.sha }],
+    });
+    const newCommit = await this.octokit.rest.git.createCommit({
+      owner: this.owner,
+      repo: this.repo,
+      message: `fix(nightwatch): minimal patch for ${params.flagName} (${params.errorLocation})`,
+      tree: newTree.data.sha,
+      parents: [params.baseCommitSha],
+    });
+    await this.octokit.rest.git.updateRef({
+      owner: this.owner,
+      repo: this.repo,
+      ref: `heads/${params.branchName}`,
+      sha: newCommit.data.sha,
+    });
+
+    const body = [
+      `## 🩺 Nightwatch Proposed Minimal Fix (${params.label})`,
+      "",
+      `- **Trigger:** \`${params.flagName}\`${params.issueUrl ? ` (${params.issueUrl})` : ""}`,
+      `- **Evidence Location:** \`${params.errorLocation}\` (\`${params.filePath}\`)`,
+      `- **Diagnosis:** ${params.explanation}`,
+      `- **Checks Run:** ✅ \`${params.checkCommand}\` — ${params.checkOutput}`,
+      "",
+      "**Safety Notice:** This is a **Draft PR** on an isolated branch. Nightwatch **never auto-merges** and **never pushes to `main`**.",
+      "",
+      "<sub>🌙 Nightwatch · AI-assisted fix proposal</sub>",
+    ].join("\n");
+
+    const prRes = await this.octokit.rest.pulls.create({
+      owner: this.owner,
+      repo: this.repo,
+      title: `fix(ai-draft): minimal patch for ${params.flagName} at ${params.errorLocation}`,
       head: params.branchName,
       base: params.defaultBranch,
       body,

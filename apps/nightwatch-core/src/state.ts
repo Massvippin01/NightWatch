@@ -84,6 +84,54 @@ export interface PreflightCohortVerdict {
   variantObserved?: string;
 }
 
+export interface PreflightDraftFlowRecord {
+  name: string;
+  method: string;
+  path: string;
+  body?: string;
+  expectStatus?: number;
+  cohort?: { trait: string; value: string };
+}
+
+export interface PreflightDraftState {
+  status: "pending_approval" | "approved";
+  draftPath: string;
+  commentId?: number;
+  label: string;
+  model?: string | null;
+  generatedAt: string;
+  approvedAt?: string;
+  approvedBy?: string;
+  flows: PreflightDraftFlowRecord[];
+  droppedFlows: Array<{ name: string; method: string; path: string; reason: string }>;
+}
+
+export interface AiFixPrState {
+  status: "draft_pr_opened" | "posted_as_text" | "skipped";
+  label: string;
+  model?: string | null;
+  filePath: string;
+  errorLocation: string;
+  explanation: string;
+  diffSummary: string;
+  checkCommand?: string;
+  checksPassed: boolean;
+  checkOutput?: string;
+  prNumber?: number;
+  prUrl?: string;
+  branch?: string;
+  commentId?: number;
+  createdAt: string;
+}
+
+export interface AiIncidentSummaryState {
+  text: string;
+  label: string;
+  model?: string | null;
+  cached?: boolean;
+  generatedAt: string;
+}
+
 export interface PreflightResultState {
   status: "passed" | "blocked";
   ranAt: string;
@@ -127,6 +175,10 @@ export interface RolloutState {
   cleanupPr?: CleanupPrState;
   preflightConfig?: PreflightConfig;
   preflight?: PreflightResultState;
+  preflightDraft?: PreflightDraftState;
+  aiRiskHints?: Array<{ whatCouldBreak: string; forWhom: string; trait?: string; value?: string }>;
+  aiFixPr?: AiFixPrState;
+  aiIncidentSummary?: AiIncidentSummaryState;
   syntheticIdentityIds?: Array<{ identifier: string; identityId: number }>;
   status: "waiting" | "running" | "paused" | "killed" | "blocked" | "completed";
   currentStep: number;
@@ -168,6 +220,7 @@ export interface RolloutState {
   pendingDecision?:
   | "approve_step"
   | "approve_plan"
+  | "approve_preflight_draft"
   | "kill_proposed"
   | "partial_kill_proposed"
   | "ship"

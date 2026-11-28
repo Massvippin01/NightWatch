@@ -96,6 +96,8 @@ services:
       context: .
       dockerfile: apps/nightwatch-core/Dockerfile
     restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     expose:
       - "4000"
     volumes:
@@ -123,6 +125,20 @@ services:
       - DEMO_SHOP_URL=${DEMO_SHOP_URL:-http://demo-shop:3000}
       - APP_BASE_URL=${APP_BASE_URL:-http://demo-shop:3000}
       - PREFLIGHT_ENABLED=${PREFLIGHT_ENABLED:-false}
+      - AI_ENABLED=${AI_ENABLED:-false}
+      - AI_CACHE_ONLY=${AI_CACHE_ONLY:-false}
+      - AI_DATA_DIR=/data
+      - AI_GEMINI_KEY=${AI_GEMINI_KEY:-${GEMINI_API_KEY:-}}
+      - AI_GROQ_KEY=${AI_GROQ_KEY:-}
+      - AI_OPENROUTER_KEY=${AI_OPENROUTER_KEY:-}
+      - AI_OLLAMA_URL=${AI_OLLAMA_URL:-}
+      - AI_MODEL_STRONG=${AI_MODEL_STRONG:-}
+      - AI_MODEL_STRONG_FALLBACKS=${AI_MODEL_STRONG_FALLBACKS:-}
+      - AI_MODEL_FAST=${AI_MODEL_FAST:-}
+      - AI_MODEL_FAST_FALLBACKS=${AI_MODEL_FAST_FALLBACKS:-}
+      - AI_GROQ_MODEL=${AI_GROQ_MODEL:-}
+      - AI_OPENROUTER_MODEL=${AI_OPENROUTER_MODEL:-}
+      - AI_OLLAMA_MODEL=${AI_OLLAMA_MODEL:-}
       - NIGHTWATCH_PORT=4000
       - NIGHTWATCH_ALLOW_DOCKER_PROXY=true
       - STATE_FILE_PATH=/data/state.json

@@ -1,5 +1,5 @@
 import type { NightwatchConfig, RolloutStageConfig } from "./config.js";
-import { draftRiskHintText } from "@nightwatch/ai";
+import { AI_DRAFT_LABEL, AiRiskHintItem, draftPrRiskHints, draftRiskHintText } from "@nightwatch/ai";
 
 export interface BlockedWindowRule {
   start: string;
@@ -33,6 +33,7 @@ export interface PrDiffFile {
   filename: string;
   additions: number;
   deletions: number;
+  patch?: string;
 }
 
 export interface PrRiskAssessment {
@@ -48,6 +49,8 @@ export interface PrRiskAssessment {
   sensitiveFiles: string[];
   testsTouched: boolean;
   aiHint?: string;
+  aiRiskHints?: AiRiskHintItem[];
+  aiLabel?: string;
 }
 
 const WEEKDAY_MAP: Record<string, number> = {
@@ -427,9 +430,25 @@ export async function assessAndApplyPrRisk(
   const diff = await githubClient.getPullRequestDiffFiles(prNumber);
   const rawRisk = evaluatePrRisk(diff, cfg.riskPolicy);
   const applied = applyHighRiskPolicyToConfig(cfg, rawRisk, cfg.riskPolicy);
-  const aiHint = await draftRiskHintText(applied.risk).catch(() => null);
+  const releaseId = `risk:${cfg.flag}:${prNumber}`;
+  const hintsRes = await draftPrRiskHints(
+    {
+      featureName: cfg.flag,
+      prTitle: diff.title,
+      files: diff.files,
+      releaseId,
+    },
+    undefined
+  ).catch(() => null);
+  const aiHint = hintsRes?.hints?.length
+    ? undefined
+    : await draftRiskHintText(applied.risk).catch(() => null);
   return {
     config: applied.config,
-    risk: aiHint ? { ...applied.risk, aiHint } : applied.risk,
+    risk: {
+      ...applied.risk,
+      ...(aiHint ? { aiHint } : {}),
+      ...(hintsRes?.hints?.length ? { aiRiskHints: hintsRes.hints, aiLabel: hintsRes.label || AI_DRAFT_LABEL } : {}),
+    },
   };
 }

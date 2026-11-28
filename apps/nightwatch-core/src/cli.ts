@@ -48,6 +48,10 @@ import {
   formatPreflightSummaryComment,
   sweepOrphanedSyntheticIdentities,
 } from "./preflight.js";
+import {
+  formatPreflightDraftApprovalComment,
+  runPreflightDraftWorkflow,
+} from "./ai_assist.js";
 import { applyWizardConfigToEnv } from "./wizard.js";
 import { buildAudiencePlanDecisionFields, provisionInitialTargeting } from "./targeting.js";
 import { assessAndApplyPrRisk, formatRiskSummaryLine } from "./policy.js";
@@ -183,6 +187,7 @@ async function cmdStart(
     ...(cfg.releaseWindows ? { releaseWindows: cfg.releaseWindows } : {}),
     ...(cfg.preflight ? { preflightConfig: cfg.preflight } : {}),
     ...(riskAssessment ? { riskAssessment } : {}),
+    ...(riskAssessment?.aiRiskHints?.length ? { aiRiskHints: riskAssessment.aiRiskHints } : {}),
     flagsmithCleanup: initialCleanup,
     status: "waiting",
     currentStep: 0,
@@ -257,6 +262,7 @@ async function cmdStart(
               stagePlanSummary: planFields.stagePlanSummary,
               targetingSummary: planFields.targetingSummary,
               riskSummary,
+              aiRiskHints: riskAssessment?.aiRiskHints,
               releaseWindowNote,
             })
           )
@@ -267,6 +273,7 @@ async function cmdStart(
               treatmentShare: step1.expectedTreatmentShare,
               stageLabel: cfg.stages?.[0] ? planFields.firstStageLabel : undefined,
               riskSummary,
+              aiRiskHints: riskAssessment?.aiRiskHints,
             })
           );
     state.decisionCommentId = decId;
@@ -563,12 +570,14 @@ async function main() {
       break;
     }
     case "preflight": {
+      const subCmd = args[1];
       const configArg = parseFlagArg(args, "--config");
       const cfg = loadNightwatchConfig({
         ...(configArg !== undefined ? { configPath: configArg } : {}),
       });
       const featureName =
-        parseFlagArg(args, "--flag") ?? (args[1] && !args[1].startsWith("--") ? args[1] : cfg.flag);
+        parseFlagArg(args, "--flag") ??
+        (args[1] && args[1] !== "draft" && !args[1].startsWith("--") ? args[1] : cfg.flag);
       const { envApiKey, projectId } = getEnvConfig();
       const provisioned = await provisionFlagsmithForRollout({
         envApiKey,
@@ -577,6 +586,69 @@ async function main() {
         hypothesis: `Preflight verification for ${featureName}`,
         cfg,
       });
+
+      if (subCmd === "draft") {
+        const gh = createGithubClientFromEnv();
+        const state = loadState();
+        const prArg = parseFlagArg(args, "--pr");
+        const prNum = prArg
+          ? parseInt(prArg, 10)
+          : state?.riskAssessment?.prNumber ?? (gh ? await gh.getLatestMergedPrNumber().catch(() => null) : null);
+
+        let prDiffSummary: string | undefined;
+        if (prNum && gh) {
+          const diff = await gh.getPullRequestDiffFiles(prNum).catch(() => null);
+          if (diff) {
+            prDiffSummary = diff.files
+              .map((f) => `${f.filename} (+${f.additions}/-${f.deletions})\n${f.patch || ""}`)
+              .join("\n");
+          }
+        }
+
+        const outPath = parseFlagArg(args, "--output") ?? (fs.existsSync("/data") ? "/data/nightwatch.preflight.draft.yml" : path.resolve(process.cwd(), "nightwatch.preflight.draft.yml"));
+        const appBaseUrl =
+          parseFlagArg(args, "--dry-run-url") ||
+          cfg.preflight?.appBaseUrl ||
+          process.env.APP_BASE_URL?.trim() ||
+          process.env.DEMO_SHOP_URL?.trim() ||
+          "http://localhost:3000";
+
+        const draft = await runPreflightDraftWorkflow({
+          featureName,
+          envApiKey,
+          featureId: provisioned.featureId,
+          mvOptionId: provisioned.mvOptionId,
+          appBaseUrl,
+          cohorts: cfg.preflight?.cohorts,
+          prDiffSummary,
+          outputPath: outPath,
+          releaseId: state ? `rollout:${state.featureName}:${state.experimentId}` : undefined,
+        });
+
+        if (!draft) {
+          console.log("[nightwatch] Preflight flow drafting skipped (AI disabled/unconfigured or returned no flows).");
+          break;
+        }
+
+        const issueNumArg = parseFlagArg(args, "--issue");
+        const issueNum = issueNumArg ? parseInt(issueNumArg, 10) : state?.issueNumber;
+        if (gh && issueNum && !args.includes("--no-comment")) {
+          const commentId = await gh.postComment(issueNum, formatPreflightDraftApprovalComment(draft));
+          draft.commentId = commentId;
+        }
+        if (state) {
+          updateState({ preflightDraft: draft });
+        }
+
+        if (args.includes("--json")) {
+          console.log(JSON.stringify(draft, null, 2));
+        } else {
+          console.log(formatPreflightDraftApprovalComment(draft));
+        }
+        break;
+      }
+
+      const state = loadState();
       const result = await runPreflightChecks({
         envApiKey,
         featureName,
@@ -585,6 +657,9 @@ async function main() {
         preflightConfig: cfg.preflight,
         guardrailEvents: cfg.guardrailEvents,
       });
+      if (state) {
+        updateState({ preflight: result });
+      }
       if (args.includes("--json")) {
         console.log(JSON.stringify(result, null, 2));
       } else {

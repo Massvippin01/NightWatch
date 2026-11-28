@@ -115,6 +115,38 @@ export interface PlainCleanupPr {
   archived?: boolean;
 }
 
+export interface PlainAiRiskHint {
+  whatCouldBreak: string;
+  forWhom: string;
+  trait?: string;
+  value?: string;
+}
+
+export interface PlainAiFixPr {
+  status: "draft_pr_opened" | "posted_as_text" | "skipped";
+  label: string;
+  model?: string | null;
+  filePath: string;
+  errorLocation: string;
+  explanation: string;
+  diffSummary: string;
+  checkCommand?: string;
+  checksPassed: boolean;
+  checkOutput?: string;
+  prNumber?: number;
+  prUrl?: string;
+  branch?: string;
+  createdAt: string;
+}
+
+export interface PlainAiIncidentSummary {
+  text: string;
+  label: string;
+  model?: string | null;
+  cached?: boolean;
+  generatedAt: string;
+}
+
 export interface PlainPreflightCohortVerdict {
   trait: string;
   value: string;
@@ -162,6 +194,9 @@ export interface PlainRolloutDetail extends PlainRolloutSummary {
   releaseWindowStatus?: { allowed: boolean; timezone: string; reason?: string; nextOpenSummary?: string };
   cleanupPr?: PlainCleanupPr;
   preflight?: PlainPreflightResult;
+  aiRiskHints?: PlainAiRiskHint[];
+  aiFixPr?: PlainAiFixPr;
+  aiIncidentSummary?: PlainAiIncidentSummary;
   gateChecklist?: {
     minExposed: boolean;
     minErrors: boolean;
@@ -431,6 +466,16 @@ export function buildStoryTimeline(rollout: PlainRolloutDetail): StoryStep[] {
         id: `${i}-preflight-pass`,
         time,
         sentence: ev.details || `Preflight checks passed across all cohorts — 0 real users affected`,
+        tone: "green",
+      });
+      continue;
+    }
+
+    if (act === "approve_preflight_draft") {
+      steps.push({
+        id: `${i}-approve-preflight-draft`,
+        time,
+        sentence: `Approved AI-drafted Preflight flows (@${ev.actor})`,
         tone: "green",
       });
       continue;

@@ -198,6 +198,7 @@ export async function initializeRolloutForIssue(
     ...(cfg.releaseWindows ? { releaseWindows: cfg.releaseWindows } : {}),
     ...(cfg.preflight ? { preflightConfig: cfg.preflight } : {}),
     ...(riskAssessment ? { riskAssessment } : {}),
+    ...(riskAssessment?.aiRiskHints?.length ? { aiRiskHints: riskAssessment.aiRiskHints } : {}),
     flagsmithCleanup: initialCleanup,
     status: "waiting",
     currentStep: 0,
@@ -283,6 +284,7 @@ export async function initializeRolloutForIssue(
             stagePlanSummary: planFields.stagePlanSummary,
             targetingSummary: planFields.targetingSummary,
             riskSummary,
+            aiRiskHints: riskAssessment?.aiRiskHints,
             releaseWindowNote,
           })
         )
@@ -293,6 +295,7 @@ export async function initializeRolloutForIssue(
             treatmentShare: step1.expectedTreatmentShare,
             stageLabel: cfg.stages?.[0] ? planFields.firstStageLabel : undefined,
             riskSummary,
+            aiRiskHints: riskAssessment?.aiRiskHints,
           })
         );
 

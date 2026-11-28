@@ -1,5 +1,6 @@
 import { execSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as path from "node:path";
 
 /**
@@ -26,7 +27,8 @@ type ScenarioName =
   | "policy-window"
   | "policy-risk-and-ship"
   | "preflight-block"
-  | "preflight-pass";
+  | "preflight-pass"
+  | "phase-12b-ai";
 
 const ALL_SCENARIOS: ScenarioName[] = [
   "guarded-normal",
@@ -47,6 +49,7 @@ const ALL_SCENARIOS: ScenarioName[] = [
   "policy-risk-and-ship",
   "preflight-block",
   "preflight-pass",
+  "phase-12b-ai",
 ];
 
 const HOLD_MINUTES = "0.5";
@@ -348,11 +351,24 @@ async function freshResetAndStart(opts: {
   plantedBug?: boolean;
   yamlContent?: string;
   prNumber?: number;
+  aiEnv?: { ollamaUrl: string; model: string; mockServerSource?: string };
 }) {
   setEnvKeys({
     OUTAGE_MODE: "false",
     PLANTED_BUG: opts.plantedBug ? "true" : "false",
     PREFLIGHT_ENABLED: "false",
+    AI_ENABLED: opts.aiEnv ? "true" : "false",
+    AI_CACHE_ONLY: "false",
+    ...(opts.aiEnv
+      ? {
+          AI_GEMINI_KEY: "",
+          GEMINI_API_KEY: "",
+          AI_GROQ_KEY: "",
+          AI_OPENROUTER_KEY: "",
+          AI_OLLAMA_URL: opts.aiEnv.ollamaUrl,
+          AI_OLLAMA_MODEL: opts.aiEnv.model,
+        }
+      : {}),
     DEMO_SHOP_URL: opts.pythonApp ? "http://python-app:5001" : "http://demo-shop:3000",
     HOLD_MINUTES,
     BRAKE_INTERVAL_SECONDS,
@@ -366,7 +382,12 @@ async function freshResetAndStart(opts: {
   const dataDir = path.dirname(STATE_PATH);
   fs.mkdirSync(dataDir, { recursive: true });
   const containerYamlPath = path.join(dataDir, "e2e-nightwatch.yml");
-  if (fs.existsSync(containerYamlPath)) fs.rmSync(containerYamlPath, { force: true });
+  for (const stale of ["e2e-nightwatch.yml", "ai-quota.json", "nightwatch.preflight.draft.yml", "mock-ai-server.mjs"]) {
+    const p = path.join(dataDir, stale);
+    if (fs.existsSync(p)) fs.rmSync(p, { force: true });
+  }
+  const cacheDir = path.join(dataDir, "ai-cache");
+  if (fs.existsSync(cacheDir)) fs.rmSync(cacheDir, { recursive: true, force: true });
   const rootState = path.resolve(process.cwd(), ".nightwatch-state.json");
   if (fs.existsSync(rootState)) fs.rmSync(rootState, { force: true });
 
@@ -379,8 +400,13 @@ async function freshResetAndStart(opts: {
     runCmd("docker compose up -d --force-recreate demo-shop nightwatch-core dashboard");
   }
 
-  // Wait briefly for API server inside nightwatch-core, then start rollout inside nightwatch-core container (/data/state.json)
+  // Wait briefly for API server inside nightwatch-core, then start mock AI server inside container if requested
   await new Promise((r) => setTimeout(r, opts.pythonApp ? 4500 : 3000));
+  if (opts.aiEnv?.mockServerSource) {
+    fs.writeFileSync(path.join(dataDir, "mock-ai-server.mjs"), opts.aiEnv.mockServerSource, "utf8");
+    execSync("docker compose exec -d nightwatch-core node /data/mock-ai-server.mjs", { stdio: "inherit" });
+    await new Promise((r) => setTimeout(r, 800));
+  }
   let configArg = "";
   if (opts.yamlContent) {
     fs.writeFileSync(containerYamlPath, opts.yamlContent, "utf8");
@@ -472,7 +498,8 @@ async function runScenario(
       scenario === "policy-window" ||
       scenario === "policy-risk-and-ship" ||
       scenario === "preflight-block" ||
-      scenario === "preflight-pass"
+      scenario === "preflight-pass" ||
+      scenario === "phase-12b-ai"
       ? "autopilot"
       : "guarded";
   const ship =
@@ -480,12 +507,15 @@ async function runScenario(
     scenario === "staged-normal" ||
     scenario === "partial-rollback" ||
     scenario === "preflight-block" ||
-    scenario === "preflight-pass"
+    scenario === "preflight-pass" ||
+    scenario === "phase-12b-ai"
       ? "auto"
       : "ask";
 
   let yamlContent: string | undefined;
   let mergedPrNumber: number | undefined;
+  let mockAiServer: http.Server | null = null;
+  let aiEnv: { ollamaUrl: string; model: string } | undefined;
   if (scenario === "policy-window") {
     const pad = (n: number) => String(n).padStart(2, "0");
     const now = new Date();
@@ -674,6 +704,152 @@ async function runScenario(
       "      path: /api/checkout",
       "      body: '{\"userId\":\"{{userId}}\",\"variant\":\"{{variant}}\",\"userType\":\"{{user_type}}\",\"platform\":\"{{platform}}\",\"country\":\"{{country}}\"}'",
     ].join("\n");
+  } else if (scenario === "phase-12b-ai") {
+    // 1. Run local OpenAI-compatible mock server inside nightwatch-core container (avoids Windows host firewall blocking Docker VM)
+    const mockServerSource = `
+import http from "node:http";
+const srv = http.createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    const bodyRaw = Buffer.concat(chunks).toString("utf8");
+    let content = "{}";
+    if (bodyRaw.includes("what could break")) {
+      content = JSON.stringify({
+        hints: [
+          {
+            whatCouldBreak: "Missing null check on discountConfig crashes guest checkouts",
+            forWhom: "guest users",
+            trait: "user_type",
+            value: "guest"
+          }
+        ]
+      });
+    } else if (bodyRaw.includes("preflight smoke flows")) {
+      content = JSON.stringify({
+        flows: [
+          { name: "View checkout", method: "GET", path: "/checkout", cohort: { trait: "user_type", value: "guest" } },
+          { name: "Broken control check", method: "POST", path: "/api/nonexistent-control", cohort: { trait: "user_type", value: "guest" } },
+          {
+            name: "Submit checkout",
+            method: "POST",
+            path: "/api/checkout",
+            body: "{\\"userId\\":\\"{{userId}}\\",\\"variant\\":\\"{{variant}}\\",\\"userType\\":\\"{{user_type}}\\",\\"platform\\":\\"{{platform}}\\",\\"country\\":\\"{{country}}\\"}",
+            cohort: { trait: "user_type", value: "guest" }
+          }
+        ]
+      });
+    } else if (bodyRaw.includes("EXACTLY 3 clear plain-English sentences")) {
+      content = "Guest checkouts crashed at app/api/checkout/route.ts:149 when discountConfig was undefined. Logged-in, web, and iOS users were unaffected during synthetic preflight testing. Nightwatch blocked the release before Step 1 so zero real customers saw errors.";
+    } else if (bodyRaw.includes("smallest possible")) {
+      content = JSON.stringify({
+        targetText: [
+          '    const bugActive = userId.includes("-bug-") || (process.env.PLANTED_BUG === "true" && isGuest);',
+          '    const discountConfig: { discount_code: string } | undefined = bugActive',
+          '      ? undefined',
+          '      : { discount_code: "LOYALTY10" };',
+          '',
+          '    try {',
+          '      // PLANTED BUG (demo): missing null check on discountConfig for guest users',
+          '      const code = (discountConfig as any).discount_code;'
+        ].join("\\n"),
+        replacementText: [
+          '    const bugActive = userId.includes("-bug-") || (process.env.PLANTED_BUG === "true" && isGuest);',
+          '    const discountConfig: { discount_code?: string } | undefined = bugActive',
+          '      ? undefined',
+          '      : { discount_code: "LOYALTY10" };',
+          '',
+          '    try {',
+          '      const code = discountConfig?.discount_code ?? null;'
+        ].join("\\n"),
+        explanation: "Guard discountConfig with optional chaining so guest checkouts never throw TypeError."
+      });
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+  });
+});
+srv.listen(11434, "127.0.0.1");
+`;
+    aiEnv = {
+      ollamaUrl: "http://127.0.0.1:11434",
+      model: "nightwatch-e2e-mock",
+      mockServerSource,
+    };
+
+    // 2. Merge a real checkout route PR in GITHUB_REPO so PR hints, preflight draft, and AI fix PR operate on live repo code
+    const envMap = readEnvMap(fs.readFileSync(ENV_PATH, "utf8"));
+    const repoSlug = envMap.GITHUB_REPO;
+    const ghHdr = {
+      Authorization: `Bearer ${envMap.HUMAN_TEST_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
+      "User-Agent": "NW-E2E",
+    };
+    const repoMeta: any = await fetch(`https://api.github.com/repos/${repoSlug}`, { headers: ghHdr }).then((r) => r.json());
+    const defBranch = repoMeta.default_branch || "main";
+    const refMeta: any = await fetch(`https://api.github.com/repos/${repoSlug}/git/ref/heads/${defBranch}`, { headers: ghHdr }).then((r) => r.json());
+    const baseSha = refMeta.object.sha;
+    const runTag = Date.now();
+    const branchName = `e2e-ai-route-${runTag}`;
+    await fetch(`https://api.github.com/repos/${repoSlug}/git/refs`, {
+      method: "POST",
+      headers: ghHdr,
+      body: JSON.stringify({ ref: `refs/heads/${branchName}`, sha: baseSha }),
+    });
+    const routeSource =
+      fs.readFileSync(
+        path.resolve(process.cwd(), "apps/demo-shop/src/app/api/checkout/route.ts"),
+        "utf8"
+      ) + `\n// e2e-revision: ${runTag}\n`;
+    const existingRes = await fetch(`https://api.github.com/repos/${repoSlug}/contents/src/app/api/checkout/route.ts?ref=${branchName}`, { headers: ghHdr });
+    const existingJson: any = existingRes.ok ? await existingRes.json() : null;
+    await fetch(`https://api.github.com/repos/${repoSlug}/contents/src/app/api/checkout/route.ts`, {
+      method: "PUT",
+      headers: ghHdr,
+      body: JSON.stringify({
+        message: "feat(checkout): update guest checkout route handler",
+        content: Buffer.from(routeSource, "utf8").toString("base64"),
+        branch: branchName,
+        ...(existingJson?.sha ? { sha: existingJson.sha } : {}),
+      }),
+    });
+    const prRes: any = await fetch(`https://api.github.com/repos/${repoSlug}/pulls`, {
+      method: "POST",
+      headers: ghHdr,
+      body: JSON.stringify({
+        title: `Update guest checkout handler (${runTag})`,
+        head: branchName,
+        base: defBranch,
+        body: "E2E PR for Phase 12B AI preflight draft + risk hints + AI fix draft PR.",
+      }),
+    }).then((r) => r.json());
+    mergedPrNumber = prRes.number;
+    await fetch(`https://api.github.com/repos/${repoSlug}/pulls/${mergedPrNumber}/merge`, {
+      method: "PUT",
+      headers: ghHdr,
+      body: JSON.stringify({ merge_method: "squash" }),
+    });
+
+    yamlContent = [
+      "flag: new_checkout",
+      "mode: autopilot",
+      "ship: auto",
+      "hold_minutes: 0.25",
+      "preflight:",
+      "  enabled: true",
+      "  identities_per_cohort: 3",
+      "  traits: [user_type, platform]",
+      "  cohorts:",
+      "    - trait: platform",
+      "      value: web",
+      "    - trait: user_type",
+      "      value: guest",
+      "    - trait: user_type",
+      "      value: logged_in",
+      "    - trait: platform",
+      "      value: mobile_ios",
+    ].join("\n");
   }
 
   const initState = await freshResetAndStart({
@@ -681,9 +857,10 @@ async function runScenario(
     ship,
     hypothesis: `E2E ${scenario} round ${round}`,
     pythonApp: scenario === "python-app",
-    plantedBug: scenario === "preflight-block",
+    plantedBug: scenario === "preflight-block" || scenario === "phase-12b-ai",
     yamlContent,
     prNumber: mergedPrNumber,
+    aiEnv,
   });
   const issueNum: number = initState.issueNumber;
   const issueUrl: string = initState.issueUrl;
@@ -1417,6 +1594,126 @@ async function runScenario(
     };
   }
 
+  if (scenario === "phase-12b-ai") {
+    // 1. Verify AI risk hints appear in plan comment (labelled AI draft, may be wrong)
+    const planComments = await human.listComments(issueNum);
+    if (!planComments.some((c) => c.body.includes("AI draft, may be wrong") && c.body.includes("guest users"))) {
+      throw new Error("Expected plan comment to show AI risk hints labelled 'AI draft, may be wrong'");
+    }
+
+    // 2. Run `nightwatch preflight draft` from fresh config (no flows) -> dry-run drops bad control flow
+    runCmd(
+      `docker compose exec -T nightwatch-core node dist/cli.js preflight draft --config /data/e2e-nightwatch.yml --pr ${mergedPrNumber}`
+    );
+    const draftedState = readState();
+    const draft = draftedState?.preflightDraft;
+    if (!draft || draft.status !== "pending_approval" || !draft.commentId) {
+      throw new Error(`Expected pending_approval preflightDraft with commentId, got: ${JSON.stringify(draft)}`);
+    }
+    if (draft.flows.length !== 2 || draft.droppedFlows.length !== 1) {
+      throw new Error(
+        `Expected dry-run to keep 2 flows and drop 1 bad control flow, got kept=${draft.flows.length}, dropped=${draft.droppedFlows.length}`
+      );
+    }
+    const draftYamlPath = path.resolve(process.cwd(), ".nightwatch-data/nightwatch.preflight.draft.yml");
+    if (!fs.existsSync(draftYamlPath) || !fs.readFileSync(draftYamlPath, "utf8").includes("draft_approved: false")) {
+      throw new Error("Expected nightwatch.preflight.draft.yml to be written with draft_approved: false");
+    }
+
+    // 3. Human approves drafted flows (👍 on draft comment), then approves plan -> preflight catches guest bug
+    await human.react(draft.commentId, "+1");
+    await waitForState("Drafted preflight flows approved", (s) => s.preflightDraft?.status === "approved", 60_000);
+    if (!fs.readFileSync(draftYamlPath, "utf8").includes("draft_approved: true")) {
+      throw new Error("Expected draft_approved: true in nightwatch.preflight.draft.yml after 👍");
+    }
+
+    await human.react(initState.decisionCommentId, "+1");
+    const blocked = await waitForState(
+      "Phase 12B Preflight block + AI incident summary + AI fix draft PR",
+      (s) =>
+        s.status === "blocked" &&
+        s.preflight?.status === "blocked" &&
+        s.releaseReportPosted === true &&
+        Boolean(s.aiFixPr) &&
+        Boolean(s.aiIncidentSummary),
+      120_000
+    );
+
+    // Priority check: AI risk hint put guest users FIRST
+    if (blocked.preflight?.verdicts?.[0]?.value !== "guest") {
+      throw new Error(
+        `Expected AI risk hint cohort 'guest' tested FIRST, got ${blocked.preflight?.verdicts?.[0]?.value}`
+      );
+    }
+
+    // Verify 0 real exposures in SQL
+    const sqlRealExposures = parseInt(
+      execSync(
+        `docker compose exec -T postgres psql -U postgres -d flagsmith -tAc "SELECT COUNT(*)::int FROM experimentation_sdkexperimentationevent WHERE event = '$flag_exposure' AND feature_name = 'new_checkout' AND identifier NOT LIKE 'nw-synth-%';"`,
+        { encoding: "utf8" }
+      ).trim() || "0",
+      10
+    );
+    if (sqlRealExposures !== 0) {
+      throw new Error(`Expected 0 real exposures, SQL had ${sqlRealExposures}`);
+    }
+
+    // Verify AI Fix Draft PR exists, is draft, unmerged, on nightwatch/ai-fix branch, and compiles cleanly
+    const fixPr = blocked.aiFixPr;
+    if (fixPr.status !== "draft_pr_opened" || !fixPr.prNumber || !fixPr.checksPassed) {
+      throw new Error(`Expected verified AI Fix Draft PR, got ${JSON.stringify(fixPr)}`);
+    }
+    const envMap = readEnvMap(fs.readFileSync(ENV_PATH, "utf8"));
+    const ghHdr = {
+      Authorization: `Bearer ${envMap.HUMAN_TEST_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
+      "User-Agent": "NW-E2E",
+    };
+    const prInfo: any = await fetch(`https://api.github.com/repos/${envMap.GITHUB_REPO}/pulls/${fixPr.prNumber}`, {
+      headers: ghHdr,
+    }).then((r) => r.json());
+    if (!prInfo.draft || prInfo.merged || !String(fixPr.branch || "").startsWith("nightwatch/ai-fix-")) {
+      throw new Error(`Expected Draft PR #${fixPr.prNumber} unmerged on nightwatch/ai-fix-* branch`);
+    }
+    const fixedFileRes: any = await fetch(
+      `https://api.github.com/repos/${envMap.GITHUB_REPO}/contents/${fixPr.filePath}?ref=${fixPr.branch}`,
+      { headers: ghHdr }
+    ).then((r) => r.json());
+    const fixedTs = Buffer.from(String(fixedFileRes.content || ""), "base64").toString("utf8");
+    const tsMod = await import("typescript");
+    const transpiled = tsMod.transpileModule(fixedTs, {
+      fileName: fixPr.filePath,
+      reportDiagnostics: true,
+      compilerOptions: { module: tsMod.ModuleKind.ESNext, target: tsMod.ScriptTarget.ES2022 },
+    });
+    if ((transpiled.diagnostics || []).length > 0 || !fixedTs.includes("discountConfig?.discount_code")) {
+      throw new Error(`AI fix PR TS validation failed or missing optional chaining fix`);
+    }
+
+    // Close the test Draft PR so repo stays tidy
+    await fetch(`https://api.github.com/repos/${envMap.GITHUB_REPO}/pulls/${fixPr.prNumber}`, {
+      method: "PATCH",
+      headers: ghHdr,
+      body: JSON.stringify({ state: "closed" }),
+    }).catch(() => {});
+
+    return {
+      scenario,
+      round,
+      passed: true,
+      detector: "AI draft + risk hints + Preflight + AI fix PR",
+      issueUrl,
+      timeToDetectSec: `${((blocked.preflight?.durationMs ?? 0) / 1000).toFixed(1)}s`,
+      timeToKillSec: "blocked before Step 1",
+      killCutoffSec: "0.00s (0% rollout)",
+      usersProtected: "100% (0 real exposures)",
+      brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
+      holdTime: "0.25m",
+      notes: `Drafted 2/3 flows; guest tested 1st; Fix Draft PR #${fixPr.prNumber} (${fixPr.prUrl}) passed tsc`,
+    };
+  }
+
     if (scenario === "wrong-price") {
     await human.react(initState.decisionCommentId, "+1");
     await waitForState("Autopilot Step 1", (s) => s.status === "running" && s.planApproved === true);
@@ -1608,7 +1905,17 @@ async function runScenario(
     notes: "OUTAGE_MODE=true -> paused (not_your_fault) -> /abandon -> report saved",
   };
 } finally {
-  setEnvKeys({ OUTAGE_MODE: "false", DEMO_SHOP_URL: "http://demo-shop:3000" });
+  if (mockAiServer) {
+    mockAiServer.close();
+  }
+  setEnvKeys({
+    OUTAGE_MODE: "false",
+    PLANTED_BUG: "false",
+    AI_ENABLED: "false",
+    AI_OLLAMA_URL: "",
+    AI_OLLAMA_MODEL: "",
+    DEMO_SHOP_URL: "http://demo-shop:3000",
+  });
   const issueState = await human.getIssueState(issueNum).catch(() => "open");
   if (issueState !== "closed") {
     await human.closeIssue(issueNum, "E2E scenario finished.");
@@ -1674,6 +1981,8 @@ async function main() {
   const origAccel = env.ACCELERATOR_INTERVAL_SECONDS || "300";
   const origMode = env.ROLLOUT_MODE || "guarded";
   const origShip = env.AUTOPILOT_SHIP || "ask";
+  const origGeminiKey = env.GEMINI_API_KEY || "";
+  const origAiGeminiKey = env.AI_GEMINI_KEY || "";
 
   const results: RunResult[] = [];
   try {
@@ -1690,6 +1999,11 @@ async function main() {
       OUTAGE_MODE: "false",
       PLANTED_BUG: "false",
       PREFLIGHT_ENABLED: "false",
+      AI_ENABLED: "false",
+      AI_OLLAMA_URL: "",
+      AI_OLLAMA_MODEL: "",
+      GEMINI_API_KEY: origGeminiKey,
+      AI_GEMINI_KEY: origAiGeminiKey,
       DEMO_SHOP_URL: origDemoUrl,
       HOLD_MINUTES: origHold,
       BRAKE_INTERVAL_SECONDS: origBrake,

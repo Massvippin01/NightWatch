@@ -577,6 +577,23 @@ Verified live against self-hosted Flagsmith (`http://localhost:8000`) + `flagsmi
 
 ---
 
+## Phase 12B Optional AI Layer (Implemented & Verified)
+- **OpenAI-Compatible Provider Chain, Quotas, Cache & Redaction (`packages/ai/src/index.ts`, `.env.example`, `doctor.ts`)**:
+  - Added unified OpenAI-compatible `/chat/completions` provider chain in strict order (`Gemini AI_GEMINI_KEY -> Groq AI_GROQ_KEY -> OpenRouter AI_OPENROUTER_KEY -> Ollama AI_OLLAMA_URL -> none`) reading model names strictly from `.env` with zero hard-coded IDs.
+  - Enforces max `3` live AI calls per release, SHA-256 disk cache (`ai-cache/<hash>.json`, re-runs cost `0` calls), single retry on `429`/timeout before falling back, secret/PII redaction (`redactSecretsAndPii`), input size caps (`capAiInput`), `"AI draft, may be wrong"` labelling, and optional `doctor` status reporting (`providers` + `calls used today`).
+- **Four Optional AI Capabilities (`apps/nightwatch-core/src/ai_assist.ts`, `cli.ts`, `policy.ts`, `preflight.ts`, `github.ts`, `loop.ts`, `report.ts`, `apps/dashboard`)**:
+  1. `nightwatch preflight draft`: reads local route/handler files + merged PR diff -> drafts per-cohort flows into `nightwatch.preflight.draft.yml`, dry-runs against CURRENT (`control`) version dropping failing flows, and waits for human `👍` on GitHub (`approve_preflight_draft`) before Preflight uses them.
+  2. PR risk hints (`policy.ts`): up to 3 `"what could break, for whom"` hints from PR diff; shown in the rollout plan comment (`AI draft, may be wrong`) and sorted first by `discoverPreflightCohorts`.
+  3. Verified minimal fix Draft PR (`proposeAiFixAfterStopOrBlock`): from deterministic `EvidenceReport` + ±40 source lines only, proposes minimal patch -> verifies in isolated TypeScript sandbox (`tsc` diagnostics + optional test command) -> opens Draft PR on a new branch (`nightwatch/ai-fix-...`) only if checks pass, else posts as text; never merges or pushes to `main`.
+  4. 3-sentence plain-English incident summary (`generateAiIncidentSummary`) for PMs/support in the release report and Dashboard (`AI draft, may be wrong`), keeping `🔎 Evidence` 100% deterministic.
+- **Verification**:
+  - `pnpm build`, `pnpm test` (`@nightwatch/core` `19` files / `90` tests including `ai_assist.test.ts` & `doctor.test.ts`, `@nightwatch/ai` `5/5`, `@nightwatch/stats` `2/2`, mocked providers only with zero network), and `pnpm nightwatch verify-safety` passed.
+  - Live E2E (`phase-12b-ai`, issue `https://github.com/Massvippin01/Test/issues/109`): PASSED — fresh config with zero flows ran `nightwatch preflight draft --pr 108` (`kept 2/3` valid flows, dropped broken control probe `POST /api/nonexistent-control`, wrote `nightwatch.preflight.draft.yml`) -> human `👍` approved drafted flows -> Preflight prioritized `guest users` first, blocked guest crash at `app/api/checkout/route.ts:149` in `17.6s` (`0` real exposures), posted 3-sentence AI incident summary, passed `tsc` verification, and opened verified Fix Draft PR `https://github.com/Massvippin01/Test/pull/110` (`nightwatch/ai-fix-new_checkout-...`, never merged, never pushed to `main`); Dashboard captured in [docs/phase-12b-ai-dashboard.png](file:///C:/Users/massv/Desktop/NightWatch/docs/phase-12b-ai-dashboard.png).
+
+**PHASE 12B AI: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

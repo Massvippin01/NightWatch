@@ -40,6 +40,12 @@ import {
   runPreflightChecks,
   sweepOrphanedSyntheticIdentities,
 } from "./preflight.js";
+import {
+  approvePreflightDraftYaml,
+  buildPriorityCohortsFromHints,
+  generateAiIncidentSummary,
+  proposeAiFixAfterStopOrBlock,
+} from "./ai_assist.js";
 import { planFlagCleanupChanges } from "./cleanup.js";
 import { evaluateReleaseWindow } from "./policy.js";
 import {
@@ -82,6 +88,8 @@ export interface FlagsmithActionHandlers {
     environment?: string;
   }) => Promise<boolean>;
   runPreflight?: typeof runPreflightChecks;
+  proposeAiFix?: typeof proposeAiFixAfterStopOrBlock;
+  generateIncidentSummary?: typeof generateAiIncidentSummary;
 }
 
 const defaultFlagsmithHandlers: FlagsmithActionHandlers = {
@@ -144,22 +152,51 @@ async function executePreflightGateBeforeStep1(
     githubClient: GithubRolloutClient | null;
     handlers: FlagsmithActionHandlers;
   }
-): Promise<"passed" | "blocked" | "skipped"> {
+): Promise<"passed" | "blocked" | "pending_draft" | "skipped"> {
   const preflightEnabled = Boolean(
-    state.preflightConfig?.enabled || process.env.PREFLIGHT_ENABLED === "true"
+    state.preflightConfig?.enabled ||
+      state.preflightDraft?.status === "approved" ||
+      process.env.PREFLIGHT_ENABLED === "true"
   );
   if (!preflightEnabled || state.preflight) {
     return "skipped";
   }
 
+  if (
+    state.preflightDraft?.status === "pending_approval" &&
+    (!state.preflightConfig?.flows || state.preflightConfig.flows.length === 0)
+  ) {
+    if (params.githubClient && state.issueNumber) {
+      await params.githubClient
+        .postComment(
+          state.issueNumber,
+          `⏳ Preflight drafted flows are awaiting human 👍 approval on the draft comment before Step 1 starts.`
+        )
+        .catch(() => {});
+    }
+    return "pending_draft";
+  }
+
   const featureId = state.featureId ?? parseInt(process.env.FLAGSMITH_FEATURE_ID || "1", 10);
   const runFn = params.handlers.runPreflight ?? runPreflightChecks;
+  const effectiveCfg =
+    state.preflightDraft?.status === "approved" &&
+    (!state.preflightConfig?.flows || state.preflightConfig.flows.length === 0)
+      ? {
+          enabled: true,
+          identitiesPerCohort: state.preflightConfig?.identitiesPerCohort ?? 3,
+          traits: state.preflightConfig?.traits ?? ["user_type", "platform"],
+          ...(state.preflightConfig?.cohorts ? { cohorts: state.preflightConfig.cohorts } : {}),
+          flows: state.preflightDraft.flows,
+        }
+      : state.preflightConfig;
   const pf = await runFn({
     envApiKey: params.envApiKey,
     featureName: state.featureName,
     featureId,
     mvOptionId: state.mvOptionId ?? params.mvOptionId,
-    preflightConfig: state.preflightConfig,
+    preflightConfig: effectiveCfg,
+    priorityCohorts: buildPriorityCohortsFromHints(state.aiRiskHints),
     guardrailEvents: state.guardrailEvents,
   });
 
@@ -524,6 +561,26 @@ export async function finalizeRolloutRelease(
     }
   }
 
+  if (outcome === "killed" || outcome === "blocked") {
+    const sumFn = options?.handlers?.generateIncidentSummary ?? generateAiIncidentSummary;
+    const summaryRes = await sumFn(latest, outcome).catch(() => null);
+    if (summaryRes) {
+      latest = updateState({ aiIncidentSummary: summaryRes });
+    }
+
+    if (!latest.aiFixPr) {
+      const fixFn = options?.handlers?.proposeAiFix ?? proposeAiFixAfterStopOrBlock;
+      const fixRes = await fixFn({
+        state: latest,
+        outcome,
+        githubClient,
+      }).catch(() => null);
+      if (fixRes) {
+        latest = updateState({ aiFixPr: fixRes });
+      }
+    }
+  }
+
   const markdown = renderReleaseReport({
     state: latest,
     outcome,
@@ -599,6 +656,7 @@ export async function applyGithubActionsCycle(
   const actions = await githubClient.pollPendingActions({
     issueNumber,
     decisionCommentId: state.decisionCommentId,
+    preflightDraftCommentId: state.preflightDraft?.commentId,
     pendingDecision: state.pendingDecision,
     since: state.lastGithubPollAt,
     processedCommentIds: Array.from(processedComments),
@@ -650,7 +708,48 @@ export async function applyGithubActionsCycle(
     }
 
     try {
-      if (cmd === "approve_plan") {
+      if (cmd === "approve_preflight_draft") {
+        if (state.preflightDraft) {
+          const nowDraftIso = new Date().toISOString();
+          state.preflightDraft = {
+            ...state.preflightDraft,
+            status: "approved",
+            approvedAt: nowDraftIso,
+            approvedBy: action.username,
+          };
+          const baseCfg = state.preflightConfig;
+          state.preflightConfig = {
+            enabled: true,
+            identitiesPerCohort: baseCfg?.identitiesPerCohort ?? 3,
+            traits: baseCfg?.traits ?? ["user_type", "platform"],
+            ...(baseCfg?.cohorts ? { cohorts: baseCfg.cohorts } : {}),
+            ...(baseCfg?.appBaseUrl ? { appBaseUrl: baseCfg.appBaseUrl } : {}),
+            ...(baseCfg?.signedHeaderSecret ? { signedHeaderSecret: baseCfg.signedHeaderSecret } : {}),
+            flows: state.preflightDraft.flows,
+          };
+          approvePreflightDraftYaml(
+            state.preflightDraft.draftPath,
+            baseCfg?.cohorts || [],
+            state.preflightDraft.flows,
+            state.preflightDraft.label
+          );
+          if (state.pendingDecision === "approve_preflight_draft") {
+            state.pendingDecision = undefined;
+            state.decisionCommentId = undefined;
+          }
+          state.timeline = appendTimeline(state, {
+            actor: action.username,
+            source: "github",
+            action: "approve_preflight_draft",
+            details: `Approved ${state.preflightDraft.flows.length} drafted flow(s)`,
+          });
+          saveState(state);
+          await githubClient.postComment(
+            state.issueNumber!,
+            `✅ @${action.username} approved **${state.preflightDraft.flows.length}** drafted Preflight flow(s) (\`${state.preflightDraft.label}\`). Preflight will run these flows before Step 1.`
+          );
+        }
+      } else if (cmd === "approve_plan") {
         const rw = evaluateReleaseWindow(state.releaseWindows);
         if (!rw.allowed) {
           await githubClient.postComment(
@@ -668,7 +767,7 @@ export async function applyGithubActionsCycle(
             githubClient,
             handlers,
           });
-          if (gate === "blocked") {
+          if (gate === "blocked" || gate === "pending_draft") {
             persistIds();
             continue;
           }
@@ -748,7 +847,7 @@ export async function applyGithubActionsCycle(
             githubClient,
             handlers,
           });
-          if (gate === "blocked") {
+          if (gate === "blocked" || gate === "pending_draft") {
             persistIds();
             continue;
           }

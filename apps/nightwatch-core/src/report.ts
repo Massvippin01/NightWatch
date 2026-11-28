@@ -158,6 +158,24 @@ export function renderReleaseReport(params: {
     sections.push("", state.evidence?.markdown || state.preflight!.evidenceMarkdown!);
   }
 
+  if (state.aiIncidentSummary?.text) {
+    sections.push(
+      "",
+      `### Incident Summary (${state.aiIncidentSummary.label})`,
+      state.aiIncidentSummary.text
+    );
+  }
+
+  if (state.aiFixPr) {
+    sections.push(
+      "",
+      `### Fix Proposal (${state.aiFixPr.label})`,
+      state.aiFixPr.status === "draft_pr_opened" && state.aiFixPr.prUrl
+        ? `- **Draft PR:** [#${state.aiFixPr.prNumber}](${state.aiFixPr.prUrl}) (\`${state.aiFixPr.branch}\`) · Verification: ✅ \`${state.aiFixPr.checkCommand || "typecheck"}\``
+        : `- **Status:** ${state.aiFixPr.status} (\`${state.aiFixPr.filePath}\`) — ${state.aiFixPr.checkOutput || state.aiFixPr.explanation}`
+    );
+  }
+
   if (state.preflight) {
     sections.push(
       "",
