@@ -94,9 +94,9 @@ describe("docs/SPEC.md Section 1: Honest Bug Table (All 12 Rows)", () => {
     const events: ParachuteEvent[] = [];
     const client = new ParachuteClient({ onEvent: (e) => events.push(e) });
 
-    // Learn contract from 5 healthy shadow responses
-    client.configStore.setStaticConfig("pricing", { mode: "shadow", shadowSample: 0 });
-    for (let i = 0; i < 5; i++) {
+    // Learn contract from 1,000 healthy shadow responses (SPEC >=200 type / >=1000 null-rate thresholds)
+    client.configStore.setStaticConfig("pricing", { mode: "shadow", shadowSample: 0, calibrationSample: 0 });
+    for (let i = 0; i < 1000; i++) {
       await client.release(
         "pricing",
         { current: () => ({ total: 100, currency: "INR" }), next: () => ({ total: 100, currency: "INR" }), sideEffects: "none" },

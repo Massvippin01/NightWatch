@@ -670,6 +670,19 @@ Verified live against self-hosted Flagsmith + Postgres (`@flagsmith/nodejs@9.5.0
 
 ---
 
+## Phase P1.1 SDK Hardening (`packages/sdk` + `sdk-python/`)
+Closed 6 correctness/latency holes discovered during SDK review, each verified with failing-before-fix and passing-after-fix tests across TS and Python (`docs/correctness.md` Section 4):
+1. **Commit after timeout (`late_commit_refused`)**: `ctx.commit()` checks fallback/timeout state and throws `"commit refused: fallback already chosen"` without running `fn` (`charge === 0`).
+2. **Unhandled late rejection (`late_failure_after_timeout`)**: Early rejection/done handlers catch post-timeout rejections (`0` Node `unhandledRejection` / Python task exceptions) and report `late_failure_after_timeout`.
+3. **Strict `sideEffects` check**: Shadow mode runs `next()` only when `sideEffects === "none"` explicitly; missing/`undefined`/`"yes"`/typo emits `config_refused` and returns `current()`. Python `side_effects` is a required keyword-only argument with no default.
+4. **Non-blocking config resolution + measured overhead**: Prefers `getEnvironmentFlags`, refreshes stale cache in background (stale-while-revalidate), and bounds cold config fetch with `configTimeoutMs` (`50ms` default). Warm `release()` success-path overhead (`N = 2,000`): **`p50 = 3.1µs`**, **`p99 = 17.4µs`**.
+5. **Learned contract false-positive protection**: Enforces only at `>= 200` samples on `100%`-present single-type fields, requires `>= 1,000` samples before checking missing/`nullRate`, and skips `shadowKind === "behaviour_change"` unless explicitly enabled.
+6. **Internal error isolation (`parachute_internal_error`)**: Validator, contract, and comparer exceptions fall back safely to `current()` and record `parachute_internal_error` without counting regressions or triggering quarantine.
+
+**PHASE P1.1 HARDEN: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

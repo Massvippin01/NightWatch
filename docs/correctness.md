@@ -1,6 +1,6 @@
 # Parachute Correctness Matrix (`docs/correctness.md`)
 
-> Verified against [docs/SPEC.md](./SPEC.md) · **130/130** automated tests green (`@parachute-dev/sdk`: `26/26`, `sdk-python`: `4/4`, `@parachute-dev/core`: `93/93`, `@parachute-dev/ai`: `5/5`, `@parachute-dev/stats`: `2/2`).
+> Verified against [docs/SPEC.md](./SPEC.md) · **138/138** automated tests green (`@parachute-dev/sdk`: `33/33`, `sdk-python`: `5/5`, `@parachute-dev/core`: `93/93`, `@parachute-dev/ai`: `5/5`, `@parachute-dev/stats`: `2/2`).
 
 ---
 
@@ -44,5 +44,20 @@
   - Parachute ingest connection refused (`ECONNREFUSED`) → queue drains safely without throwing.
   - Flagsmith SDK failing (`getEnvironmentFlags` rejects, `trackEvent` rejects) → falls back cleanly to cache / `current()`.
 - **Noise-Cancelled Shadow & PII Redaction**: Verified `current`-vs-`current` auto-calibration discovering nondeterministic timestamps, `ignorePaths`, `numericTolerance`, `unorderedArrays`, learned schema contract inference (`SchemaContractLearner`), and automatic scrubbing of emails, Bearer tokens, JWTs, card numbers, and `apiKey`/`password` fields.
-- **Python SDK (`sdk-python/`)**: `4/4` `pytest` tests passing covering differential failure, `both_failed`, commit-point guard, shadow `side_effects="yes"` refusal + noise-cancelled diff, async `asyncio` timeout fallback, and dead-ingest chaos.
+- **Python SDK (`sdk-python/`)**: `5/5` `pytest` tests passing covering differential failure, `both_failed`, commit-point guard, shadow `side_effects="yes"`/`"maybe"` refusal + noise-cancelled diff, required keyword `side_effects` (no default), async `asyncio` timeout + late-commit/late-rejection guards, fast config-timeout fallback, `verify_learned_contract` thresholds, and dead-ingest chaos.
 - **Demo Shop Wrappers (`apps/demo-shop`)**: `5/5` tests in `packages/sdk/src/demo_bugs.test.ts` + Next.js production build verifying wrapped pricing (`guest-crash`, `LOYALTY10` + `guest` `wrong-price`, `slow` `AbortSignal` timeout), commit-point checkout (`post-commit`), and `<ExpressBanner />` React `<Release>` ErrorBoundary (`ui_crash_recovered`).
+
+---
+
+## 4. P1.1 Hardening Holes & Warm-Path Latency (`packages/sdk/src/hardening.test.ts` + `sdk-python`)
+
+| # | Hardening Hole | Guarantee / Behavior Verified | Test Case | Result |
+|---:|---|---|---|---|
+| H1 | Commit after timeout (`late_commit_refused`) | Once timeout fires or fallback starts, `ctx.commit(fn)` throws `"commit refused: fallback already chosen"` without running `fn` and emits `late_commit_refused` | `hardening.test.ts` Hole 1 (`chargeCount === 0`, `current` ran once) + Python `_async_late_holes` | ✅ Pass |
+| H2 | Unhandled late rejection (`late_failure_after_timeout`) | Rejected `next()` promise settling after timeout is caught by early rejection handler (`0` `unhandledRejection` events) and recorded as `late_failure_after_timeout` | `hardening.test.ts` Hole 2 (`unhandled === []`) + Python `_async_late_holes` | ✅ Pass |
+| H3 | Unsafe `sideEffects` default | Shadow mode runs `next()` ONLY when `sideEffects === "none"` explicitly; missing/`undefined`/`"yes"`/typo refuses shadow, returns `current()`, logs `config_refused`; Python `side_effects` is required keyword arg with no default | `hardening.test.ts` Hole 3 + Python `inspect.signature` & `sh_typo` | ✅ Pass |
+| H4 | Bounded config fetch latency & local-eval stale-while-revalidate | Never blocks request path: prefers `getEnvironmentFlags`, refreshes stale cache in background, enforces hard `configTimeoutMs` (`50ms` default) returning `"off"` immediately on hanging Flagsmith | `hardening.test.ts` Hole 4 (`< 180ms` vs `5000ms` hang) + Python `config_timeout_ms=30` | ✅ Pass |
+| H5 | Learned contract false-positive guards | Enforced only after `>= 200` samples (configurable), only for `100%`-present single-type fields, never checks missing/`nullRate` below `1000` samples, and disabled by default when `shadowKind === "behaviour_change"` | `hardening.test.ts` Hole 5 + Python `verify_learned_contract` checks | ✅ Pass |
+| H6 | Internal error isolation (`parachute_internal_error`) | Validator, learned-contract, and shadow comparer exceptions fall back to `current()` and emit `parachute_internal_error` WITHOUT recording a regression or Flagsmith tracking event | `hardening.test.ts` Hole 6 (live validator + shadow comparer) + Python `_broken_validator` | ✅ Pass |
+
+- **Measured warm `release()` success-path overhead** (`packages/sdk/src/hardening.test.ts`, `N = 2,000` iterations, `getEnvironmentFlags` cached): **`p50 = 3.1µs` (`0.0031ms`)**, **`p99 = 17.4µs` (`0.0174ms`)**.

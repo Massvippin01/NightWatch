@@ -40,6 +40,9 @@ export interface ParachuteFlagConfig {
   timeoutMs?: number;
   validators?: ParachuteValidators;
   learnedContract?: LearnedContract;
+  enforceContractInBehaviourChange?: boolean;
+  learnedContractMinSamples?: number;
+  learnedContractNullMinSamples?: number;
   maxConcurrentShadow?: number;
   autoActions?: AutoActionThresholds;
   version?: number;
@@ -68,11 +71,14 @@ export type ParachuteEventKind =
   | "regression_recovered"
   | "both_failed"
   | "post_commit_failure"
+  | "late_commit_refused"
+  | "late_failure_after_timeout"
   | "shadow_mismatch"
   | "shadow_error"
   | "shadow_match"
   | "async_post_return_error"
   | "config_refused"
+  | "parachute_internal_error"
   | "ui_crash_recovered"
   | "execution";
 

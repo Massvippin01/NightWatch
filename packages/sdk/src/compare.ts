@@ -239,26 +239,46 @@ export class SchemaContractLearner {
   }
 }
 
+export interface VerifyContractOptions {
+  minSamples?: number;
+  minNullRateSamples?: number;
+  shadowKind?: "refactor" | "behaviour_change";
+  enforceInBehaviourChange?: boolean;
+}
+
 export function verifyLearnedContract(
   value: unknown,
   contract?: LearnedContract,
-  minSamples = 5
+  opts: number | VerifyContractOptions = {}
 ): { valid: boolean; reason?: string } {
+  const resolved: VerifyContractOptions = typeof opts === "number" ? { minSamples: opts } : opts;
+  const minSamples = resolved.minSamples ?? 200;
+  const minNullRateSamples = resolved.minNullRateSamples ?? 1000;
+
+  if (resolved.shadowKind === "behaviour_change" && !resolved.enforceInBehaviourChange) {
+    return { valid: true };
+  }
   if (!contract || contract.sampleCount < minSamples) return { valid: true };
   if (value === null || value === undefined) {
     return { valid: false, reason: "Result was null/undefined against learned object contract" };
   }
   const actual = collectFields(value);
   for (const [field, spec] of Object.entries(contract.fields)) {
+    // Only enforce fields present in 100% of samples (nullRate === 0) with a single type
+    if (spec.nullRate > 0 || spec.types.length !== 1) continue;
+
     const actualType = actual[field] ?? "undefined";
     const isNullOrMissing = actualType === "null" || actualType === "undefined";
-    if (isNullOrMissing && spec.nullRate === 0) {
-      return { valid: false, reason: `Learned contract violated: field '${field}' is required (nullRate=0)` };
+    if (isNullOrMissing) {
+      if (contract.sampleCount >= minNullRateSamples) {
+        return { valid: false, reason: `Learned contract violated: field '${field}' is required (nullRate=0)` };
+      }
+      continue;
     }
-    if (!isNullOrMissing && spec.types.length > 0 && !spec.types.includes(actualType)) {
+    if (actualType !== spec.types[0]) {
       return {
         valid: false,
-        reason: `Learned contract violated: field '${field}' expected ${spec.types.join("|")}, got ${actualType}`,
+        reason: `Learned contract violated: field '${field}' expected ${spec.types[0]}, got ${actualType}`,
       };
     }
   }

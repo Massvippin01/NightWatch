@@ -32,11 +32,20 @@ class ReleaseContext:
     signal_aborted: bool = False
     _committed: bool = False
     _commit_count: int = 0
+    _fallback_chosen: bool = False
+    _on_late_commit: Callable[[], None] | None = None
 
     def is_committed(self) -> bool:
         return self._committed
 
     def commit(self, fn: Callable[[], Any]) -> Any:
+        if self._fallback_chosen or self.signal_aborted:
+            if self._on_late_commit:
+                try:
+                    self._on_late_commit()
+                except Exception:
+                    pass
+            raise RuntimeError("commit refused: fallback already chosen")
         if self._commit_count >= 1:
             raise RuntimeError("Parachute commit violation: ctx.commit() cannot run twice")
         self._commit_count += 1
@@ -45,9 +54,9 @@ class ReleaseContext:
 
 
 def validate_release_config(flag: str, *, side_effects: str, config: dict[str, Any] | None) -> None:
-    if config and config.get("mode") == "shadow" and side_effects == "yes":
+    if config and config.get("mode") == "shadow" and side_effects != "none":
         raise ParachuteConfigError(
-            f"Parachute refused shadow mode for flag '{flag}': side_effects='yes' cannot run in shadow."
+            f"Parachute refused shadow mode for flag '{flag}': side_effects must be explicitly 'none'."
         )
 
 
@@ -82,40 +91,62 @@ class ParachuteClient:
     on_event: Callable[[dict[str, Any]], None] | None = None
     rng: Callable[[], float] = field(default=random.random)
     default_timeout_ms: int = 5000
+    config_timeout_ms: int = 50
+    cache_ttl_ms: int = 2000
 
     def __post_init__(self) -> None:
-        self._last_known: dict[str, dict[str, Any]] = {}
+        self._last_known: dict[str, tuple[dict[str, Any], float]] = {}
         self._noisy_by_flag: dict[str, set[str]] = {}
         self._contract_learner = SchemaContractLearner()
         self._queue: list[dict[str, Any]] = []
         self._lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=8)
+        self._config_executor = ThreadPoolExecutor(max_workers=4)
         self._pending_futures: list[Any] = []
 
     def set_static_config(self, flag: str, cfg: dict[str, Any]) -> None:
         self.static_configs[flag] = cfg
-        self._last_known[flag] = cfg
+        self._last_known[flag] = (cfg, time.monotonic())
+
+    def _fetch_flagsmith_sync(self, flag: str, identity: str, traits: dict[str, Any]) -> dict[str, Any] | None:
+        if self.flagsmith is None:
+            return None
+        try:
+            if hasattr(self.flagsmith, "get_environment_flags"):
+                efl = self.flagsmith.get_environment_flags()
+                norm = _normalize_config(efl.get_feature_value(flag))
+                if norm:
+                    self._last_known[flag] = (norm, time.monotonic())
+                    return norm
+            if hasattr(self.flagsmith, "get_identity_flags"):
+                fl = self.flagsmith.get_identity_flags(identity, traits=traits)
+                norm = _normalize_config(fl.get_feature_value(flag))
+                if norm:
+                    self._last_known[flag] = (norm, time.monotonic())
+                    return norm
+        except Exception:
+            pass
+        return None
 
     def _resolve_config(self, flag: str, identity: str, traits: dict[str, Any]) -> dict[str, Any]:
         if flag in self.static_configs:
             return self.static_configs[flag]
+        cached = self._last_known.get(flag)
+        if cached:
+            cfg, fetched_at = cached
+            if (time.monotonic() - fetched_at) * 1000.0 >= self.cache_ttl_ms and self.flagsmith is not None:
+                self._config_executor.submit(self._fetch_flagsmith_sync, flag, identity, traits)
+            return cfg
         if self.flagsmith is not None:
             try:
-                if hasattr(self.flagsmith, "get_identity_flags"):
-                    fl = self.flagsmith.get_identity_flags(identity, traits=traits)
-                    norm = _normalize_config(fl.get_feature_value(flag))
-                    if norm:
-                        self._last_known[flag] = norm
-                        return norm
-                if hasattr(self.flagsmith, "get_environment_flags"):
-                    efl = self.flagsmith.get_environment_flags()
-                    norm = _normalize_config(efl.get_feature_value(flag))
-                    if norm:
-                        self._last_known[flag] = norm
-                        return norm
+                fut = self._config_executor.submit(self._fetch_flagsmith_sync, flag, identity, traits)
+                res = fut.result(timeout=max(0.005, self.config_timeout_ms / 1000.0))
+                if res:
+                    return res
             except Exception:
                 pass
-        return self._last_known.get(flag, {"mode": "off"})
+        cached_after = self._last_known.get(flag)
+        return cached_after[0] if cached_after else {"mode": "off"}
 
     def _emit(self, ev: dict[str, Any]) -> None:
         try:
@@ -199,9 +230,9 @@ class ParachuteClient:
         *,
         current: Callable[[], T],
         next: Callable[[ReleaseContext], T],
+        side_effects: str,
         validate: Callable[[T], bool] | None = None,
         compare: Callable[[T, T], bool] | None = None,
-        side_effects: str = "none",
         identity: str = "anonymous",
         traits: dict[str, Any] | None = None,
     ) -> T:
@@ -215,14 +246,14 @@ class ParachuteClient:
         if mode == "off":
             return current()
 
-        if mode == "shadow" and side_effects == "yes":
+        if mode == "shadow" and side_effects != "none":
             self._emit({
                 "flag": flag,
                 "kind": "config_refused",
                 "mode": mode,
                 "identity": identity,
                 "traits": tr,
-                "reason": "Shadow mode refused because side_effects='yes'",
+                "reason": f"Shadow mode refused because side_effects must be explicitly 'none' (got {side_effects!r})",
             })
             return current()
 
@@ -319,27 +350,24 @@ class ParachuteClient:
             return current_val
 
         # live / released
-        ctx = ReleaseContext()
-        token = _ACTIVE_FLAG_CTX.set({"flag": flag, "identity": identity, "traits": tr, "mode": mode})
-        t0 = time.monotonic()
-        try:
-            next_val = next(ctx)
-            if validate is not None and not validate(next_val):
-                raise ValueError("Parachute validator returned False")
-            active_contract = cfg.get("learnedContract") or self._contract_learner.get_contract(flag)
-            ok, reason = verify_learned_contract(next_val, active_contract)
-            if not ok:
-                raise ValueError(reason or "Learned contract failed")
-            self._emit({
+        ctx = ReleaseContext(
+            _on_late_commit=lambda: self._emit({
                 "flag": flag,
-                "kind": "execution",
+                "kind": "late_commit_refused",
                 "mode": mode,
                 "identity": identity,
                 "traits": tr,
-                "latency_ms": int((time.monotonic() - t0) * 1000),
+                "reason": "commit refused: fallback already chosen",
             })
-            return next_val
+        )
+        token = _ACTIVE_FLAG_CTX.set({"flag": flag, "identity": identity, "traits": tr, "mode": mode})
+        t0 = time.monotonic()
+        next_val: Any = None
+        validation_err: ValueError | None = None
+        try:
+            next_val = next(ctx)
         except Exception as next_err:
+            ctx._fallback_chosen = True
             if ctx.is_committed():
                 self._emit({
                     "flag": flag,
@@ -377,49 +405,173 @@ class ParachuteClient:
         finally:
             _ACTIVE_FLAG_CTX.reset(token)
 
+        # Hole 6: internal error inside validator/contract -> parachute_internal_error, NO regression
+        try:
+            if validate is not None and not validate(next_val):
+                validation_err = ValueError("Parachute validator returned False")
+            if validation_err is None:
+                active_contract = cfg.get("learnedContract") or self._contract_learner.get_contract(flag)
+                ok, reason = verify_learned_contract(
+                    next_val,
+                    active_contract,
+                    min_samples=int(cfg.get("learnedContractMinSamples", 200)),
+                    min_null_rate_samples=int(cfg.get("learnedContractNullMinSamples", 1000)),
+                    shadow_kind=cfg.get("shadowKind"),
+                    enforce_in_behaviour_change=bool(cfg.get("enforceContractInBehaviourChange", False)),
+                )
+                if not ok:
+                    validation_err = ValueError(reason or "Learned contract failed")
+        except Exception as internal_err:
+            if ctx.is_committed():
+                raise
+            self._emit({
+                "flag": flag,
+                "kind": "parachute_internal_error",
+                "mode": mode,
+                "identity": identity,
+                "traits": tr,
+                "error_message": str(internal_err),
+                "reason": "Internal exception in validator/contract; fallback without regression",
+            })
+            return current()
+
+        if validation_err is not None:
+            ctx._fallback_chosen = True
+            if ctx.is_committed():
+                self._emit({
+                    "flag": flag,
+                    "kind": "post_commit_failure",
+                    "mode": mode,
+                    "identity": identity,
+                    "traits": tr,
+                    "error_message": str(validation_err),
+                })
+                raise validation_err
+            try:
+                fallback = current()
+                self._emit({
+                    "flag": flag,
+                    "kind": "regression_recovered",
+                    "mode": mode,
+                    "identity": identity,
+                    "traits": tr,
+                    "error_message": str(validation_err),
+                })
+                return fallback
+            except Exception as cur_err:
+                self._emit({
+                    "flag": flag,
+                    "kind": "both_failed",
+                    "mode": mode,
+                    "identity": identity,
+                    "traits": tr,
+                    "error_message": str(cur_err),
+                })
+                raise
+
+        self._emit({
+            "flag": flag,
+            "kind": "execution",
+            "mode": mode,
+            "identity": identity,
+            "traits": tr,
+            "latency_ms": int((time.monotonic() - t0) * 1000),
+        })
+        return next_val
+
     async def async_release(
         self,
         flag: str,
         *,
         current: Callable[[], Any],
         next: Callable[[ReleaseContext], Any],
+        side_effects: str,
         validate: Callable[[Any], Any] | None = None,
-        side_effects: str = "none",
         identity: str = "anonymous",
         traits: dict[str, Any] | None = None,
     ) -> Any:
         tr = traits or {}
-        cfg = self._resolve_config(flag, identity, tr)
+        try:
+            cfg = self._resolve_config(flag, identity, tr)
+        except Exception:
+            cfg = {"mode": "off"}
         mode = cfg.get("mode", "off")
         if mode == "off":
             res = current()
             return await res if asyncio.iscoroutine(res) else res
         if mode == "shadow":
-            if side_effects == "yes":
-                res = current()
-                return await res if asyncio.iscoroutine(res) else res
+            if side_effects != "none":
+                self._emit({
+                    "flag": flag,
+                    "kind": "config_refused",
+                    "mode": mode,
+                    "identity": identity,
+                    "traits": tr,
+                    "reason": "Shadow mode refused because side_effects must be explicitly 'none'",
+                })
             res = current()
             return await res if asyncio.iscoroutine(res) else res
         timeout_sec = float(cfg.get("timeoutMs", self.default_timeout_ms)) / 1000.0
-        ctx = ReleaseContext()
+        ctx = ReleaseContext(
+            _on_late_commit=lambda: self._emit({
+                "flag": flag,
+                "kind": "late_commit_refused",
+                "mode": mode,
+                "identity": identity,
+                "traits": tr,
+                "reason": "commit refused: fallback already chosen",
+            })
+        )
         token = _ACTIVE_FLAG_CTX.set({"flag": flag, "identity": identity, "traits": tr, "mode": mode})
         try:
             async def _invoke_next() -> Any:
                 out = next(ctx)
                 return await out if asyncio.iscoroutine(out) else out
 
+            task = asyncio.ensure_future(_invoke_next())
+
+            def _on_late_done(t: asyncio.Future[Any]) -> None:
+                if ctx._fallback_chosen and t.done() and not t.cancelled():
+                    exc = t.exception()
+                    if exc is not None:
+                        self._emit({
+                            "flag": flag,
+                            "kind": "late_failure_after_timeout",
+                            "mode": mode,
+                            "identity": identity,
+                            "traits": tr,
+                            "error_message": str(exc),
+                        })
+
+            task.add_done_callback(_on_late_done)
             try:
-                nv = await asyncio.wait_for(_invoke_next(), timeout=timeout_sec)
+                nv = await asyncio.wait_for(asyncio.shield(task), timeout=timeout_sec)
             except asyncio.TimeoutError as te:
                 ctx.signal_aborted = True
+                ctx._fallback_chosen = True
                 raise te
             if validate is not None:
-                v_out = validate(nv)
-                ok = await v_out if asyncio.iscoroutine(v_out) else v_out
+                try:
+                    v_out = validate(nv)
+                    ok = await v_out if asyncio.iscoroutine(v_out) else v_out
+                except Exception as internal_err:
+                    if ctx.is_committed():
+                        raise
+                    self._emit({
+                        "flag": flag,
+                        "kind": "parachute_internal_error",
+                        "mode": mode,
+                        "identity": identity,
+                        "traits": tr,
+                        "error_message": str(internal_err),
+                    })
+                    cur_res = current()
+                    return await cur_res if asyncio.iscoroutine(cur_res) else cur_res
                 if not ok:
                     raise ValueError("Parachute validator returned False")
             return nv
         except Exception as next_err:
+            ctx._fallback_chosen = True
             if ctx.is_committed():
                 self._emit({"flag": flag, "kind": "post_commit_failure", "mode": mode, "identity": identity, "traits": tr, "error_message": str(next_err)})
                 raise

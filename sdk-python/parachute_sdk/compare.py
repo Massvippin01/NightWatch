@@ -193,18 +193,34 @@ class SchemaContractLearner:
         }
 
 
-def verify_learned_contract(value: Any, contract: dict[str, Any] | None, min_samples: int = 5) -> tuple[bool, str | None]:
-    if not contract or contract.get("sample_count", 0) < min_samples:
+def verify_learned_contract(
+    value: Any,
+    contract: dict[str, Any] | None,
+    *,
+    min_samples: int = 200,
+    min_null_rate_samples: int = 1000,
+    shadow_kind: str | None = None,
+    enforce_in_behaviour_change: bool = False,
+) -> tuple[bool, str | None]:
+    if shadow_kind == "behaviour_change" and not enforce_in_behaviour_change:
+        return True, None
+    sc = contract.get("sample_count", contract.get("sampleCount", 0)) if contract else 0
+    if not contract or sc < min_samples:
         return True, None
     if value is None:
         return False, "Result was None against learned contract"
     actual = _collect_fields(value)
     for field, spec in (contract.get("fields") or {}).items():
+        null_rate = spec.get("null_rate", spec.get("nullRate", 0.0))
+        expected_types = spec.get("types") or []
+        if null_rate > 0.0 or len(expected_types) != 1:
+            continue
         tname = actual.get(field, "undefined")
         is_missing = tname in ("null", "undefined")
-        if is_missing and spec.get("null_rate", 0.0) == 0.0:
-            return False, f"Learned contract violated: '{field}' missing/null"
-        expected_types = spec.get("types") or []
-        if not is_missing and expected_types and tname not in expected_types:
-            return False, f"Learned contract violated: '{field}' expected {expected_types}, got {tname}"
+        if is_missing:
+            if sc >= min_null_rate_samples:
+                return False, f"Learned contract violated: '{field}' missing/null"
+            continue
+        if tname != expected_types[0]:
+            return False, f"Learned contract violated: '{field}' expected {expected_types[0]}, got {tname}"
     return True, None

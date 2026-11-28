@@ -16,6 +16,13 @@ import type {
   ReleaseSpec,
 } from "./types.js";
 
+class ParachuteValidationFailure extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ParachuteValidationFailure";
+  }
+}
+
 export interface ParachuteClientOptions extends ConfigStoreOptions, TransportOptions {
   rng?: () => number;
   defaultTimeoutMs?: number;
@@ -52,6 +59,7 @@ export class ParachuteClient {
       flagsmith: opts.flagsmith,
       staticConfigs: opts.staticConfigs,
       cacheTtlMs: opts.cacheTtlMs,
+      configTimeoutMs: opts.configTimeoutMs,
     });
     this.eventQueue = new ParachuteEventQueue({
       ingestUrl: opts.ingestUrl,
@@ -119,15 +127,15 @@ export class ParachuteClient {
       return await spec.current();
     }
 
-    // SPEC Mechanism 2: shadow is refused when sideEffects === "yes" (G2/G3 safe fallback)
-    if (cfg.mode === "shadow" && spec.sideEffects === "yes") {
+    // SPEC Mechanism 2 / Hole 3: shadow runs ONLY when sideEffects === "none" explicitly
+    if (cfg.mode === "shadow" && spec.sideEffects !== "none") {
       this.eventQueue.enqueue({
         flag,
         kind: "config_refused",
         mode: cfg.mode,
         identity,
         traits,
-        reason: "Shadow mode refused because sideEffects is 'yes'; falling back to current()",
+        reason: `Shadow mode refused because sideEffects must be explicitly 'none' (got '${String((spec as any).sideEffects)}')`,
         timestamp: new Date().toISOString(),
       });
       return await spec.current();
@@ -152,11 +160,26 @@ export class ParachuteClient {
     const scope: AsyncFlagScope = { flag, identity, traits, mode: cfg.mode === "released" ? "released" : "live" };
     let commitCount = 0;
     let committed = false;
+    let fallbackChosen = false;
+    let timedOut = false;
 
     const controller = new AbortController();
     const ctx: ReleaseContext = {
       signal: controller.signal,
       commit: async <R>(fn: () => R | Promise<R>): Promise<R> => {
+        // Hole 1 (G3): once timeout fired or fallback started, refuse late commit without running fn()
+        if (fallbackChosen || timedOut || controller.signal.aborted) {
+          this.eventQueue.enqueue({
+            flag,
+            kind: "late_commit_refused",
+            mode: cfg.mode,
+            identity,
+            traits,
+            reason: "commit refused: fallback already chosen",
+            timestamp: new Date().toISOString(),
+          });
+          throw new Error("commit refused: fallback already chosen");
+        }
         // G3: code marked with side effects never runs twice
         if (commitCount >= 1) {
           throw new Error("Parachute commit violation: ctx.commit() cannot execute more than once");
@@ -170,11 +193,33 @@ export class ParachuteClient {
 
     const tStart = Date.now();
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let raceSettled = false;
+    let nextVal!: T;
+
     try {
-      const nextVal = await this.als.run(scope, async () => {
+      nextVal = await this.als.run(scope, async () => {
         const execPromise = Promise.resolve().then(() => spec.next(ctx));
+        // Hole 2: ensure late rejections after timeout are caught and recorded cleanly (never unhandledRejection)
+        execPromise.catch((lateErr) => {
+          if (raceSettled && (timedOut || fallbackChosen)) {
+            this.eventQueue.enqueue({
+              flag,
+              kind: "late_failure_after_timeout",
+              mode: cfg.mode,
+              identity,
+              traits,
+              reason: "next() rejected after timeout/fallback already chosen",
+              errorMessage: lateErr instanceof Error ? lateErr.message : String(lateErr),
+              location: extractErrorLocation(lateErr),
+              timestamp: new Date().toISOString(),
+            });
+          }
+        });
+
         const timeoutPromise = new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
+            timedOut = true;
+            fallbackChosen = true;
             const err = new Error(`Parachute timeout after ${timeoutMs}ms for flag '${flag}'`);
             err.name = "TimeoutError";
             controller.abort(err);
@@ -182,39 +227,15 @@ export class ParachuteClient {
           }, timeoutMs);
           timer.unref?.();
         });
-        return await Promise.race([execPromise, timeoutPromise]);
+        const raced = await Promise.race([execPromise, timeoutPromise]);
+        raceSettled = true;
+        return raced;
       });
       if (timer) clearTimeout(timer);
       scope.returnedAtMs = Date.now();
-
-      // Custom + declarative + learned contract validation
-      if (spec.validate) {
-        const valid = await spec.validate(nextVal);
-        if (!valid) {
-          throw new Error("Parachute validator returned false");
-        }
-      }
-      const declCheck = runDeclarativeValidators(nextVal, cfg.validators);
-      if (!declCheck.valid) {
-        throw new Error(declCheck.reason || "Parachute declarative validator failed");
-      }
-      const activeContract = cfg.learnedContract ?? this.contractLearner.getContract(flag);
-      const contractCheck = verifyLearnedContract(nextVal, activeContract);
-      if (!contractCheck.valid) {
-        throw new Error(contractCheck.reason || "Parachute learned contract violated");
-      }
-
-      this.eventQueue.enqueue({
-        flag,
-        kind: "execution",
-        mode: cfg.mode,
-        identity,
-        traits,
-        latencyMs: Date.now() - tStart,
-        timestamp: new Date().toISOString(),
-      });
-      return nextVal;
     } catch (nextErr) {
+      raceSettled = true;
+      fallbackChosen = true;
       if (timer) clearTimeout(timer);
       const latencyMs = Date.now() - tStart;
 
@@ -268,6 +289,108 @@ export class ParachuteClient {
         throw currentErr;
       }
     }
+
+    // Hole 6: Isolate Parachute/validator/contract internal exceptions from release regressions
+    let validationFailure: ParachuteValidationFailure | null = null;
+    try {
+      if (spec.validate) {
+        const valid = await spec.validate(nextVal);
+        if (!valid) {
+          validationFailure = new ParachuteValidationFailure("Parachute validator returned false");
+        }
+      }
+      if (!validationFailure) {
+        const declCheck = runDeclarativeValidators(nextVal, cfg.validators);
+        if (!declCheck.valid) {
+          validationFailure = new ParachuteValidationFailure(declCheck.reason || "Parachute declarative validator failed");
+        }
+      }
+      if (!validationFailure) {
+        const activeContract = cfg.learnedContract ?? this.contractLearner.getContract(flag);
+        const contractCheck = verifyLearnedContract(nextVal, activeContract, {
+          minSamples: cfg.learnedContractMinSamples ?? 200,
+          minNullRateSamples: cfg.learnedContractNullMinSamples ?? 1000,
+          shadowKind: cfg.shadowKind,
+          enforceInBehaviourChange: cfg.enforceContractInBehaviourChange,
+        });
+        if (!contractCheck.valid) {
+          validationFailure = new ParachuteValidationFailure(contractCheck.reason || "Parachute learned contract violated");
+        }
+      }
+    } catch (internalErr) {
+      if (committed) throw internalErr;
+      this.eventQueue.enqueue({
+        flag,
+        kind: "parachute_internal_error",
+        mode: cfg.mode,
+        identity,
+        traits,
+        reason: "Internal exception inside validator/contract; falling back without counting regression",
+        errorMessage: internalErr instanceof Error ? internalErr.message : String(internalErr),
+        location: extractErrorLocation(internalErr),
+        latencyMs: Date.now() - tStart,
+        timestamp: new Date().toISOString(),
+      });
+      return await spec.current();
+    }
+
+    if (validationFailure) {
+      const latencyMs = Date.now() - tStart;
+      fallbackChosen = true;
+      if (committed) {
+        this.eventQueue.enqueue({
+          flag,
+          kind: "post_commit_failure",
+          mode: cfg.mode,
+          identity,
+          traits,
+          reason: validationFailure.message,
+          errorMessage: validationFailure.message,
+          latencyMs,
+          timestamp: new Date().toISOString(),
+        });
+        throw validationFailure;
+      }
+      try {
+        const currentVal = await spec.current();
+        this.eventQueue.enqueue({
+          flag,
+          kind: "regression_recovered",
+          mode: cfg.mode,
+          identity,
+          traits,
+          reason: validationFailure.message,
+          errorMessage: validationFailure.message,
+          latencyMs,
+          timestamp: new Date().toISOString(),
+        });
+        return currentVal;
+      } catch (currentErr) {
+        this.eventQueue.enqueue({
+          flag,
+          kind: "both_failed",
+          mode: cfg.mode,
+          identity,
+          traits,
+          reason: "Validation failed on next() and current() failed; not counted",
+          errorMessage: currentErr instanceof Error ? currentErr.message : String(currentErr),
+          latencyMs,
+          timestamp: new Date().toISOString(),
+        });
+        throw currentErr;
+      }
+    }
+
+    this.eventQueue.enqueue({
+      flag,
+      kind: "execution",
+      mode: cfg.mode,
+      identity,
+      traits,
+      latencyMs: Date.now() - tStart,
+      timestamp: new Date().toISOString(),
+    });
+    return nextVal;
   }
 
   private async runShadow<T>(
@@ -321,6 +444,8 @@ export class ParachuteClient {
             isCommitted: () => false,
           };
 
+          let shadowRaceSettled = false;
+          let shadowTimedOut = false;
           const tNext = Date.now();
           let nextVal: T;
           try {
@@ -328,8 +453,23 @@ export class ParachuteClient {
               { flag, identity, traits, mode: "shadow" },
               async () => {
                 const execPromise = Promise.resolve().then(() => spec.next(ctx));
+                execPromise.catch((lateErr) => {
+                  if (shadowRaceSettled && shadowTimedOut) {
+                    this.eventQueue.enqueue({
+                      flag,
+                      kind: "late_failure_after_timeout",
+                      mode: "shadow",
+                      identity,
+                      traits,
+                      reason: "shadow next() rejected after timeout",
+                      errorMessage: lateErr instanceof Error ? lateErr.message : String(lateErr),
+                      timestamp: new Date().toISOString(),
+                    });
+                  }
+                });
                 const timeoutPromise = new Promise<never>((_, reject) => {
                   shadowTimer = setTimeout(() => {
+                    shadowTimedOut = true;
                     const err = new Error(`Parachute shadow timeout after ${timeoutMs}ms`);
                     err.name = "TimeoutError";
                     controller.abort(err);
@@ -337,11 +477,14 @@ export class ParachuteClient {
                   }, timeoutMs);
                   shadowTimer.unref?.();
                 });
-                return await Promise.race([execPromise, timeoutPromise]);
+                const raced = await Promise.race([execPromise, timeoutPromise]);
+                shadowRaceSettled = true;
+                return raced;
               }
             );
             if (shadowTimer) clearTimeout(shadowTimer);
           } catch (shadowErr) {
+            shadowRaceSettled = true;
             if (shadowTimer) clearTimeout(shadowTimer);
             this.eventQueue.enqueue({
               flag,
@@ -361,16 +504,34 @@ export class ParachuteClient {
           }
 
           const nextLatencyMs = Date.now() - tNext;
-          if (spec.validate) {
-            const ok = await spec.validate(nextVal);
-            if (!ok) {
+          try {
+            if (spec.validate) {
+              const ok = await spec.validate(nextVal);
+              if (!ok) {
+                this.eventQueue.enqueue({
+                  flag,
+                  kind: "shadow_error",
+                  mode: "shadow",
+                  identity,
+                  traits,
+                  reason: "Shadow validate() returned false",
+                  latencyMs: nextLatencyMs,
+                  currentLatencyMs,
+                  learnedContract,
+                  timestamp: new Date().toISOString(),
+                });
+                return;
+              }
+            }
+            const decl = runDeclarativeValidators(nextVal, cfg.validators);
+            if (!decl.valid) {
               this.eventQueue.enqueue({
                 flag,
                 kind: "shadow_error",
                 mode: "shadow",
                 identity,
                 traits,
-                reason: "Shadow validate() returned false",
+                reason: decl.reason,
                 latencyMs: nextLatencyMs,
                 currentLatencyMs,
                 learnedContract,
@@ -378,90 +539,86 @@ export class ParachuteClient {
               });
               return;
             }
-          }
-          const decl = runDeclarativeValidators(nextVal, cfg.validators);
-          if (!decl.valid) {
+
+            const shadowKind = cfg.shadowKind ?? "refactor";
+            if (shadowKind === "behaviour_change") {
+              // Behaviour-change shadow judges failures, invariants (validate above), and latency only
+              this.eventQueue.enqueue({
+                flag,
+                kind: "shadow_match",
+                mode: "shadow",
+                identity,
+                traits,
+                reason: "behaviour_change shadow passed invariants",
+                latencyMs: nextLatencyMs,
+                currentLatencyMs,
+                learnedContract,
+                timestamp: new Date().toISOString(),
+              });
+              return;
+            }
+
+            // Refactor shadow: compare current vs next with noise cancellation
+            if (spec.compare) {
+              const equal = spec.compare(currentVal, nextVal);
+              this.eventQueue.enqueue({
+                flag,
+                kind: equal ? "shadow_match" : "shadow_mismatch",
+                mode: "shadow",
+                identity,
+                traits,
+                reason: equal ? undefined : "Custom compare() returned false",
+                diffs: equal
+                  ? undefined
+                  : [
+                      {
+                        path: "$",
+                        kind: "value_mismatch",
+                        current: redactValue(currentVal),
+                        next: redactValue(nextVal),
+                      },
+                    ],
+                noisyPaths: this.calibrator.getNoisyPaths(flag),
+                latencyMs: nextLatencyMs,
+                currentLatencyMs,
+                learnedContract,
+                timestamp: new Date().toISOString(),
+              });
+              return;
+            }
+
+            const noisyPaths = this.calibrator.getNoisyPaths(flag);
+            const diffs = diffValues(currentVal, nextVal, {
+              ...(cfg.compare ?? {}),
+              noisyPaths,
+            });
             this.eventQueue.enqueue({
               flag,
-              kind: "shadow_error",
+              kind: diffs.length === 0 ? "shadow_match" : "shadow_mismatch",
               mode: "shadow",
               identity,
               traits,
-              reason: decl.reason,
+              reason: diffs.length === 0 ? undefined : `Shadow mismatch at ${diffs[0].path}`,
+              diffs: diffs.length === 0 ? undefined : diffs.slice(0, 10),
+              noisyPaths,
               latencyMs: nextLatencyMs,
               currentLatencyMs,
               learnedContract,
               timestamp: new Date().toISOString(),
             });
-            return;
-          }
-
-          const shadowKind = cfg.shadowKind ?? "refactor";
-          if (shadowKind === "behaviour_change") {
-            // Behaviour-change shadow judges failures, invariants (validate above), and latency only
+          } catch (internalErr) {
             this.eventQueue.enqueue({
               flag,
-              kind: "shadow_match",
+              kind: "parachute_internal_error",
               mode: "shadow",
               identity,
               traits,
-              reason: "behaviour_change shadow passed invariants",
-              latencyMs: nextLatencyMs,
-              currentLatencyMs,
-              learnedContract,
+              reason: "Internal exception in shadow validator/comparer",
+              errorMessage: internalErr instanceof Error ? internalErr.message : String(internalErr),
               timestamp: new Date().toISOString(),
             });
             return;
           }
-
-          // Refactor shadow: compare current vs next with noise cancellation
-          if (spec.compare) {
-            const equal = spec.compare(currentVal, nextVal);
-            this.eventQueue.enqueue({
-              flag,
-              kind: equal ? "shadow_match" : "shadow_mismatch",
-              mode: "shadow",
-              identity,
-              traits,
-              reason: equal ? undefined : "Custom compare() returned false",
-              diffs: equal
-                ? undefined
-                : [
-                    {
-                      path: "$",
-                      kind: "value_mismatch",
-                      current: redactValue(currentVal),
-                      next: redactValue(nextVal),
-                    },
-                  ],
-              noisyPaths: this.calibrator.getNoisyPaths(flag),
-              latencyMs: nextLatencyMs,
-              currentLatencyMs,
-              learnedContract,
-              timestamp: new Date().toISOString(),
-            });
-            return;
-          }
-
-          const noisyPaths = this.calibrator.getNoisyPaths(flag);
-          const diffs = diffValues(currentVal, nextVal, {
-            ...(cfg.compare ?? {}),
-            noisyPaths,
-          });
-          this.eventQueue.enqueue({
-            flag,
-            kind: diffs.length === 0 ? "shadow_match" : "shadow_mismatch",
-            mode: "shadow",
-            identity,
-            traits,
-            reason: diffs.length === 0 ? undefined : `Shadow mismatch at ${diffs[0].path}`,
-            diffs: diffs.length === 0 ? undefined : diffs.slice(0, 10),
-            noisyPaths,
-            latencyMs: nextLatencyMs,
-            currentLatencyMs,
-            learnedContract,
-            timestamp: new Date().toISOString(),
-          });
         } catch {
           // Never throw from background shadow (G2)
         }

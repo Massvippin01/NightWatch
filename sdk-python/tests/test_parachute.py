@@ -136,3 +136,128 @@ def test_async_timeout_and_chaos_unreachable():
         identity="u5",
     )
     assert out == "safe_current"
+
+
+def test_p1_1_hardening_holes_python():
+    import inspect
+    events = []
+    tracked = []
+
+    class DummyFs:
+        def get_identity_flags(self, *a, **kw):
+            import time
+            time.sleep(0.5)
+            raise TimeoutError("slow flagsmith")
+
+        def track_event(self, name, **kw):
+            tracked.append(name)
+
+    client = ParachuteClient(flagsmith=DummyFs(), on_event=events.append, config_timeout_ms=30)
+
+    # Hole 3: side_effects is required with NO default
+    sig = inspect.signature(client.release)
+    assert sig.parameters["side_effects"].default is inspect.Parameter.empty
+    with pytest.raises(TypeError):
+        client.release("f", current=lambda: 1, next=lambda ctx: 2)  # type: ignore[call-arg]
+
+    # Hole 3b: typo/unknown side_effects refuses shadow
+    client.set_static_config("sh_typo", {"mode": "shadow", "shadowSample": 1.0})
+    ran = {"next": 0}
+    res = client.release(
+        "sh_typo",
+        current=lambda: "cur",
+        next=lambda ctx: ran.__setitem__("next", 1) or "nxt",
+        side_effects="maybe",
+        identity="u-typo",
+    )
+    client.flush()
+    assert res == "cur"
+    assert ran["next"] == 0
+    assert events[-1]["kind"] == "config_refused"
+
+    # Hole 6: validator exception -> parachute_internal_error, NO regression
+    client.set_static_config("val_boom", {"mode": "live"})
+    def _broken_validator(val):
+        raise RuntimeError("validator internal crash")
+
+    res2 = client.release(
+        "val_boom",
+        current=lambda: "safe",
+        next=lambda ctx: "candidate",
+        validate=_broken_validator,
+        side_effects="none",
+        identity="u-val",
+    )
+    assert res2 == "safe"
+    assert events[-1]["kind"] == "parachute_internal_error"
+    assert tracked == []
+    assert sig is not None
+
+    # Hole 4: slow Flagsmith (500ms) hits config_timeout_ms (30ms) and falls back immediately
+    import time
+    t_cfg0 = time.monotonic()
+    res_slow_cfg = client.release(
+        "unseen_slow_flag",
+        current=lambda: "fast_fallback",
+        next=lambda ctx: "slow_next",
+        side_effects="none",
+        identity="u-slow-cfg",
+    )
+    elapsed_ms = (time.monotonic() - t_cfg0) * 1000
+    assert res_slow_cfg == "fast_fallback"
+    assert elapsed_ms < 250
+
+    # Hole 5: learned contract needs >=200 samples (or >=1000 for null-rate) and is off in behaviour_change
+    from parachute_sdk.compare import verify_learned_contract
+    small_contract = {"sample_count": 50, "fields": {"a": {"types": ["number"], "null_rate": 0.0}}}
+    assert verify_learned_contract({"b": 1}, small_contract)[0] is True
+    mature_contract = {"sample_count": 250, "fields": {"a": {"types": ["number"], "null_rate": 0.0}}}
+    assert verify_learned_contract({"b": 1}, mature_contract)[0] is True  # <1000 for missing key
+    assert verify_learned_contract({"a": "wrong"}, mature_contract)[0] is False  # wrong type at >=200
+    assert verify_learned_contract({"a": "wrong"}, mature_contract, shadow_kind="behaviour_change")[0] is True
+
+    # Hole 1 & 2 (async): commit refused after timeout + late failure caught without unhandled task exception
+    async def _async_late_holes():
+        client.set_static_config("async_late", {"mode": "live", "timeoutMs": 20})
+        charges = []
+
+        async def _slow_late_commit_and_reject(ctx):
+            await asyncio.sleep(0.06)
+            ctx.commit(lambda: charges.append("bad_charge"))
+            raise RuntimeError("late boom")
+
+        async def _slow_late_reject(ctx):
+            await asyncio.sleep(0.06)
+            raise RuntimeError("late unhandled boom")
+
+        from parachute_sdk.release import ReleaseContext
+        refused_ctx = ReleaseContext(_fallback_chosen=True)
+        with pytest.raises(RuntimeError, match="commit refused: fallback already chosen"):
+            refused_ctx.commit(lambda: charges.append("never"))
+        assert charges == []
+
+        out_a = await client.async_release(
+            "async_late",
+            current=lambda: "old_safe",
+            next=_slow_late_commit_and_reject,
+            side_effects="yes",
+            identity="u-async-1",
+        )
+        assert out_a == "old_safe"
+        await asyncio.sleep(0.08)
+        assert charges == []
+        assert any(e["kind"] == "late_commit_refused" for e in events)
+
+        out_b = await client.async_release(
+            "async_late",
+            current=lambda: "old_safe_2",
+            next=_slow_late_reject,
+            side_effects="none",
+            identity="u-async-2",
+        )
+        assert out_b == "old_safe_2"
+        await asyncio.sleep(0.08)
+        assert any(e["kind"] == "late_failure_after_timeout" for e in events)
+
+    asyncio.run(_async_late_holes())
+
