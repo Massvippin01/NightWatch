@@ -15,6 +15,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/primitives";
+import { PasskeyStepUpModal, type StepUpRequest } from "@/components/PasskeyStepUpModal";
+import { fetchParachuteSession, parachuteFetch, type ParachuteSessionUser } from "@/lib/parachuteAuth";
 
 interface AgentProposalView {
   id: string;
@@ -85,17 +87,6 @@ interface AgentInboxResponse {
   lastLlmUsed?: { model: string | null; provider: string | null; cached: boolean; label: string } | null;
 }
 
-interface ConfirmPromptState {
-  proposalId: string;
-  flag: string;
-  title: string;
-  targetMode: string;
-  approver: string;
-  confirmationToken: string;
-  summary: string;
-  audienceImpact: string;
-}
-
 interface ChatTurn {
   id: string;
   question: string;
@@ -108,8 +99,11 @@ interface ChatTurn {
 
 export function AgentInboxPanel({ flag }: { flag?: string }) {
   const [data, setData] = useState<AgentInboxResponse | null>(null);
-  const [approver, setApprover] = useState("Alice");
-  const [confirmPrompt, setConfirmPrompt] = useState<ConfirmPromptState | null>(null);
+  const [sessionUser, setSessionUser] = useState<ParachuteSessionUser | null>(null);
+  const [stepUpState, setStepUpState] = useState<{
+    proposal: AgentProposalView;
+    request: StepUpRequest;
+  } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState("");
@@ -121,7 +115,11 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
       const endpoint = flag
         ? `/api/parachute/agent/releases/${encodeURIComponent(flag)}`
         : "/api/parachute/agent/inbox";
-      const res = await fetch(endpoint, { cache: "no-store" });
+      const [res, sess] = await Promise.all([
+        fetch(endpoint, { cache: "no-store" }),
+        fetchParachuteSession(),
+      ]);
+      setSessionUser(sess.user);
       if (!res.ok) return;
       const json = await res.json();
       setData({
@@ -144,8 +142,13 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
 
   useEffect(() => {
     load();
+    const onSess = () => load();
+    window.addEventListener("parachute-session-changed", onSess);
     const timer = setInterval(load, 2000);
-    return () => clearInterval(timer);
+    return () => {
+      window.removeEventListener("parachute-session-changed", onSess);
+      clearInterval(timer);
+    };
   }, [load]);
 
   const handleWatchNow = async () => {
@@ -153,9 +156,8 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
     setBusyId("watch-now");
     setError(null);
     try {
-      const res = await fetch(`/api/parachute/agent/releases/${encodeURIComponent(flag)}/watch`, {
+      const res = await parachuteFetch(`/api/parachute/agent/releases/${encodeURIComponent(flag)}/watch`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
       const json = await res.json();
@@ -173,57 +175,36 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
 
   const handleApproveClick = async (prop: AgentProposalView) => {
     setError(null);
-    const name = approver.trim();
     if (prop.requiresConfirmationToken) {
-      if (!name) {
-        setError("Enter your approver name before confirming risk-raising proposals.");
-        return;
-      }
-      setBusyId(prop.id);
-      try {
-        const res = await fetch(
-          `/api/parachute/releases/${encodeURIComponent(prop.flag)}/confirmations`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              approver: name,
-              action: "promote",
-              targetMode: prop.targetMode || "shadow",
-            }),
-          }
-        );
-        const json = await res.json();
-        if (!res.ok) {
-          setError(json.error || "Could not prepare confirmation preview.");
-        } else {
-          setConfirmPrompt({
-            proposalId: prop.id,
-            flag: prop.flag,
-            title: prop.title,
-            targetMode: json.toMode || prop.targetMode || "shadow",
-            approver: name,
-            confirmationToken: json.confirmationToken,
-            summary: json.summary,
-            audienceImpact: json.audienceImpact,
-          });
-        }
-      } catch (e: any) {
-        setError(e?.message || "Failed preparing confirmation");
-      } finally {
-        setBusyId(null);
-      }
+      const targetMode = (prop.targetMode || (prop.kind === "setup_shadow" ? "shadow" : prop.kind === "go_live" ? "live" : "released")) as "off" | "shadow" | "live" | "released";
+      const req: StepUpRequest =
+        prop.kind === "setup_shadow"
+          ? {
+              flag: prop.flag,
+              action: "setup_shadow",
+              targetMode: "shadow",
+              title: `Approve Setup Shadow · ${prop.flag}`,
+              previewSummary: prop.evidenceSummary || prop.reason,
+            }
+          : {
+              flag: prop.flag,
+              action: "settings_patch",
+              targetMode,
+              settings: { mode: targetMode },
+              title: `Passkey Approve · ${prop.title}`,
+              previewSummary: prop.evidenceSummary || prop.reason,
+            };
+      setStepUpState({ proposal: prop, request: req });
       return;
     }
 
     setBusyId(prop.id);
     try {
-      const res = await fetch(
+      const res = await parachuteFetch(
         `/api/parachute/agent/releases/${encodeURIComponent(prop.flag)}/proposals/${encodeURIComponent(prop.id)}/approve`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ approver: name || "human" }),
+          body: JSON.stringify({}),
         }
       );
       const json = await res.json();
@@ -239,46 +220,15 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
     }
   };
 
-  const handleConfirmApply = async () => {
-    if (!confirmPrompt) return;
-    setBusyId(confirmPrompt.proposalId);
-    setError(null);
-    try {
-      const res = await fetch(
-        `/api/parachute/agent/releases/${encodeURIComponent(confirmPrompt.flag)}/proposals/${encodeURIComponent(confirmPrompt.proposalId)}/approve`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            approver: confirmPrompt.approver,
-            confirmationToken: confirmPrompt.confirmationToken,
-          }),
-        }
-      );
-      const json = await res.json();
-      if (!res.ok) {
-        setError(json.error || "Could not execute approved proposal.");
-      } else {
-        setConfirmPrompt(null);
-        await load();
-      }
-    } catch (e: any) {
-      setError(e?.message || "Failed applying proposal");
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   const handleReject = async (prop: AgentProposalView) => {
     setBusyId(prop.id);
     setError(null);
     try {
-      const res = await fetch(
+      const res = await parachuteFetch(
         `/api/parachute/agent/releases/${encodeURIComponent(prop.flag)}/proposals/${encodeURIComponent(prop.id)}/reject`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ approver: approver.trim() || "human" }),
+          body: JSON.stringify({}),
         }
       );
       const json = await res.json();
@@ -301,9 +251,8 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
     setChatBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/parachute/agent/chat", {
+      const res = await parachuteFetch("/api/parachute/agent/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message, ...(flag ? { flag } : {}) }),
       });
       const json = await res.json();
@@ -376,14 +325,6 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
                 {busyId === "watch-now" ? "Analyzing..." : "Watch & Explain"}
               </button>
             )}
-            <input
-              type="text"
-              aria-label="Agent approver name"
-              placeholder="Approver name"
-              value={approver}
-              onChange={(e) => setApprover(e.target.value)}
-              className="px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white w-36"
-            />
           </div>
         </div>
       </CardHeader>
@@ -396,39 +337,24 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
           </div>
         )}
 
-        {confirmPrompt && (
-          <div
-            data-testid="agent-confirmation-dialog"
-            className="rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-500/40 dark:bg-amber-500/10 p-4 space-y-3"
-          >
-            <div className="text-sm font-semibold text-amber-950 dark:text-amber-200">
-              Human Confirmation Required — What changes, for whom ({confirmPrompt.flag} → {confirmPrompt.targetMode})
-            </div>
-            <p className="text-sm text-amber-900 dark:text-amber-300">{confirmPrompt.summary}</p>
-            <p className="text-xs text-amber-800 dark:text-amber-400">
-              Audience impact: {confirmPrompt.audienceImpact} · Token: {confirmPrompt.confirmationToken.slice(0, 8)}...
-            </p>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                disabled={busyId === confirmPrompt.proposalId}
-                onClick={handleConfirmApply}
-                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
-              >
-                {busyId === confirmPrompt.proposalId
-                  ? "Applying via Flagsmith CLI..."
-                  : `Confirm & Apply as ${confirmPrompt.approver}`}
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmPrompt(null)}
-                className="px-3 py-2 rounded-lg border border-zinc-300 dark:border-slate-700 text-xs text-zinc-700 dark:text-slate-300"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
+        <PasskeyStepUpModal
+          request={stepUpState?.request ?? null}
+          user={sessionUser}
+          onClose={() => setStepUpState(null)}
+          onVerified={async (passkeyAssertion) => {
+            if (!stepUpState) return;
+            const res = await parachuteFetch(
+              `/api/parachute/agent/releases/${encodeURIComponent(stepUpState.proposal.flag)}/proposals/${encodeURIComponent(stepUpState.proposal.id)}/approve`,
+              {
+                method: "POST",
+                body: JSON.stringify({ passkeyAssertion }),
+              }
+            );
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || "Could not execute approved proposal.");
+            await load();
+          }}
+        />
 
         {/* Pending Proposals & Plan Cards */}
         {(pendingProposals.length > 0 || plans.length > 0) && (

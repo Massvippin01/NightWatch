@@ -1,20 +1,30 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Bell,
   Check,
   CheckCircle2,
   Cloud,
   Copy,
+  Fingerprint,
   KeyRound,
+  LogIn,
   Plus,
   Server,
   Shield,
   Trash2,
   Users,
 } from "lucide-react";
+import { startRegistration } from "@simplewebauthn/browser";
 import { Card, CardContent, CardHeader, CardTitle, SkeletonCard } from "@/components/ui/primitives";
+import {
+  fetchParachuteSession,
+  notifySessionChanged,
+  parachuteFetch,
+  type ParachuteSessionUser,
+} from "@/lib/parachuteAuth";
 
 interface ApiKeyView {
   id: string;
@@ -44,17 +54,20 @@ interface ProjectSettingsData {
   };
   team: Array<{
     id: string;
+    username: string;
     name: string;
     email: string;
     role: "owner" | "approver" | "viewer";
+    passkeyCount?: number;
     createdAt: string;
   }>;
-  activeMemberId: string;
   updatedAt: string;
 }
 
 export default function ProjectSettingsPage() {
   const [settings, setSettings] = useState<ProjectSettingsData | null>(null);
+  const [sessionUser, setSessionUser] = useState<ParachuteSessionUser | null>(null);
+  const [authRequired, setAuthRequired] = useState(false);
   const [keys, setKeys] = useState<ApiKeyView[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -73,13 +86,23 @@ export default function ProjectSettingsPage() {
   const [copiedSecret, setCopiedSecret] = useState(false);
 
   const [newMemberName, setNewMemberName] = useState("");
+  const [newMemberUsername, setNewMemberUsername] = useState("");
+  const [newMemberPassword, setNewMemberPassword] = useState("");
   const [newMemberEmail, setNewMemberEmail] = useState("");
   const [newMemberRole, setNewMemberRole] = useState<"owner" | "approver" | "viewer">("approver");
+  const [passkeyLabel, setPasskeyLabel] = useState("Browser Passkey");
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch("/api/parachute/project-settings", { cache: "no-store" });
+      const sess = await fetchParachuteSession();
+      setSessionUser(sess.user);
+      const res = await parachuteFetch("/api/parachute/project-settings", { cache: "no-store" });
+      if (res.status === 401) {
+        setAuthRequired(true);
+        return;
+      }
       if (!res.ok) return;
+      setAuthRequired(false);
       const json = await res.json();
       const ps: ProjectSettingsData | undefined = json.projectSettings;
       if (ps) {
@@ -98,18 +121,19 @@ export default function ProjectSettingsPage() {
 
   useEffect(() => {
     load();
+    const handler = () => load();
+    window.addEventListener("parachute-session-changed", handler);
+    return () => window.removeEventListener("parachute-session-changed", handler);
   }, [load]);
 
-  const activeMember = settings?.team.find((m) => m.id === settings.activeMemberId);
+  const isOwner = sessionUser?.role === "owner";
 
   const saveConnection = async () => {
     setErrorMsg(null);
     setStatusMsg(null);
-    const res = await fetch("/api/parachute/project-settings", {
+    const res = await parachuteFetch("/api/parachute/project-settings", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        actor: activeMember?.name || "human",
         flagsmithMode,
         flagsmithApiUrl,
       }),
@@ -125,18 +149,21 @@ export default function ProjectSettingsPage() {
 
   const toggleEnvironment = async (name: string) => {
     if (!settings) return;
+    setErrorMsg(null);
     const nextEnvs = settings.environments.map((e) => ({
       ...e,
       active: e.name === name,
     }));
-    const res = await fetch("/api/parachute/project-settings", {
+    const res = await parachuteFetch("/api/parachute/project-settings", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ actor: activeMember?.name || "human", environments: nextEnvs }),
+      body: JSON.stringify({ environments: nextEnvs }),
     });
     if (res.ok) {
       setStatusMsg(`Switched active environment to '${name}'`);
       await load();
+    } else {
+      const err = await res.json();
+      setErrorMsg(err.error || "Failed switching environment");
     }
   };
 
@@ -147,11 +174,9 @@ export default function ProjectSettingsPage() {
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
-    const res = await fetch("/api/parachute/project-settings", {
+    const res = await parachuteFetch("/api/parachute/project-settings", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        actor: activeMember?.name || "human",
         notifications: {
           slackWebhookUrl: slackUrl,
           emailRecipients,
@@ -163,6 +188,9 @@ export default function ProjectSettingsPage() {
     if (res.ok) {
       setStatusMsg(testNotification ? "Test notification recorded ✓" : "Notification settings saved ✓");
       await load();
+    } else {
+      const err = await res.json();
+      setErrorMsg(err.error || "Failed updating notifications");
     }
   };
 
@@ -170,11 +198,9 @@ export default function ProjectSettingsPage() {
     e.preventDefault();
     setErrorMsg(null);
     setCreatedSecret(null);
-    const res = await fetch("/api/parachute/keys", {
+    const res = await parachuteFetch("/api/parachute/keys", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        actor: activeMember?.name || "human",
         name: newKeyName.trim() || `${newKeyScope}-key`,
         scope: newKeyScope,
         allowedFlags: newKeyFlags
@@ -195,63 +221,125 @@ export default function ProjectSettingsPage() {
   };
 
   const revokeKey = async (id: string) => {
-    const res = await fetch(`/api/parachute/keys/${encodeURIComponent(id)}/revoke`, {
+    setErrorMsg(null);
+    const res = await parachuteFetch(`/api/parachute/keys/${encodeURIComponent(id)}/revoke`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ actor: activeMember?.name || "human" }),
+      body: JSON.stringify({}),
     });
     if (res.ok) {
       setStatusMsg("API key revoked ✓");
       await load();
+    } else {
+      const json = await res.json();
+      setErrorMsg(json.error || "Failed revoking API key");
     }
   };
 
-  const switchSession = async (memberId: string) => {
-    const res = await fetch("/api/parachute/project-settings/team", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ activeMemberId: memberId }),
-    });
-    if (res.ok) {
-      window.dispatchEvent(new CustomEvent("parachute-session-changed"));
+  const registerPasskey = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const optRes = await parachuteFetch("/api/parachute/auth/passkey/register/options", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      const optJson = await optRes.json();
+      if (!optRes.ok) {
+        setErrorMsg(optJson.error || "Could not start passkey registration");
+        return;
+      }
+      const regResp = await startRegistration({ optionsJSON: optJson.options });
+      const verRes = await parachuteFetch("/api/parachute/auth/passkey/register/verify", {
+        method: "POST",
+        body: JSON.stringify({
+          challengeId: optJson.challengeId,
+          response: regResp,
+          name: passkeyLabel.trim() || "Browser Passkey",
+        }),
+      });
+      const verJson = await verRes.json();
+      if (!verRes.ok) {
+        setErrorMsg(verJson.error || "Passkey verification failed");
+        return;
+      }
+      notifySessionChanged();
+      setStatusMsg(`Passkey '${verJson.passkey.name}' registered for @${sessionUser?.username} ✓`);
       await load();
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Passkey registration cancelled or failed.");
     }
   };
 
   const changeRole = async (memberId: string, role: "owner" | "approver" | "viewer") => {
-    const res = await fetch("/api/parachute/project-settings/team", {
+    setErrorMsg(null);
+    const res = await parachuteFetch("/api/parachute/project-settings/team", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ actor: activeMember?.name || "Owner", memberId, role }),
+      body: JSON.stringify({ memberId, role }),
     });
     if (res.ok) {
-      window.dispatchEvent(new CustomEvent("parachute-session-changed"));
+      notifySessionChanged();
+      setStatusMsg("Updated member role ✓");
       await load();
+    } else {
+      const json = await res.json();
+      setErrorMsg(json.error || "Only an owner can change roles.");
     }
   };
 
   const addMember = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newMemberName.trim()) return;
-    const res = await fetch("/api/parachute/project-settings/team", {
+    setErrorMsg(null);
+    if (!newMemberName.trim() || !newMemberPassword) {
+      setErrorMsg("Name and initial password are required to create a team account.");
+      return;
+    }
+    const res = await parachuteFetch("/api/parachute/project-settings/team", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        actor: activeMember?.name || "Owner",
         member: {
+          username: newMemberUsername.trim() || newMemberName.trim().toLowerCase(),
           name: newMemberName.trim(),
           email: newMemberEmail.trim() || undefined,
+          password: newMemberPassword,
           role: newMemberRole,
         },
       }),
     });
+    const json = await res.json();
     if (res.ok) {
       setNewMemberName("");
+      setNewMemberUsername("");
+      setNewMemberPassword("");
       setNewMemberEmail("");
-      window.dispatchEvent(new CustomEvent("parachute-session-changed"));
+      notifySessionChanged();
+      setStatusMsg("Created team user account ✓");
       await load();
+    } else {
+      setErrorMsg(json.error || "Failed creating team account.");
     }
   };
+
+  if (authRequired) {
+    return (
+      <div className="max-w-lg mx-auto py-8">
+        <Card>
+          <CardHeader>
+            <CardTitle>Sign in required</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4 text-sm text-zinc-600 dark:text-slate-400">
+            <p>Project settings, team roles, and API keys are protected. Sign in to continue.</p>
+            <Link
+              href="/login"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+            >
+              <LogIn className="h-4 w-4" />
+              Go to Sign In / Setup Owner →
+            </Link>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   if (!settings) {
     return (
@@ -520,56 +608,87 @@ export default function ProjectSettingsPage() {
         </CardContent>
       </Card>
 
-      {/* 3. Team Roles (owner / approver / viewer) */}
+      {/* 3. Team Roles (owner / approver / viewer) & Passkeys */}
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
             <Users className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-            <CardTitle>Team Roles &amp; Approver Session</CardTitle>
+            <CardTitle>Team Accounts, Passkeys &amp; Roles</CardTitle>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-xs text-zinc-600 dark:text-slate-400">
-            Only logged-in <strong className="text-zinc-900 dark:text-white">owner</strong> and{" "}
-            <strong className="text-zinc-900 dark:text-white">approver</strong> members can confirm risk-raising changes.{" "}
-            <strong className="text-zinc-900 dark:text-white">viewer</strong> accounts are blocked from raising risk.
+            Only signed-in <strong className="text-zinc-900 dark:text-white">owner</strong> and{" "}
+            <strong className="text-zinc-900 dark:text-white">approver</strong> accounts with a registered passkey can approve risk-raising changes. Only an <strong className="text-zinc-900 dark:text-white">owner</strong> can assign or change roles.
           </p>
+
+          {sessionUser && (
+            <div className="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs">
+                <div className="font-semibold text-zinc-900 dark:text-white flex items-center gap-1.5">
+                  <Fingerprint className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  Your Passkeys (@{sessionUser.username} · {sessionUser.passkeys.length} registered)
+                </div>
+                <div className="text-zinc-600 dark:text-slate-400 mt-0.5">
+                  Required for WebAuthn step-up before promoting modes or loosening thresholds.
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  aria-label="New passkey label"
+                  value={passkeyLabel}
+                  onChange={(e) => setPasskeyLabel(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white w-36"
+                />
+                <button
+                  type="button"
+                  onClick={registerPasskey}
+                  data-testid="settings-register-passkey-btn"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                >
+                  <Fingerprint className="h-3.5 w-3.5" />
+                  Register Passkey
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="divide-y divide-zinc-200 dark:divide-slate-800 text-xs">
             {settings.team.map((m) => {
-              const isCurrent = m.id === settings.activeMemberId;
+              const isCurrent = m.id === sessionUser?.id;
               return (
                 <div key={m.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
-                      {m.name}
+                      {m.name} <span className="font-mono text-zinc-500">@{m.username}</span>
                       {isCurrent && (
                         <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300 text-[10px]">
-                          Active session
+                          You
                         </span>
                       )}
+                      <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-slate-800 text-zinc-600 dark:text-slate-300 text-[10px] font-mono">
+                        {m.passkeyCount ?? 0} passkey{(m.passkeyCount ?? 0) === 1 ? "" : "s"}
+                      </span>
                     </div>
                     <div className="text-zinc-500 dark:text-slate-400">{m.email}</div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <select
-                      aria-label={`Role for ${m.name}`}
-                      value={m.role}
-                      onChange={(e) => changeRole(m.id, e.target.value as any)}
-                      className="px-2.5 py-1 rounded-lg border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
-                    >
-                      <option value="owner">owner</option>
-                      <option value="approver">approver</option>
-                      <option value="viewer">viewer</option>
-                    </select>
-                    {!isCurrent && (
-                      <button
-                        type="button"
-                        onClick={() => switchSession(m.id)}
-                        className="px-2.5 py-1 rounded-lg border border-zinc-300 dark:border-slate-700 hover:bg-zinc-100 dark:hover:bg-slate-800 text-zinc-800 dark:text-slate-200 font-medium"
+                    {isOwner ? (
+                      <select
+                        aria-label={`Role for ${m.name}`}
+                        value={m.role}
+                        onChange={(e) => changeRole(m.id, e.target.value as any)}
+                        className="px-2.5 py-1 rounded-lg border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
                       >
-                        Switch session
-                      </button>
+                        <option value="owner">owner</option>
+                        <option value="approver">approver</option>
+                        <option value="viewer">viewer</option>
+                      </select>
+                    ) : (
+                      <span className="px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-slate-800 font-mono text-xs text-zinc-700 dark:text-slate-300">
+                        {m.role}
+                      </span>
                     )}
                   </div>
                 </div>
@@ -577,39 +696,49 @@ export default function ProjectSettingsPage() {
             })}
           </div>
 
-          <form onSubmit={addMember} className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2 border-t border-zinc-100 dark:border-slate-800 items-end">
-            <input
-              type="text"
-              placeholder="Name (e.g. Carol)"
-              value={newMemberName}
-              onChange={(e) => setNewMemberName(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
-            />
-            <input
-              type="email"
-              placeholder="carol@company.com"
-              value={newMemberEmail}
-              onChange={(e) => setNewMemberEmail(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
-            />
-            <select
-              aria-label="New member role"
-              value={newMemberRole}
-              onChange={(e) => setNewMemberRole(e.target.value as any)}
-              className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
-            >
-              <option value="approver">approver</option>
-              <option value="viewer">viewer</option>
-              <option value="owner">owner</option>
-            </select>
-            <button
-              type="submit"
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-900 text-xs font-semibold"
-            >
-              <Shield className="h-3.5 w-3.5" />
-              Add Member
-            </button>
-          </form>
+          {isOwner && (
+            <form onSubmit={addMember} className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 pt-2 border-t border-zinc-100 dark:border-slate-800 items-end">
+              <input
+                type="text"
+                placeholder="Username (e.g. bob)"
+                value={newMemberUsername}
+                onChange={(e) => setNewMemberUsername(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
+              />
+              <input
+                type="text"
+                placeholder="Display Name (e.g. Bob)"
+                value={newMemberName}
+                onChange={(e) => setNewMemberName(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
+              />
+              <input
+                type="password"
+                placeholder="Initial password"
+                value={newMemberPassword}
+                onChange={(e) => setNewMemberPassword(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
+              />
+              <select
+                aria-label="New member role"
+                value={newMemberRole}
+                onChange={(e) => setNewMemberRole(e.target.value as any)}
+                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
+              >
+                <option value="approver">approver</option>
+                <option value="viewer">viewer</option>
+                <option value="owner">owner</option>
+              </select>
+              <button
+                type="submit"
+                data-testid="add-member-submit-btn"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-900 text-xs font-semibold"
+              >
+                <Shield className="h-3.5 w-3.5" />
+                Add Account
+              </button>
+            </form>
+          )}
         </CardContent>
       </Card>
 

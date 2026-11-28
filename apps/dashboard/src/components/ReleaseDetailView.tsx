@@ -13,6 +13,8 @@ import {
   ReleaseUsersTab,
 } from "./release-room/ReleaseShadowFailuresUsersTabs";
 import { FullParachuteSettings, ReleaseSettingsTab } from "./release-room/ReleaseSettingsTab";
+import { PasskeyStepUpModal, type StepUpRequest } from "./PasskeyStepUpModal";
+import { fetchParachuteSession, parachuteFetch, type ParachuteSessionUser } from "@/lib/parachuteAuth";
 import { formatFeatureTitle, PlainRolloutDetail } from "@/lib/plain";
 
 type ReleaseRoomTab = "live" | "shadow" | "failures" | "users" | "settings" | "history" | "agent";
@@ -94,7 +96,8 @@ export function ReleaseDetailView({ id }: { id: string }) {
   const [activeTab, setActiveTab] = useState<ReleaseRoomTab>("live");
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [activeApprover, setActiveApprover] = useState("Alice");
+  const [sessionUser, setSessionUser] = useState<ParachuteSessionUser | null>(null);
+  const [stepUpRequest, setStepUpRequest] = useState<StepUpRequest | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -125,14 +128,12 @@ export function ReleaseDetailView({ id }: { id: string }) {
   }, [load]);
 
   useEffect(() => {
-    fetch("/api/parachute/project-settings", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => {
-        const ps = j?.projectSettings;
-        const m = ps?.team?.find((t: any) => t.id === ps.activeMemberId);
-        if (m?.name) setActiveApprover(m.name);
-      })
-      .catch(() => {});
+    const refreshSess = () => {
+      fetchParachuteSession().then((s) => setSessionUser(s.user)).catch(() => {});
+    };
+    refreshSess();
+    window.addEventListener("parachute-session-changed", refreshSess);
+    return () => window.removeEventListener("parachute-session-changed", refreshSess);
   }, []);
 
   // Keyboard shortcuts 1..7 inside Release Room
@@ -154,11 +155,9 @@ export function ReleaseDetailView({ id }: { id: string }) {
     if (!parachuteRel) return;
     const prev = parachuteRel.settings.compare?.ignorePaths || [];
     const next = Array.from(new Set([...prev, noisePath]));
-    await fetch(`/api/parachute/releases/${encodeURIComponent(parachuteRel.flag)}/settings`, {
+    await parachuteFetch(`/api/parachute/releases/${encodeURIComponent(parachuteRel.flag)}/settings`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        approver: activeApprover,
         settings: { compare: { ...parachuteRel.settings.compare, ignorePaths: next } },
       }),
     });
@@ -167,27 +166,13 @@ export function ReleaseDetailView({ id }: { id: string }) {
 
   const handleUnquarantine = async (identity: string) => {
     if (!parachuteRel) return;
-    const confRes = await fetch(
-      `/api/parachute/releases/${encodeURIComponent(parachuteRel.flag)}/confirmations`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approver: activeApprover, action: "unquarantine" }),
-      }
-    );
-    if (!confRes.ok) return;
-    const conf = await confRes.json();
-    await fetch(`/api/parachute/releases/${encodeURIComponent(parachuteRel.flag)}/actions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "unquarantine",
-        identity,
-        approver: activeApprover,
-        confirmationToken: conf.confirmationToken,
-      }),
+    setStepUpRequest({
+      flag: parachuteRel.flag,
+      action: "unquarantine",
+      identity,
+      title: `Unquarantine User '${identity}'`,
+      previewSummary: `Remove per-user quarantine override for '${identity}' on '${parachuteRel.flag}' (risk-raising action).`,
     });
-    await load();
   };
 
   if (!loaded) {
@@ -428,6 +413,29 @@ export function ReleaseDetailView({ id }: { id: string }) {
       )}
 
       {activeTab === "agent" && <AgentInboxPanel flag={flagName} />}
+
+      <PasskeyStepUpModal
+        request={stepUpRequest}
+        user={sessionUser}
+        onClose={() => setStepUpRequest(null)}
+        onVerified={async (passkeyAssertion) => {
+          if (!stepUpRequest) return;
+          const res = await parachuteFetch(
+            `/api/parachute/releases/${encodeURIComponent(stepUpRequest.flag)}/actions`,
+            {
+              method: "POST",
+              body: JSON.stringify({
+                action: "unquarantine",
+                identity: stepUpRequest.identity,
+                passkeyAssertion,
+              }),
+            }
+          );
+          const json = await res.json();
+          if (!res.ok) throw new Error(json.error || "Failed unquarantine");
+          await load();
+        }}
+      />
     </div>
   );
 }

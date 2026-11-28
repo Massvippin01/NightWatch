@@ -1,11 +1,12 @@
 import type * as http from "node:http";
-import { MODE_RISK_RANK, authenticateApiKey, consumeConfirmationToken } from "./store.js";
+import { MODE_RISK_RANK, authenticateApiKey } from "./store.js";
 import type {
   ParachuteApiKeyRecord,
   ParachuteDbState,
   ParachuteKeyScope,
   ParachuteMode,
   ParachuteSettings,
+  UserAccountRecord,
 } from "./types.js";
 
 export class ParachuteAuthError extends Error {
@@ -171,6 +172,16 @@ export function isRiskRaisingPatch(
       reason: `Increasing shadowSample (${current.shadowSample} -> ${patch.shadowSample}) increases candidate execution.`,
     };
   }
+  if (
+    patch.timeoutMs !== undefined &&
+    patch.timeoutMs > current.timeoutMs &&
+    (current.mode === "live" || current.mode === "released")
+  ) {
+    return {
+      raising: true,
+      reason: `Increasing timeoutMs (${current.timeoutMs} -> ${patch.timeoutMs}) lengthens slow-path exposure.`,
+    };
+  }
   if (patch.autoActions) {
     if (
       patch.autoActions.confirmedUsers !== undefined &&
@@ -190,22 +201,61 @@ export function isRiskRaisingPatch(
         reason: `Increasing regressionRatePct (${current.autoActions.regressionRatePct}% -> ${patch.autoActions.regressionRatePct}%) delays safety stops.`,
       };
     }
+    if (
+      patch.autoActions.minRateSamples !== undefined &&
+      patch.autoActions.minRateSamples > current.autoActions.minRateSamples
+    ) {
+      return {
+        raising: true,
+        reason: `Increasing minRateSamples (${current.autoActions.minRateSamples} -> ${patch.autoActions.minRateSamples}) delays rate triggers.`,
+      };
+    }
+    if (
+      patch.autoActions.mismatchRatePct !== undefined &&
+      patch.autoActions.mismatchRatePct > current.autoActions.mismatchRatePct
+    ) {
+      return {
+        raising: true,
+        reason: `Increasing mismatchRatePct (${current.autoActions.mismatchRatePct}% -> ${patch.autoActions.mismatchRatePct}%) loosens mismatch threshold.`,
+      };
+    }
+    if (
+      patch.autoActions.quarantineTtlSeconds !== undefined &&
+      patch.autoActions.quarantineTtlSeconds < current.autoActions.quarantineTtlSeconds
+    ) {
+      return {
+        raising: true,
+        reason: `Shortening quarantineTtlSeconds (${current.autoActions.quarantineTtlSeconds}s -> ${patch.autoActions.quarantineTtlSeconds}s) unquarantines users earlier.`,
+      };
+    }
+    if (
+      patch.autoActions.quarantineCap !== undefined &&
+      patch.autoActions.quarantineCap < current.autoActions.quarantineCap
+    ) {
+      return {
+        raising: true,
+        reason: `Lowering quarantineCap (${current.autoActions.quarantineCap} -> ${patch.autoActions.quarantineCap}) caps per-user isolation.`,
+      };
+    }
   }
   return { raising: false };
 }
 
 /**
- * Enforces SPEC Mechanism 7 / G5 + P2.1 Human Session / Confirmation Boundary:
+ * EnforcesSPEC Mechanism 7 / G5 + P3.1 Cryptographic Human-Proof Boundary:
  * - Browser & ingest keys cannot modify release controls.
- * - Agent keys can ONLY lower risk (lower_mode, quarantine, stop_segment, sweep).
- * - Raising risk requires a human confirmation flow (one-time confirmationToken from Dashboard
- *   Approve modal showing 'what changes, for whom'); NEVER an API key of any scope alone (including admin).
+ * - Agent/admin API keys can ONLY lower risk (lower_mode, quarantine, stop_segment, sweep).
+ * - Viewer accounts cannot modify release controls or raise risk (even with a passkey).
+ * - Raising risk requires BOTH a cryptographically verified human session (owner or approver)
+ *   AND a fresh single-use WebAuthn passkey assertion bound to the exact change (<= 2 min TTL).
+ * - Localhost origin or body 'approver' strings grant ZERO authority anywhere.
  */
 export function enforceAsymmetricRiskControl(params: {
   db: ParachuteDbState;
   flag: string;
   keyRecord: ParachuteApiKeyRecord | null;
-  isLocalhostHuman?: boolean;
+  sessionUser?: UserAccountRecord | null;
+  verifiedPasskeyUser?: UserAccountRecord | null;
   actionType:
     | "settings_patch"
     | "settings_undo"
@@ -217,10 +267,8 @@ export function enforceAsymmetricRiskControl(params: {
     | "promote";
   currentSettings?: ParachuteSettings;
   nextSettingsPatch?: Partial<ParachuteSettings>;
-  approverHuman?: string;
-  confirmationToken?: string;
 }): { isRiskRaising: boolean; confirmedByHuman?: string } {
-  const { db, flag, keyRecord, actionType, currentSettings, nextSettingsPatch, approverHuman, confirmationToken } =
+  const { keyRecord, sessionUser, verifiedPasskeyUser, actionType, currentSettings, nextSettingsPatch } =
     params;
 
   if (keyRecord && (keyRecord.scope === "ingest" || keyRecord.scope === "browser")) {
@@ -233,7 +281,6 @@ export function enforceAsymmetricRiskControl(params: {
   let isRiskRaising =
     actionType === "raise_risk" || actionType === "unquarantine" || actionType === "promote";
   let raisingReason = `Action '${actionType}' increases release risk.`;
-  let targetMode: ParachuteMode | undefined = nextSettingsPatch?.mode;
 
   if ((actionType === "settings_patch" || actionType === "settings_undo") && currentSettings && nextSettingsPatch) {
     const check = isRiskRaisingPatch(currentSettings, nextSettingsPatch);
@@ -257,38 +304,37 @@ export function enforceAsymmetricRiskControl(params: {
   }
 
   if (!isRiskRaising) {
-    if (!keyRecord && !params.isLocalhostHuman) {
-      throw new ParachuteAuthError(401, "Missing API key.");
+    if (sessionUser) {
+      if (sessionUser.role === "viewer") {
+        throw new ParachuteAuthError(403, "Forbidden: 'viewer' role cannot modify release controls.");
+      }
+      return { isRiskRaising: false };
+    }
+    if (!keyRecord) {
+      throw new ParachuteAuthError(401, "Missing authenticated human session or API key.");
     }
     return { isRiskRaising: false };
   }
 
-  // Risk-raising path: NEVER allowed with any API key alone (even admin)!
-  // Must present an unconsumed one-time confirmationToken minted by Dashboard 'Approve' flow.
-  if (!approverHuman || !approverHuman.trim()) {
+  // Risk-raising path: NEVER allowed with any API key alone, localhost, or body approver name!
+  if (!sessionUser) {
     throw new ParachuteAuthError(
       403,
-      `G5 violation: ${raisingReason} Raising risk requires Dashboard Approve flow with human 'approver' and one-time 'confirmationToken' (no API key alone).`
+      `G5 violation: ${raisingReason} Raising risk requires a logged-in human session (HttpOnly cookie) and fresh passkey verification.`
     );
   }
-  if (!confirmationToken || !confirmationToken.trim()) {
+  if (sessionUser.role !== "owner" && sessionUser.role !== "approver") {
     throw new ParachuteAuthError(
       403,
-      `G5 violation: API keys (including admin) cannot raise risk alone. Present the one-time 'confirmationToken' from the Dashboard 'Approve' flow.`
+      `G5 violation: user '${sessionUser.username}' has role '${sessionUser.role}'; raising risk requires 'owner' or 'approver'.`
     );
   }
-  const consumed = consumeConfirmationToken(db, {
-    token: confirmationToken.trim(),
-    flag,
-    approver: approverHuman.trim(),
-    targetMode,
-  });
-  if (!consumed) {
+  if (!verifiedPasskeyUser || verifiedPasskeyUser.id !== sessionUser.id) {
     throw new ParachuteAuthError(
       403,
-      "G5 violation: Invalid, expired, mismatched, or already-used confirmationToken from Dashboard 'Approve' flow."
+      `G5 violation: Raising risk requires a fresh WebAuthn passkey assertion bound to this exact change.`
     );
   }
 
-  return { isRiskRaising: true, confirmedByHuman: consumed.approver };
+  return { isRiskRaising: true, confirmedByHuman: verifiedPasskeyUser.username };
 }

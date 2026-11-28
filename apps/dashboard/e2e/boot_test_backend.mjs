@@ -8,6 +8,7 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "parachute-ui-e2e-"));
 process.env.PARACHUTE_DB_PATH = path.join(tmpDir, "parachute-db.json");
 process.env.STATE_FILE_PATH = path.join(tmpDir, "state.json");
 process.env.HISTORY_FILE_PATH = path.join(tmpDir, "history.json");
+if (!process.env.DEMO_MODE) process.env.DEMO_MODE = "true";
 
 const repoRoot = "c:/Users/massv/Desktop/NightWatch";
 const { createReadOnlyApiServer } = await import(

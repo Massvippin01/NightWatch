@@ -1,5 +1,4 @@
 import type * as http from "node:http";
-import { isLocalhostRequest } from "../wizard.js";
 import {
   IngestRateLimiter,
   ParachuteAuthError,
@@ -13,8 +12,8 @@ import {
   performRiskAction,
   processIngestEvents,
   subscribeReleaseStream,
-  undoReleaseSettings,
   updateReleaseSettings,
+  undoReleaseSettings,
 } from "./brain.js";
 import {
   createCliFlagsmithSyncAdapter,
@@ -24,7 +23,6 @@ import {
   appendAuditLog,
   buildWhatChangesSummary,
   createApiKeyRecord,
-  createConfirmationToken,
   ensureAgentState,
   ensureProjectSettings,
   ensureReleaseRecord,
@@ -42,7 +40,21 @@ import {
   runAgentWatchAndExplain,
   type AgentRuntimeOptions,
 } from "./agent/core.js";
-import type { ParachuteKeyScope, ParachuteMode } from "./types.js";
+import type { ParachuteKeyScope, ParachuteMode, UserAccountRecord } from "./types.js";
+import {
+  authenticateHumanSession,
+  beginPasskeyLogin,
+  beginPasskeyRegistration,
+  beginPasskeyStepUp,
+  buildClearCookieHeaders,
+  buildSessionSetCookieHeaders,
+  createUserSession,
+  destroyHumanSession,
+  finishPasskeyLogin,
+  finishPasskeyRegistration,
+  hashPassword,
+  verifyPassword,
+} from "./webauthn.js";
 
 const sharedRateLimiter = new IngestRateLimiter();
 
@@ -72,9 +84,47 @@ function readJsonBodyLimited(req: http.IncomingMessage, maxBytes = 1_048_576): P
   });
 }
 
-function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
+function sendJson(
+  res: http.ServerResponse,
+  status: number,
+  body: unknown,
+  cookies?: string[]
+): void {
+  if (cookies && cookies.length > 0) {
+    res.setHeader("Set-Cookie", cookies);
+  }
   res.statusCode = status;
   res.end(JSON.stringify(body));
+}
+
+function toPublicUser(u: UserAccountRecord) {
+  return {
+    id: u.id,
+    username: u.username,
+    displayName: u.displayName,
+    email: u.email,
+    role: u.role,
+    passkeys: (u.passkeys ?? []).map((pk) => ({
+      id: pk.id,
+      name: pk.name,
+      deviceType: pk.deviceType,
+      backedUp: pk.backedUp,
+      createdAt: pk.createdAt,
+    })),
+    createdAt: u.createdAt,
+  };
+}
+
+function buildTeamView(db: ReturnType<typeof loadParachuteDb>) {
+  return (db.users ?? []).map((u) => ({
+    id: u.id,
+    username: u.username,
+    name: u.displayName || u.username,
+    email: u.email,
+    role: u.role,
+    passkeyCount: u.passkeys?.length ?? 0,
+    createdAt: u.createdAt,
+  }));
 }
 
 /**
@@ -100,6 +150,17 @@ export async function handleParachuteRoutes(
 
     if (method === "GET" && urlPath === "/api/parachute/health") {
       sendJson(res, 200, { ok: true, releases: Object.keys(db.releases).length });
+      return true;
+    }
+
+    if (method === "GET" && urlPath === "/api/parachute/auth/session") {
+      const sess = authenticateHumanSession(req, db, { requireCsrf: false });
+      sendJson(res, 200, {
+        authenticated: Boolean(sess),
+        needsBootstrap: (db.users ?? []).length === 0,
+        demoMode: process.env.DEMO_MODE === "true",
+        user: sess ? toPublicUser(sess.user) : null,
+      });
       return true;
     }
 
@@ -169,8 +230,14 @@ export async function handleParachuteRoutes(
     }
 
     if (method === "GET" && urlPath === "/api/parachute/project-settings") {
-      if (!isLocalhostRequest(req)) {
+      if (rawKey) {
         requireScopedKey(db, rawKey, ["admin", "agent"]);
+      } else {
+        const sess = authenticateHumanSession(req, db, { requireCsrf: false });
+        if (!sess) {
+          sendJson(res, 401, { error: "Authentication required to read project settings." });
+          return true;
+        }
       }
       const ps = ensureProjectSettings(db);
       const maskedKeys = db.apiKeys.map((k) => ({
@@ -183,13 +250,22 @@ export async function handleParachuteRoutes(
         createdAt: k.createdAt,
         revokedAt: k.revokedAt,
       }));
-      sendJson(res, 200, { projectSettings: ps, keys: maskedKeys });
+      sendJson(res, 200, {
+        projectSettings: { ...ps, team: buildTeamView(db) },
+        keys: maskedKeys,
+      });
       return true;
     }
 
     if (method === "GET" && urlPath === "/api/parachute/audit") {
-      if (!isLocalhostRequest(req)) {
+      if (rawKey) {
         requireScopedKey(db, rawKey, ["admin", "agent"]);
+      } else {
+        const sess = authenticateHumanSession(req, db, { requireCsrf: false });
+        if (!sess) {
+          sendJson(res, 401, { error: "Authentication required to read audit log." });
+          return true;
+        }
       }
       const reqUrl = new URL(req.url || urlPath, "http://localhost");
       const flagFilter = reqUrl.searchParams.get("flag") || "";
@@ -244,8 +320,18 @@ export async function handleParachuteRoutes(
     }
 
     if (method === "GET" && urlPath === "/api/parachute/keys") {
-      if (!isLocalhostRequest(req) || rawKey) {
+      if (rawKey) {
         requireScopedKey(db, rawKey, ["admin"]);
+      } else {
+        const sess = authenticateHumanSession(req, db, { requireCsrf: false });
+        if (!sess) {
+          sendJson(res, 401, { error: "Authentication required to list API keys." });
+          return true;
+        }
+        if (sess.user.role !== "owner") {
+          sendJson(res, 403, { error: "Forbidden: Only an owner can view project API keys." });
+          return true;
+        }
       }
       const safeKeys = db.apiKeys.map((k) => ({
         id: k.id,
@@ -268,10 +354,246 @@ export async function handleParachuteRoutes(
 
     const body = await readJsonBodyLimited(req);
 
-    if (urlPath === "/api/parachute/keys") {
-      if (!isLocalhostRequest(req) || rawKey) {
-        requireScopedKey(db, rawKey, ["admin"]);
+    // --- Authentication, Passkey Registration & Bound Step-Up (G5) ---
+    if (urlPath === "/api/parachute/auth/bootstrap") {
+      if ((db.users ?? []).length > 0) {
+        sendJson(res, 403, { error: "Owner account already exists. Sign in instead." });
+        return true;
       }
+      const username = String(body?.username || "").trim();
+      const password = String(body?.password || "");
+      if (username.length < 2 || password.length < 4) {
+        sendJson(res, 400, { error: "Username (>= 2 chars) and password (>= 4 chars) are required." });
+        return true;
+      }
+      if (!Array.isArray(db.users)) db.users = [];
+      const user: UserAccountRecord = {
+        id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        username,
+        displayName: String(body?.displayName || username).trim() || username,
+        email: String(body?.email || `${username.toLowerCase()}@parachute.local`).trim(),
+        role: "owner",
+        passwordHash: hashPassword(password),
+        passkeys: [],
+        createdAt: new Date().toISOString(),
+      };
+      db.users.push(user);
+      const { rawToken, csrfToken } = createUserSession(db, user.id);
+      appendAuditLog(db, {
+        category: "security",
+        action: "owner_bootstrapped",
+        actor: user.username,
+        actorRole: "owner",
+        detail: `Initial owner account '${user.username}' bootstrapped`,
+      });
+      saveParachuteDb(db);
+      sendJson(
+        res,
+        201,
+        { ok: true, user: toPublicUser(user), csrfToken },
+        buildSessionSetCookieHeaders(rawToken, csrfToken)
+      );
+      return true;
+    }
+
+    if (urlPath === "/api/parachute/auth/login") {
+      const username = String(body?.username || "").trim();
+      const password = String(body?.password || "");
+      const user = (db.users ?? []).find(
+        (u) =>
+          u.username.toLowerCase() === username.toLowerCase() ||
+          u.email.toLowerCase() === username.toLowerCase()
+      );
+      if (!user || !verifyPassword(password, user.passwordHash)) {
+        sendJson(res, 401, { error: "Invalid username or password." });
+        return true;
+      }
+      const { rawToken, csrfToken } = createUserSession(db, user.id);
+      appendAuditLog(db, {
+        category: "security",
+        action: "human_login_password",
+        actor: user.username,
+        actorRole: user.role,
+        detail: `User '${user.username}' signed in with password`,
+      });
+      saveParachuteDb(db);
+      sendJson(
+        res,
+        200,
+        { ok: true, user: toPublicUser(user), csrfToken },
+        buildSessionSetCookieHeaders(rawToken, csrfToken)
+      );
+      return true;
+    }
+
+    if (urlPath === "/api/parachute/auth/logout") {
+      const existing = authenticateHumanSession(req, db, { requireCsrf: false });
+      if (existing) {
+        authenticateHumanSession(req, db, { requireCsrf: true });
+        destroyHumanSession(req, db);
+        saveParachuteDb(db);
+      }
+      sendJson(res, 200, { ok: true }, buildClearCookieHeaders());
+      return true;
+    }
+
+    if (urlPath === "/api/parachute/auth/passkey/register/options") {
+      const sess = authenticateHumanSession(req, db, { requireCsrf: true });
+      if (!sess) {
+        sendJson(res, 401, { error: "Sign in before registering a passkey." });
+        return true;
+      }
+      const reg = await beginPasskeyRegistration(db, sess.user, req);
+      saveParachuteDb(db);
+      sendJson(res, 200, reg);
+      return true;
+    }
+
+    if (urlPath === "/api/parachute/auth/passkey/register/verify") {
+      const sess = authenticateHumanSession(req, db, { requireCsrf: true });
+      if (!sess) {
+        sendJson(res, 401, { error: "Sign in before verifying passkey registration." });
+        return true;
+      }
+      const pk = await finishPasskeyRegistration(db, sess.user, {
+        challengeId: String(body?.challengeId || ""),
+        response: body?.response,
+        name: typeof body?.name === "string" ? body.name : undefined,
+      });
+      appendAuditLog(db, {
+        category: "security",
+        action: "passkey_registered",
+        actor: sess.user.username,
+        actorRole: sess.user.role,
+        detail: `Registered passkey '${pk.name}' (${pk.id.slice(0, 12)}...)`,
+      });
+      saveParachuteDb(db);
+      sendJson(res, 200, { ok: true, passkey: { id: pk.id, name: pk.name, createdAt: pk.createdAt }, user: toPublicUser(sess.user) });
+      return true;
+    }
+
+    if (urlPath === "/api/parachute/auth/passkey/login/options") {
+      const opts = await beginPasskeyLogin(
+        db,
+        typeof body?.username === "string" ? body.username : undefined,
+        req
+      );
+      saveParachuteDb(db);
+      sendJson(res, 200, opts);
+      return true;
+    }
+
+    if (urlPath === "/api/parachute/auth/passkey/login/verify") {
+      const loginRes = await finishPasskeyLogin(db, {
+        challengeId: String(body?.challengeId || ""),
+        response: body?.response,
+      });
+      appendAuditLog(db, {
+        category: "security",
+        action: "human_login_passkey",
+        actor: loginRes.user.username,
+        actorRole: loginRes.user.role,
+        detail: `User '${loginRes.user.username}' signed in with WebAuthn passkey`,
+      });
+      saveParachuteDb(db);
+      sendJson(
+        res,
+        200,
+        { ok: true, user: toPublicUser(loginRes.user), csrfToken: loginRes.csrfToken },
+        buildSessionSetCookieHeaders(loginRes.rawToken, loginRes.csrfToken)
+      );
+      return true;
+    }
+
+    if (urlPath === "/api/parachute/auth/passkey/step-up/options") {
+      const sess = authenticateHumanSession(req, db, { requireCsrf: true });
+      if (!sess) {
+        sendJson(res, 401, { error: "Human login session is required for passkey step-up." });
+        return true;
+      }
+      const flag = String(body?.flag || "").trim();
+      if (!flag) {
+        sendJson(res, 400, { error: "Flag name is required for passkey step-up binding." });
+        return true;
+      }
+      const rel = ensureReleaseRecord(db, flag, 1);
+      const requestedAction = String(body?.action || "settings_patch");
+      let actionType = requestedAction;
+      let toMode: ParachuteMode = rel.settings.mode;
+      let settingsPatch: Record<string, unknown> | undefined;
+      let identity: string | undefined;
+
+      if (requestedAction === "settings_undo") {
+        actionType = "settings_undo";
+        const peekPrev = rel.settingsHistory[rel.settingsHistory.length - 1];
+        toMode = peekPrev?.mode ?? rel.settings.mode;
+      } else if (requestedAction === "setup_shadow") {
+        actionType = "setup_shadow";
+        toMode = "shadow";
+      } else if (
+        requestedAction === "promote" ||
+        requestedAction === "raise_risk" ||
+        requestedAction === "unquarantine"
+      ) {
+        actionType = requestedAction;
+        toMode = (body?.targetMode as ParachuteMode | undefined) ?? rel.settings.mode;
+        identity = typeof body?.identity === "string" ? body.identity : undefined;
+      } else {
+        actionType = "settings_patch";
+        settingsPatch =
+          body?.settings && typeof body.settings === "object"
+            ? (body.settings as Record<string, unknown>)
+            : {};
+        toMode =
+          (settingsPatch.mode as ParachuteMode | undefined) ??
+          (body?.targetMode as ParachuteMode | undefined) ??
+          rel.settings.mode;
+      }
+
+      const preview = buildWhatChangesSummary({
+        rel,
+        targetMode: toMode,
+        actionType,
+        nextShadowSample:
+          typeof settingsPatch?.shadowSample === "number" ? settingsPatch.shadowSample : undefined,
+      });
+
+      const stepUp = await beginPasskeyStepUp(
+        db,
+        sess.user,
+        {
+          flag,
+          actionType,
+          fromMode: rel.settings.mode,
+          toMode,
+          ...(settingsPatch ? { settingsPatch } : {}),
+          ...(identity ? { identity } : {}),
+          summary: preview.summary,
+        },
+        req
+      );
+      saveParachuteDb(db);
+      sendJson(res, 201, {
+        ...stepUp,
+        ...preview,
+        approver: sess.user.username,
+        approverRole: sess.user.role,
+      });
+      return true;
+    }
+
+    if (urlPath === "/api/parachute/keys") {
+      const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["admin"]) : null;
+      const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: true }) : null;
+      if (!keyRecord && !sess) {
+        sendJson(res, 401, { error: "Owner session or admin API key required." });
+        return true;
+      }
+      if (sess && sess.user.role !== "owner") {
+        sendJson(res, 403, { error: "Forbidden: Only an owner can create API keys." });
+        return true;
+      }
+      const actor = sess?.user.username || keyRecord?.name || "admin-key";
       const scope = body?.scope as ParachuteKeyScope;
       if (scope !== "browser" && scope !== "ingest" && scope !== "agent" && scope !== "admin") {
         sendJson(res, 400, {
@@ -286,7 +608,8 @@ export async function handleParachuteRoutes(
       appendAuditLog(db, {
         category: "security",
         action: "api_key_created",
-        actor: typeof body?.actor === "string" ? body.actor : "human",
+        actor,
+        actorRole: sess?.user.role || "admin-key",
         detail: `Created '${created.record.name}' (${created.record.scope} scope, prefix ${created.record.prefix}...)`,
       });
       saveParachuteDb(db);
@@ -306,9 +629,17 @@ export async function handleParachuteRoutes(
     }
 
     if (urlPath.startsWith("/api/parachute/keys/") && urlPath.endsWith("/revoke")) {
-      if (!isLocalhostRequest(req) || rawKey) {
-        requireScopedKey(db, rawKey, ["admin"]);
+      const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["admin"]) : null;
+      const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: true }) : null;
+      if (!keyRecord && !sess) {
+        sendJson(res, 401, { error: "Owner session or admin API key required." });
+        return true;
       }
+      if (sess && sess.user.role !== "owner") {
+        sendJson(res, 403, { error: "Forbidden: Only an owner can revoke API keys." });
+        return true;
+      }
+      const actor = sess?.user.username || keyRecord?.name || "admin-key";
       const keyId = decodeURIComponent(
         urlPath.slice("/api/parachute/keys/".length, -"/revoke".length)
       );
@@ -321,7 +652,8 @@ export async function handleParachuteRoutes(
       appendAuditLog(db, {
         category: "security",
         action: "api_key_revoked",
-        actor: typeof body?.actor === "string" ? body.actor : "human",
+        actor,
+        actorRole: sess?.user.role || "admin-key",
         detail: `Revoked key '${found.name}' (${found.scope})`,
       });
       saveParachuteDb(db);
@@ -330,9 +662,17 @@ export async function handleParachuteRoutes(
     }
 
     if (urlPath === "/api/parachute/project-settings") {
-      if (!isLocalhostRequest(req) || rawKey) {
-        requireScopedKey(db, rawKey, ["admin"]);
+      const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["admin"]) : null;
+      const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: true }) : null;
+      if (!keyRecord && !sess) {
+        sendJson(res, 401, { error: "Owner session or admin API key required." });
+        return true;
       }
+      if (sess && sess.user.role !== "owner") {
+        sendJson(res, 403, { error: "Forbidden: Only an owner can update project settings." });
+        return true;
+      }
+      const actor = sess?.user.username || keyRecord?.name || "admin-key";
       const ps = ensureProjectSettings(db);
       if (body?.flagsmithMode === "cloud" || body?.flagsmithMode === "self-hosted") {
         ps.flagsmithMode = body.flagsmithMode;
@@ -371,79 +711,107 @@ export async function handleParachuteRoutes(
       appendAuditLog(db, {
         category: "settings",
         action: body?.testNotification ? "notification_test" : "project_settings_updated",
-        actor: typeof body?.actor === "string" ? body.actor : "human",
+        actor,
+        actorRole: sess?.user.role || "admin-key",
         detail: body?.testNotification
           ? `Tested project notifications (Slack=${Boolean(ps.notifications.slackWebhookUrl)}, GitHub=${Boolean(ps.notifications.githubCommentsEnabled)})`
           : `Updated Flagsmith (${ps.flagsmithMode}: ${ps.flagsmithApiUrl}) and notification settings`,
       });
       saveParachuteDb(db);
-      sendJson(res, 200, { ok: true, projectSettings: ps });
+      sendJson(res, 200, { ok: true, projectSettings: { ...ps, team: buildTeamView(db) } });
       return true;
     }
 
     if (urlPath === "/api/parachute/project-settings/team") {
-      if (!isLocalhostRequest(req) || rawKey) {
-        requireScopedKey(db, rawKey, ["admin"]);
+      // Strictly requires authenticated Owner session + CSRF (never API keys, never localhost, never non-owners)
+      const sess = authenticateHumanSession(req, db, { requireCsrf: true });
+      if (!sess) {
+        sendJson(res, 401, { error: "Human owner session required to manage team accounts." });
+        return true;
       }
+      if (sess.user.role !== "owner") {
+        sendJson(res, 403, { error: "Forbidden: Only an owner can add members or change roles." });
+        return true;
+      }
+      if (!Array.isArray(db.users)) db.users = [];
       const ps = ensureProjectSettings(db);
-      if (typeof body?.activeMemberId === "string") {
-        const m = ps.team.find((t) => t.id === body.activeMemberId);
-        if (!m) {
-          sendJson(res, 404, { error: "Team member not found." });
+
+      if (body?.member && typeof body.member.name === "string") {
+        const username = String(body.member.username || body.member.name)
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9_.-]/g, "");
+        const password = String(body.member.password || "");
+        if (username.length < 2 || password.length < 4) {
+          sendJson(res, 400, { error: "Member username (>= 2 chars) and initial password (>= 4 chars) are required." });
           return true;
         }
-        ps.activeMemberId = m.id;
-        appendAuditLog(db, {
-          category: "team",
-          action: "session_switched",
-          actor: m.name,
-          actorRole: m.role,
-          detail: `Active human session switched to ${m.name} (${m.role})`,
-        });
-      } else if (body?.member && typeof body.member.name === "string") {
+        if (db.users.some((u) => u.username.toLowerCase() === username)) {
+          sendJson(res, 409, { error: `Username '${username}' already exists.` });
+          return true;
+        }
         const role =
           body.member.role === "owner" ||
           body.member.role === "approver" ||
           body.member.role === "viewer"
             ? body.member.role
             : "viewer";
-        const newMember = {
-          id: `member-${Date.now()}`,
-          name: body.member.name.trim(),
-          email: String(body.member.email || `${body.member.name.toLowerCase()}@parachute.local`),
+        const newUser: UserAccountRecord = {
+          id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          username,
+          displayName: body.member.name.trim() || username,
+          email: String(body.member.email || `${username}@parachute.local`).trim(),
           role,
+          passwordHash: hashPassword(password),
+          passkeys: [],
           createdAt: new Date().toISOString(),
         };
-        ps.team.push(newMember);
+        db.users.push(newUser);
         appendAuditLog(db, {
           category: "team",
           action: "team_member_added",
-          actor: typeof body?.actor === "string" ? body.actor : "Owner",
-          detail: `Added team member ${newMember.name} with role '${newMember.role}'`,
+          actor: sess.user.username,
+          actorRole: "owner",
+          detail: `Owner '${sess.user.username}' created user '${newUser.username}' with role '${newUser.role}'`,
         });
-      } else if (typeof body?.memberId === "string" && (body?.role === "owner" || body?.role === "approver" || body?.role === "viewer")) {
-        const target = ps.team.find((t) => t.id === body.memberId);
+      } else if (
+        typeof body?.memberId === "string" &&
+        (body?.role === "owner" || body?.role === "approver" || body?.role === "viewer")
+      ) {
+        const target = db.users.find((u) => u.id === body.memberId);
         if (!target) {
-          sendJson(res, 404, { error: "Team member not found." });
+          sendJson(res, 404, { error: "User account not found." });
+          return true;
+        }
+        const ownerCount = db.users.filter((u) => u.role === "owner").length;
+        if (target.role === "owner" && body.role !== "owner" && ownerCount <= 1) {
+          sendJson(res, 400, { error: "Cannot demote the last remaining owner." });
           return true;
         }
         target.role = body.role;
         appendAuditLog(db, {
           category: "team",
           action: "team_role_changed",
-          actor: typeof body?.actor === "string" ? body.actor : "Owner",
-          detail: `Changed role of ${target.name} to '${target.role}'`,
+          actor: sess.user.username,
+          actorRole: "owner",
+          detail: `Owner '${sess.user.username}' changed role of '${target.username}' to '${target.role}'`,
         });
+      } else {
+        sendJson(res, 400, { error: "Expected member creation payload or { memberId, role }." });
+        return true;
       }
       ps.updatedAt = new Date().toISOString();
       saveParachuteDb(db);
-      sendJson(res, 200, { ok: true, projectSettings: ps });
+      sendJson(res, 200, { ok: true, projectSettings: { ...ps, team: buildTeamView(db) } });
       return true;
     }
 
     if (urlPath === "/api/parachute/connect/test-event") {
-      if (!isLocalhostRequest(req)) {
-        requireScopedKey(db, rawKey, ["admin", "ingest"]);
+      const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["admin", "ingest"]) : null;
+      const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: true }) : null;
+      if (!keyRecord && !sess) {
+        sendJson(res, 401, { error: "Authenticated session or ingest/admin API key required." });
+        return true;
       }
       const flag = String(body?.flag || "new_checkout").trim() || "new_checkout";
       const kind = String(body?.kind || "execution");
@@ -539,55 +907,11 @@ export async function handleParachuteRoutes(
     if (urlPath.startsWith("/api/parachute/releases/")) {
       const rest = urlPath.slice("/api/parachute/releases/".length);
 
-      // Dashboard 'Approve' step 1: preview 'what changes, for whom' + mint one-time confirmationToken
+      // Deprecated G5-vulnerable endpoint permanently disabled
       if (rest.endsWith("/confirmations")) {
-        const flag = decodeURIComponent(rest.slice(0, -"/confirmations".length));
-        const approver = typeof body?.approver === "string" ? body.approver.trim() : "";
-        if (!approver) {
-          sendJson(res, 400, { error: "Human 'approver' name is required to prepare confirmation." });
-          return true;
-        }
-        const ps = ensureProjectSettings(db);
-        const matchedMember =
-          ps.team.find((m) => m.name.toLowerCase() === approver.toLowerCase()) ||
-          ps.team.find((m) => m.id === ps.activeMemberId);
-        if (matchedMember && matchedMember.role === "viewer") {
-          sendJson(res, 403, {
-            error: `Forbidden: '${matchedMember.name}' has role 'viewer'. Raising risk requires a logged-in approver or owner.`,
-          });
-          return true;
-        }
-        const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["admin", "agent"]) : null;
-        if (!keyRecord && !isLocalhostRequest(req)) {
-          sendJson(res, 403, { error: "Dashboard Approve confirmation is only reachable from localhost." });
-          return true;
-        }
-        if (keyRecord?.scope === "agent") {
-          sendJson(res, 403, { error: "G5 violation: agent keys cannot mint human approval confirmations." });
-          return true;
-        }
-        const rel = ensureReleaseRecord(db, flag, keyRecord?.projectId ?? 1);
-        const actionType = String(body?.action || "settings_patch");
-        const targetMode = (body?.targetMode ?? body?.settings?.mode) as ParachuteMode | undefined;
-        const preview = buildWhatChangesSummary({
-          rel,
-          targetMode,
-          actionType,
-          nextShadowSample: body?.settings?.shadowSample,
-        });
-        const conf = createConfirmationToken(db, {
-          flag,
-          approver,
-          actionType,
-          targetMode: preview.toMode,
-          summary: preview.summary,
-        });
-        saveParachuteDb(db);
-        sendJson(res, 201, {
-          confirmationToken: conf.token,
-          approver: conf.approver,
-          expiresAt: conf.expiresAt,
-          ...preview,
+        sendJson(res, 403, {
+          error:
+            "Forbidden: localhost / approver-name /confirmations endpoint has been permanently removed (G5). Risk-raising actions require a logged-in human session + WebAuthn passkey step-up assertion.",
         });
         return true;
       }
@@ -595,8 +919,9 @@ export async function handleParachuteRoutes(
       if (rest.endsWith("/settings/undo")) {
         const flag = decodeURIComponent(rest.slice(0, -"/settings/undo".length));
         const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["admin"]) : null;
-        if (!keyRecord && !isLocalhostRequest(req)) {
-          sendJson(res, 401, { error: "Missing API key or localhost human session." });
+        const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: true }) : null;
+        if (!keyRecord && !sess) {
+          sendJson(res, 401, { error: "Human login session or admin API key required." });
           return true;
         }
         const reverted = await undoReleaseSettings({
@@ -604,10 +929,8 @@ export async function handleParachuteRoutes(
           sync: syncAdapter,
           flag,
           keyRecord,
-          isLocalhostHuman: !keyRecord && isLocalhostRequest(req),
-          approver: typeof body?.approver === "string" ? body.approver : undefined,
-          confirmationToken:
-            typeof body?.confirmationToken === "string" ? body.confirmationToken : undefined,
+          sessionUser: sess?.user ?? null,
+          passkeyAssertion: body?.passkeyAssertion,
         });
         saveParachuteDb(db);
         if (!reverted) {
@@ -621,8 +944,9 @@ export async function handleParachuteRoutes(
       if (rest.endsWith("/settings")) {
         const flag = decodeURIComponent(rest.slice(0, -"/settings".length));
         const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["agent", "admin"]) : null;
-        if (!keyRecord && !isLocalhostRequest(req)) {
-          sendJson(res, 401, { error: "Missing API key or localhost human session." });
+        const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: true }) : null;
+        if (!keyRecord && !sess) {
+          sendJson(res, 401, { error: "Human login session or API key required." });
           return true;
         }
         if (keyRecord) {
@@ -634,10 +958,8 @@ export async function handleParachuteRoutes(
           flag,
           patch: body?.settings ?? body ?? {},
           keyRecord,
-          isLocalhostHuman: !keyRecord && isLocalhostRequest(req),
-          approver: typeof body?.approver === "string" ? body.approver : undefined,
-          confirmationToken:
-            typeof body?.confirmationToken === "string" ? body.confirmationToken : undefined,
+          sessionUser: sess?.user ?? null,
+          passkeyAssertion: body?.passkeyAssertion,
         });
         saveParachuteDb(db);
         sendJson(res, 200, { ok: true, settings });
@@ -647,8 +969,9 @@ export async function handleParachuteRoutes(
       if (rest.endsWith("/actions")) {
         const flag = decodeURIComponent(rest.slice(0, -"/actions".length));
         const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["agent", "admin"]) : null;
-        if (!keyRecord && !isLocalhostRequest(req)) {
-          sendJson(res, 401, { error: "Missing API key or localhost human session." });
+        const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: true }) : null;
+        if (!keyRecord && !sess) {
+          sendJson(res, 401, { error: "Human login session or API key required." });
           return true;
         }
         if (keyRecord) {
@@ -673,10 +996,8 @@ export async function handleParachuteRoutes(
           flag,
           action: action as any,
           keyRecord,
-          isLocalhostHuman: !keyRecord && isLocalhostRequest(req),
-          approver: typeof body?.approver === "string" ? body.approver : undefined,
-          confirmationToken:
-            typeof body?.confirmationToken === "string" ? body.confirmationToken : undefined,
+          sessionUser: sess?.user ?? null,
+          passkeyAssertion: body?.passkeyAssertion,
           reason: typeof body?.reason === "string" ? body.reason : undefined,
           identity: typeof body?.identity === "string" ? body.identity : undefined,
           trait: typeof body?.trait === "string" ? body.trait : undefined,
@@ -691,8 +1012,9 @@ export async function handleParachuteRoutes(
 
     if (urlPath === "/api/parachute/agent/plan") {
       const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["agent", "admin"]) : null;
-      if (!keyRecord && !isLocalhostRequest(req)) {
-        sendJson(res, 401, { error: "Missing API key or localhost human session." });
+      const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: true }) : null;
+      if (!keyRecord && !sess) {
+        sendJson(res, 401, { error: "Human login session or agent/admin API key required." });
         return true;
       }
       const files = Array.isArray(body?.files)
@@ -718,8 +1040,9 @@ export async function handleParachuteRoutes(
 
     if (urlPath === "/api/parachute/agent/chat") {
       const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["agent", "admin", "ingest"]) : null;
-      if (!keyRecord && !isLocalhostRequest(req)) {
-        sendJson(res, 401, { error: "Missing API key or localhost human session." });
+      const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: true }) : null;
+      if (!keyRecord && !sess) {
+        sendJson(res, 401, { error: "Human login session or API key required." });
         return true;
       }
       const message = typeof body?.message === "string" ? body.message : "";
@@ -743,8 +1066,9 @@ export async function handleParachuteRoutes(
     if (urlPath.startsWith("/api/parachute/agent/releases/")) {
       const rest = urlPath.slice("/api/parachute/agent/releases/".length);
       const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["agent", "admin"]) : null;
-      if (!keyRecord && !isLocalhostRequest(req)) {
-        sendJson(res, 401, { error: "Missing API key or localhost human session." });
+      const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: true }) : null;
+      if (!keyRecord && !sess) {
+        sendJson(res, 401, { error: "Human login session or agent/admin API key required." });
         return true;
       }
 
@@ -788,10 +1112,9 @@ export async function handleParachuteRoutes(
           {
             flag,
             proposalId,
-            approver: typeof body?.approver === "string" ? body.approver : undefined,
-            confirmationToken:
-              typeof body?.confirmationToken === "string" ? body.confirmationToken : undefined,
             keyRecord,
+            sessionUser: sess?.user ?? null,
+            passkeyAssertion: body?.passkeyAssertion,
           },
           agentOpts
         );
@@ -815,7 +1138,7 @@ export async function handleParachuteRoutes(
           sendJson(res, 404, { error: `Proposal '${proposalId}' not found for '${flag}'.` });
           return true;
         }
-        const actor = typeof body?.approver === "string" && body.approver.trim() ? body.approver.trim() : "human";
+        const actor = sess?.user.username || keyRecord?.name || "human";
         prop.status = "rejected";
         prop.resolvedAt = new Date().toISOString();
         prop.resolvedBy = actor;

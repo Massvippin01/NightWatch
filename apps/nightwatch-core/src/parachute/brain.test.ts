@@ -9,64 +9,20 @@ import { ReleaseErrorBoundary } from "@parachute-dev/sdk/react";
 import { createReadOnlyApiServer } from "../api.js";
 import { createApiKeyRecord, loadParachuteDb, saveParachuteDb } from "./store.js";
 import type { FlagsmithSyncAdapter } from "./flagsmith_sync.js";
+import {
+  bootstrapAndRegisterPasskey,
+  CookieJar,
+  httpWithJar,
+  VirtualNodePasskey,
+} from "./webauthn_test_helper.test.js";
 
 function httpJson(
   port: number,
   method: string,
   reqPath: string,
-  options: { key?: string; body?: any; headers?: Record<string, string> } = {}
+  options: { key?: string; jar?: CookieJar; body?: any; headers?: Record<string, string> } = {}
 ): Promise<{ status: number; body: any }> {
-  return new Promise((resolve, reject) => {
-    const payload = options.body !== undefined ? JSON.stringify(options.body) : undefined;
-    const req = http.request(
-      {
-        hostname: "127.0.0.1",
-        port,
-        path: reqPath,
-        method,
-        headers: {
-          Host: `localhost:${port}`,
-          ...(payload
-            ? { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(payload)) }
-            : {}),
-          ...(options.key ? { "x-parachute-key": options.key } : {}),
-          ...(options.headers || {}),
-        },
-      },
-      (res) => {
-        let data = "";
-        res.on("data", (c) => (data += c));
-        res.on("end", () => {
-          resolve({ status: res.statusCode || 0, body: data ? JSON.parse(data) : null });
-        });
-      }
-    );
-    req.on("error", reject);
-    if (payload) req.write(payload);
-    req.end();
-  });
-}
-
-async function approveSettings(
-  port: number,
-  flag: string,
-  approver: string,
-  settings: Record<string, unknown>,
-  key?: string
-) {
-  const conf = await httpJson(
-    port,
-    "POST",
-    `/api/parachute/releases/${encodeURIComponent(flag)}/confirmations`,
-    { key, body: { approver, action: "settings_patch", settings } }
-  );
-  if (conf.status !== 201) {
-    throw new Error(`Confirmation step failed: ${conf.status} ${JSON.stringify(conf.body)}`);
-  }
-  return httpJson(port, "POST", `/api/parachute/releases/${encodeURIComponent(flag)}/settings`, {
-    key,
-    body: { approver, confirmationToken: conf.body.confirmationToken, settings },
-  });
+  return httpWithJar(port, method, reqPath, options);
 }
 
 describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All Planted Bug E2E", () => {
@@ -77,6 +33,37 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
   let ingestKey = "";
   let agentKey = "";
   let adminKey = "";
+  let ownerJar: CookieJar;
+  let ownerPasskey: VirtualNodePasskey;
+  let ownerUserId = "";
+
+  async function approveSettings(
+    p: number,
+    flag: string,
+    _actor: string,
+    settings: Record<string, unknown>
+  ) {
+    const stepUp = await httpWithJar(p, "POST", "/api/parachute/auth/passkey/step-up/options", {
+      jar: ownerJar,
+      body: { flag, action: "settings_patch", settings },
+    });
+    if (stepUp.status !== 201) {
+      throw new Error(`Step-up options failed: ${stepUp.status} ${JSON.stringify(stepUp.body)}`);
+    }
+    const resp = ownerPasskey.signChallenge(
+      stepUp.body.options.challenge,
+      `http://localhost:${p}`,
+      "localhost",
+      ownerUserId
+    );
+    return httpWithJar(p, "POST", `/api/parachute/releases/${encodeURIComponent(flag)}/settings`, {
+      jar: ownerJar,
+      body: {
+        settings,
+        passkeyAssertion: { challengeId: stepUp.body.challengeId, response: resp },
+      },
+    });
+  }
 
   // Simulated Flagsmith environment document updated in real time by FlagsmithSyncAdapter
   const pushedConfigs = new Map<string, string>();
@@ -166,6 +153,11 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
         resolve();
       });
     });
+
+    const boot = await bootstrapAndRegisterPasskey(port, "alice", "alice-owner-pass");
+    ownerJar = boot.jar;
+    ownerPasskey = boot.passkey;
+    ownerUserId = boot.user.id;
   });
 
   afterEach(async () => {
@@ -175,52 +167,149 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("enforces per-project scoped API keys, Dashboard Approve confirmationToken (no admin key alone), and G5", async () => {
-    // 0. Admin key ALONE (even with approver name, without Dashboard Approve confirmationToken) -> 403!
+  it("enforces G5 human-proof control (a)-(g): no localhost/approver spoofing, WebAuthn binding, single-use replay, and role checks", async () => {
+    // (a) Local script calling /confirmations or localhost body.approver without session -> 403 / 401
+    const legacyConf = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/confirmations", {
+      body: { approver: "Owner", action: "settings_patch", settings: { mode: "live" } },
+    });
+    expect(legacyConf.status).toBe(403);
+
+    const localhostNoSession = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/settings", {
+      body: { approver: "Owner", settings: { mode: "live" } },
+    });
+    expect(localhostNoSession.status).toBe(401);
+
+    // (b) Admin key ALONE (even with approver name) CANNOT raise risk -> 403!
     const adminAloneSettings = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/settings", {
       key: adminKey,
       body: { approver: "alice", settings: { mode: "live", timeoutMs: 300 } },
     });
     expect(adminAloneSettings.status).toBe(403);
-    expect(adminAloneSettings.body.error).toContain("confirmationToken");
+    expect(adminAloneSettings.body.error).toContain("G5 violation");
 
     const adminAlonePromote = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/actions", {
       key: adminKey,
       body: { action: "promote", approver: "alice", targetMode: "released" },
     });
     expect(adminAlonePromote.status).toBe(403);
-    expect(adminAlonePromote.body.error).toContain("confirmationToken");
 
-    // 1. Two-step Dashboard Approve flow previews 'what changes, for whom' and mints one-time token -> 200!
-    const confRes = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/confirmations", {
-      body: { approver: "alice", action: "settings_patch", settings: { mode: "live", timeoutMs: 300 } },
+    // (c) Valid logged-in owner session + CSRF WITHOUT passkey assertion -> 403!
+    const sessionNoPasskey = await httpWithJar(port, "POST", "/api/parachute/releases/pay_v2/settings", {
+      jar: ownerJar,
+      body: { settings: { mode: "live", timeoutMs: 300 } },
     });
-    expect(confRes.status).toBe(201);
-    expect(confRes.body.summary).toContain("off -> live");
-    expect(confRes.body.confirmationToken).toMatch(/^pconf_/);
+    expect(sessionNoPasskey.status).toBe(403);
+    expect(sessionNoPasskey.body.error).toContain("G5 violation");
 
-    const initRes = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/settings", {
+    // Also verify missing CSRF header with valid session cookie is rejected -> 403
+    const csrfMissing = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/actions", {
+      headers: { Cookie: ownerJar.toCookieHeader() },
+      body: { action: "lower_mode" },
+    });
+    expect(csrfMissing.status).toBe(403);
+
+    // (d) Bound WebAuthn assertion for change A CANNOT approve change B -> 403!
+    const changeAStepUp = await httpWithJar(port, "POST", "/api/parachute/auth/passkey/step-up/options", {
+      jar: ownerJar,
+      body: { flag: "pay_v2", action: "settings_patch", settings: { mode: "live", timeoutMs: 300 } },
+    });
+    expect(changeAStepUp.status).toBe(201);
+    const assertForA = ownerPasskey.signChallenge(
+      changeAStepUp.body.options.challenge,
+      `http://localhost:${port}`,
+      "localhost",
+      ownerUserId
+    );
+
+    const wrongChangeRes = await httpWithJar(port, "POST", "/api/parachute/releases/pay_v2/settings", {
+      jar: ownerJar,
       body: {
-        approver: "alice",
-        confirmationToken: confRes.body.confirmationToken,
-        settings: { mode: "live", timeoutMs: 300 },
+        settings: { mode: "released", timeoutMs: 300 },
+        passkeyAssertion: { challengeId: changeAStepUp.body.challengeId, response: assertForA },
       },
     });
-    expect(initRes.status).toBe(200);
-    expect(initRes.body.settings.version).toBe(2);
+    expect(wrongChangeRes.status).toBe(403);
+    expect(wrongChangeRes.body.error).toContain("mismatch");
+
+    // (g) Using exact matching change A -> 200 applied & audited!
+    const exactMatchRes = await httpWithJar(port, "POST", "/api/parachute/releases/pay_v2/settings", {
+      jar: ownerJar,
+      body: {
+        settings: { mode: "live", timeoutMs: 300 },
+        passkeyAssertion: { challengeId: changeAStepUp.body.challengeId, response: assertForA },
+      },
+    });
+    expect(exactMatchRes.status).toBe(200);
+    expect(exactMatchRes.body.settings.version).toBe(2);
     expect(JSON.parse(pushedConfigs.get("pay_v2")!).mode).toBe("live");
 
-    // Reusing the same one-time confirmationToken must fail -> 403!
-    const reuseRes = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/settings", {
+    // (e) Replaying exact same single-use assertion after lowering back to off (identical bindingHash!) -> 403!
+    const revertOffRes = await httpWithJar(port, "POST", "/api/parachute/releases/pay_v2/actions", {
+      jar: ownerJar,
+      body: { action: "lower_mode", targetMode: "off", reason: "reset for replay check" },
+    });
+    expect(revertOffRes.status).toBe(200);
+
+    const replayRes = await httpWithJar(port, "POST", "/api/parachute/releases/pay_v2/settings", {
+      jar: ownerJar,
       body: {
-        approver: "alice",
-        confirmationToken: confRes.body.confirmationToken,
-        settings: { mode: "released" },
+        settings: { mode: "live", timeoutMs: 300 },
+        passkeyAssertion: { challengeId: changeAStepUp.body.challengeId, response: assertForA },
       },
     });
-    expect(reuseRes.status).toBe(403);
+    expect(replayRes.status).toBe(403);
+    expect(replayRes.body.error).toContain("Replayed");
 
-    // 2. Unauthenticated, browser, or ingest key cannot modify actions or settings
+    // Re-promote cleanly to live using a fresh assertion for the remainder of the test
+    const freshStepUp = await httpWithJar(port, "POST", "/api/parachute/auth/passkey/step-up/options", {
+      jar: ownerJar,
+      body: { flag: "pay_v2", action: "settings_patch", settings: { mode: "live", timeoutMs: 300 } },
+    });
+    expect(freshStepUp.status).toBe(201);
+    const freshAssert = ownerPasskey.signChallenge(
+      freshStepUp.body.options.challenge,
+      `http://localhost:${port}`,
+      "localhost",
+      ownerUserId
+    );
+    const freshApply = await httpWithJar(port, "POST", "/api/parachute/releases/pay_v2/settings", {
+      jar: ownerJar,
+      body: {
+        settings: { mode: "live", timeoutMs: 300 },
+        passkeyAssertion: { challengeId: freshStepUp.body.challengeId, response: freshAssert },
+      },
+    });
+    expect(freshApply.status).toBe(200);
+
+    // (f) Viewer with valid registered passkey CANNOT obtain step-up or raise risk -> 403!
+    const createViewerRes = await httpWithJar(port, "POST", "/api/parachute/project-settings/team", {
+      jar: ownerJar,
+      body: { member: { username: "bob", name: "Bob", password: "bob-password", role: "viewer" } },
+    });
+    expect(createViewerRes.status).toBe(200);
+    const viewerJar = new CookieJar();
+    const viewerLogin = await httpWithJar(port, "POST", "/api/parachute/auth/login", {
+      jar: viewerJar,
+      body: { username: "bob", password: "bob-password" },
+    });
+    expect(viewerLogin.status).toBe(200);
+    const viewerPasskey = new VirtualNodePasskey();
+    await viewerPasskey.registerOverHttp(port, viewerJar);
+
+    const viewerStepUp = await httpWithJar(port, "POST", "/api/parachute/auth/passkey/step-up/options", {
+      jar: viewerJar,
+      body: { flag: "pay_v2", action: "promote", targetMode: "released" },
+    });
+    expect(viewerStepUp.status).toBe(403);
+
+    // Non-owner cannot change their own role to owner -> 403
+    const selfEscalate = await httpWithJar(port, "POST", "/api/parachute/project-settings/team", {
+      jar: viewerJar,
+      body: { memberId: viewerLogin.body.user.id, role: "owner" },
+    });
+    expect(selfEscalate.status).toBe(403);
+
+    // Unauthenticated, browser, or ingest key cannot modify actions or settings
     expect(
       (await httpJson(port, "POST", "/api/parachute/ingest", { body: { events: [] } })).status
     ).toBe(401);
@@ -235,7 +324,7 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
       ).toBe(403);
     }
 
-    // 3. Agent key CANNOT raise risk (promote / raise_risk / live->released / unquarantine / loosen threshold)
+    // Agent key CANNOT raise risk (promote / raise_risk / live->released / unquarantine / loosen threshold)
     for (const attempt of [
       { path: "/api/parachute/releases/pay_v2/actions", body: { action: "promote", targetMode: "released" } },
       { path: "/api/parachute/releases/pay_v2/actions", body: { action: "unquarantine", identity: "u1" } },
@@ -247,7 +336,7 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
       expect(blocked.body.error).toContain("G5 violation");
     }
 
-    // 4. Agent key CAN lower risk (live -> shadow); undo to raise back requires Dashboard confirmationToken
+    // Agent key CAN lower risk (live -> shadow); undo to raise back requires passkey assertion!
     const lowerRes = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/actions", {
       key: agentKey,
       body: { action: "lower_mode", reason: "agent detected anomaly" },
@@ -256,7 +345,7 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
     expect(lowerRes.body.release.settings.mode).toBe("shadow");
     expect(lowerRes.body.release.healthStatus).toBe("unhealthy");
 
-    // Admin alone cannot undo back to live without confirmationToken -> 403
+    // Admin alone cannot undo back to live -> 403
     expect(
       (
         await httpJson(port, "POST", "/api/parachute/releases/pay_v2/settings/undo", {
@@ -266,15 +355,31 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
       ).status
     ).toBe(403);
 
-    const undoConf = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/confirmations", {
-      body: { approver: "alice", action: "settings_undo", targetMode: "live" },
+    const undoStepUp = await httpWithJar(port, "POST", "/api/parachute/auth/passkey/step-up/options", {
+      jar: ownerJar,
+      body: { flag: "pay_v2", action: "settings_undo", targetMode: "live" },
     });
-    const undoRes = await httpJson(port, "POST", "/api/parachute/releases/pay_v2/settings/undo", {
-      body: { approver: "alice", confirmationToken: undoConf.body.confirmationToken },
+    expect(undoStepUp.status).toBe(201);
+    const undoAssert = ownerPasskey.signChallenge(
+      undoStepUp.body.options.challenge,
+      `http://localhost:${port}`,
+      "localhost",
+      ownerUserId
+    );
+    const undoRes = await httpWithJar(port, "POST", "/api/parachute/releases/pay_v2/settings/undo", {
+      jar: ownerJar,
+      body: { passkeyAssertion: { challengeId: undoStepUp.body.challengeId, response: undoAssert } },
     });
     expect(undoRes.status).toBe(200);
     expect(undoRes.body.settings.mode).toBe("live");
-    expect(undoRes.body.settings.version).toBe(4);
+    expect(undoRes.body.settings.version).toBe(6);
+
+    // Audit trail captures +passkey verification
+    const auditRes = await httpWithJar(port, "GET", "/api/parachute/audit?flag=pay_v2", {
+      jar: ownerJar,
+    });
+    expect(auditRes.status).toBe(200);
+    expect(JSON.stringify(auditRes.body.entries)).toContain("owner+passkey");
   });
 
   it("E2E Bug 1 (guest crash) + G6 (both_failed) + telemetry metrics", async () => {

@@ -3,36 +3,22 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Keyboard, ShieldCheck, UserCheck, X } from "lucide-react";
+import { Fingerprint, Keyboard, LogIn, ShieldCheck, X } from "lucide-react";
 import { ParachuteLogo } from "@/components/NightwatchLogo";
 import { ThemeToggle } from "@/components/ThemeToggle";
-
-export interface TeamMember {
-  id: string;
-  name: string;
-  email: string;
-  role: "owner" | "approver" | "viewer";
-}
+import { fetchParachuteSession, type ParachuteSessionState } from "@/lib/parachuteAuth";
 
 export function AppHeader() {
   const pathname = usePathname();
   const router = useRouter();
-  const [team, setTeam] = useState<TeamMember[]>([]);
-  const [activeMemberId, setActiveMemberId] = useState<string>("member-alice");
+  const [sessionState, setSessionState] = useState<ParachuteSessionState | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const lastGPress = useRef<number>(0);
 
   const loadSession = async () => {
     try {
-      const res = await fetch("/api/parachute/project-settings", { cache: "no-store" });
-      if (!res.ok) return;
-      const json = await res.json();
-      if (json.projectSettings) {
-        setTeam(Array.isArray(json.projectSettings.team) ? json.projectSettings.team : []);
-        if (json.projectSettings.activeMemberId) {
-          setActiveMemberId(json.projectSettings.activeMemberId);
-        }
-      }
+      const s = await fetchParachuteSession();
+      setSessionState(s);
     } catch {
       // keep fallback
     }
@@ -65,7 +51,7 @@ export function AppHeader() {
         document.documentElement.classList.toggle("dark", next);
         try {
           localStorage.setItem("nw-theme", next ? "dark" : "light");
-        } catch {}
+        } catch { }
         return;
       }
       const now = Date.now();
@@ -87,22 +73,6 @@ export function AppHeader() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [router]);
 
-  const handleMemberChange = async (memberId: string) => {
-    setActiveMemberId(memberId);
-    try {
-      const res = await fetch("/api/parachute/project-settings/team", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ activeMemberId: memberId }),
-      });
-      if (res.ok) {
-        window.dispatchEvent(new CustomEvent("parachute-session-changed"));
-      }
-    } catch {
-      // ignore offline
-    }
-  };
-
   const navItems = [
     { href: "/", label: "Overview" },
     { href: "/setup", label: "Connect" },
@@ -111,14 +81,18 @@ export function AppHeader() {
     { href: "/history", label: "History" },
   ];
 
-  const activeMember = team.find((m) => m.id === activeMemberId) ?? {
-    id: "member-alice",
-    name: "Alice",
-    role: "approver" as const,
-  };
+  const user = sessionState?.user ?? null;
 
   return (
     <>
+      {sessionState?.demoMode && (
+        <div
+          data-testid="demo-mode-banner"
+          className="bg-amber-500/15 border-b border-amber-400/40 text-amber-950 dark:text-amber-200 text-xs font-medium px-4 py-1.5 text-center"
+        >
+          Demo mode — real WebAuthn passkey &amp; role enforcement active
+        </div>
+      )}
       <header className="border-b border-zinc-200 dark:border-slate-800/80 bg-white/95 dark:bg-[#090d16]/95 backdrop-blur-md sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-3">
           <Link
@@ -150,11 +124,10 @@ export function AppHeader() {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`text-xs sm:text-sm font-medium px-2.5 py-1.5 rounded-lg whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
-                    isActive
+                  className={`text-xs sm:text-sm font-medium px-2.5 py-1.5 rounded-lg whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${isActive
                       ? "bg-zinc-900 text-white dark:bg-slate-800 dark:text-white"
                       : "text-zinc-700 hover:text-zinc-950 hover:bg-zinc-100 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-800/60"
-                  }`}
+                    }`}
                 >
                   {item.label}
                 </Link>
@@ -163,29 +136,27 @@ export function AppHeader() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden md:flex items-center gap-1.5 rounded-lg border border-zinc-200 dark:border-slate-800 bg-zinc-50 dark:bg-slate-900 px-2 py-1">
-              <UserCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <label htmlFor="session-member-select" className="sr-only">
-                Logged-in user session
-              </label>
-              <select
-                id="session-member-select"
-                aria-label="Logged-in user session"
-                value={activeMember.id}
-                onChange={(e) => handleMemberChange(e.target.value)}
-                className="bg-transparent text-xs font-medium text-zinc-800 dark:text-slate-200 focus:outline-none cursor-pointer"
+            {user ? (
+              <Link
+                href="/login"
+                data-testid="session-user-badge"
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 dark:border-slate-800 bg-zinc-50 dark:bg-slate-900 px-2.5 py-1 text-xs font-medium text-zinc-800 dark:text-slate-200 hover:bg-zinc-100 dark:hover:bg-slate-800"
               >
-                {(team.length > 0 ? team : [activeMember]).map((m) => (
-                  <option
-                    key={m.id}
-                    value={m.id}
-                    className="bg-white dark:bg-slate-900 text-zinc-900 dark:text-slate-100"
-                  >
-                    {m.name} ({m.role})
-                  </option>
-                ))}
-              </select>
-            </div>
+                <Fingerprint className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>
+                  @{user.username} ({user.role})
+                </span>
+              </Link>
+            ) : (
+              <Link
+                href="/login"
+                data-testid="header-signin-link"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 text-xs font-semibold"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                {sessionState?.needsBootstrap ? "Setup Owner" : "Sign in"}
+              </Link>
+            )}
 
             <button
               type="button"

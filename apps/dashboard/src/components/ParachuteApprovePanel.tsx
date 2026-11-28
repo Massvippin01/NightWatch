@@ -4,6 +4,8 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ShieldCheck, ArrowUpRight, AlertTriangle } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/primitives";
+import { PasskeyStepUpModal, type StepUpRequest } from "@/components/PasskeyStepUpModal";
+import { fetchParachuteSession, parachuteFetch, type ParachuteSessionUser } from "@/lib/parachuteAuth";
 
 interface ParachuteReleaseView {
   flag: string;
@@ -19,27 +21,21 @@ interface ParachuteReleaseView {
   };
 }
 
-interface PendingConfirmPreview {
-  flag: string;
-  targetMode: "shadow" | "live" | "released";
-  approver: string;
-  confirmationToken: string;
-  summary: string;
-  audienceImpact: string;
-}
-
 export function ParachuteApprovePanel() {
   const [releases, setReleases] = useState<ParachuteReleaseView[]>([]);
-  const [approver, setApprover] = useState("");
-  const [preview, setPreview] = useState<PendingConfirmPreview | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [sessionUser, setSessionUser] = useState<ParachuteSessionUser | null>(null);
+  const [stepUpRequest, setStepUpRequest] = useState<StepUpRequest | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadReleases = async () => {
     try {
-      const res = await fetch("/api/parachute/releases", { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
+      const [relRes, sess] = await Promise.all([
+        fetch("/api/parachute/releases", { cache: "no-store" }),
+        fetchParachuteSession(),
+      ]);
+      setSessionUser(sess.user);
+      if (!relRes.ok) return;
+      const data = await relRes.json();
       setReleases(Array.isArray(data.releases) ? data.releases : []);
     } catch {
       // ignore offline
@@ -48,71 +44,24 @@ export function ParachuteApprovePanel() {
 
   useEffect(() => {
     loadReleases();
+    const handler = () => loadReleases();
+    window.addEventListener("parachute-session-changed", handler);
     const t = setInterval(loadReleases, 3000);
-    return () => clearInterval(t);
+    return () => {
+      window.removeEventListener("parachute-session-changed", handler);
+      clearInterval(t);
+    };
   }, []);
 
-  const beginApprove = async (flag: string, targetMode: "shadow" | "live" | "released") => {
+  const beginApprove = (flag: string, targetMode: "shadow" | "live" | "released") => {
     setError(null);
-    const name = approver.trim();
-    if (!name) {
-      setError("Enter your approver name before preparing a risk-raising promotion.");
-      return;
-    }
-    setBusy(true);
-    try {
-      const res = await fetch(`/api/parachute/releases/${encodeURIComponent(flag)}/confirmations`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approver: name, action: "promote", targetMode }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Could not prepare approval preview.");
-      } else {
-        setPreview({
-          flag,
-          targetMode,
-          approver: name,
-          confirmationToken: data.confirmationToken,
-          summary: data.summary,
-          audienceImpact: data.audienceImpact,
-        });
-      }
-    } catch (e: any) {
-      setError(e?.message || "Failed contacting Parachute Core");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const confirmApprove = async () => {
-    if (!preview) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/parachute/releases/${encodeURIComponent(preview.flag)}/actions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "promote",
-          targetMode: preview.targetMode,
-          approver: preview.approver,
-          confirmationToken: preview.confirmationToken,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Failed confirming promotion.");
-      } else {
-        setPreview(null);
-        await loadReleases();
-      }
-    } catch (e: any) {
-      setError(e?.message || "Failed confirming promotion");
-    } finally {
-      setBusy(false);
-    }
+    setStepUpRequest({
+      flag,
+      action: "promote",
+      targetMode,
+      title: `Confirm Promotion to ${targetMode.toUpperCase()}`,
+      previewSummary: `Promote '${flag}' to ${targetMode.toUpperCase()} mode`,
+    });
   };
 
   if (releases.length === 0) return null;
@@ -125,22 +74,17 @@ export function ParachuteApprovePanel() {
             <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
             <div>
               <h2 className="text-base font-semibold text-zinc-950 dark:text-white">
-                Parachute Release Protection & Human Approve Flow
+                Parachute Release Protection &amp; Passkey Approve Flow
               </h2>
               <p className="text-xs text-zinc-600 dark:text-slate-400">
-                Raising risk always requires your name, impact review, and a one-time confirmation token.
+                Raising risk requires a signed-in owner/approver session, impact review, and a WebAuthn passkey step-up assertion.
               </p>
             </div>
           </div>
 
-          <input
-            type="text"
-            aria-label="Approver name"
-            placeholder="Your approver name (e.g. Alice)"
-            value={approver}
-            onChange={(e) => setApprover(e.target.value)}
-            className="px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-zinc-900 dark:text-white"
-          />
+          <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-slate-800 text-zinc-700 dark:text-slate-300">
+            {sessionUser ? `@${sessionUser.username} (${sessionUser.role})` : "Not signed in"}
+          </span>
         </div>
 
         {error && (
@@ -150,31 +94,28 @@ export function ParachuteApprovePanel() {
           </div>
         )}
 
-        {preview && (
-          <div className="rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-500/40 dark:bg-amber-500/10 p-4 space-y-3">
-            <div className="text-sm font-semibold text-amber-950 dark:text-amber-200">
-              Confirm Promotion (What changes, for whom)
-            </div>
-            <p className="text-sm text-amber-900 dark:text-amber-300">{preview.summary}</p>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={confirmApprove}
-                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition-colors"
-              >
-                {busy ? "Applying..." : `Confirm & Apply as ${preview.approver}`}
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreview(null)}
-                className="px-3 py-2 rounded-lg border border-zinc-300 dark:border-slate-700 text-sm text-zinc-700 dark:text-slate-300"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
+        <PasskeyStepUpModal
+          request={stepUpRequest}
+          user={sessionUser}
+          onClose={() => setStepUpRequest(null)}
+          onVerified={async (passkeyAssertion) => {
+            if (!stepUpRequest) return;
+            const res = await parachuteFetch(
+              `/api/parachute/releases/${encodeURIComponent(stepUpRequest.flag)}/actions`,
+              {
+                method: "POST",
+                body: JSON.stringify({
+                  action: "promote",
+                  targetMode: stepUpRequest.targetMode,
+                  passkeyAssertion,
+                }),
+              }
+            );
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || "Failed confirming promotion.");
+            await loadReleases();
+          }}
+        />
 
         <div className="divide-y divide-zinc-200 dark:divide-slate-800">
           {releases.map((rel) => {
@@ -209,7 +150,6 @@ export function ParachuteApprovePanel() {
                 {nextTarget && (
                   <button
                     type="button"
-                    disabled={busy}
                     onClick={() => beginApprove(rel.flag, nextTarget)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-900 text-xs font-semibold transition-colors"
                   >

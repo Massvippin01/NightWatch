@@ -87,30 +87,7 @@ export function createDefaultProjectSettings(): ProjectSettingsState {
       emailRecipients: [],
       githubCommentsEnabled: true,
     },
-    team: [
-      {
-        id: "member-owner",
-        name: "Parachute Owner",
-        email: "owner@parachute.local",
-        role: "owner",
-        createdAt: now,
-      },
-      {
-        id: aliceId,
-        name: "Alice",
-        email: "alice@parachute.local",
-        role: "approver",
-        createdAt: now,
-      },
-      {
-        id: "member-bob",
-        name: "Bob",
-        email: "bob@parachute.local",
-        role: "viewer",
-        createdAt: now,
-      },
-    ],
-    activeMemberId: aliceId,
+    team: [],
     updatedAt: now,
   };
 }
@@ -163,6 +140,9 @@ export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState
       releases: {},
       agent: createDefaultAgentState(),
       projectSettings: createDefaultProjectSettings(),
+      users: [],
+      sessions: [],
+      webauthnChallenges: [],
       auditLog: [],
       updatedAt: new Date().toISOString(),
     };
@@ -176,6 +156,9 @@ export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState
         releases: {},
         agent: createDefaultAgentState(),
         projectSettings: createDefaultProjectSettings(),
+        users: [],
+        sessions: [],
+        webauthnChallenges: [],
         auditLog: [],
         updatedAt: new Date().toISOString(),
       };
@@ -187,16 +170,19 @@ export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState
       releases: parsed.releases && typeof parsed.releases === "object" ? parsed.releases : {},
       agent: parsed.agent
         ? {
-            plans: Array.isArray(parsed.agent.plans) ? parsed.agent.plans : [],
-            proposals: Array.isArray(parsed.agent.proposals) ? parsed.agent.proposals : [],
-            activity: Array.isArray(parsed.agent.activity) ? parsed.agent.activity : [],
-            humanClicksByFlag: parsed.agent.humanClicksByFlag || {},
-            releasedAtByFlag: parsed.agent.releasedAtByFlag || {},
-            aiCallsByFlag: parsed.agent.aiCallsByFlag || {},
-            ...(parsed.agent.lastLlmUsed ? { lastLlmUsed: parsed.agent.lastLlmUsed } : {}),
-          }
+          plans: Array.isArray(parsed.agent.plans) ? parsed.agent.plans : [],
+          proposals: Array.isArray(parsed.agent.proposals) ? parsed.agent.proposals : [],
+          activity: Array.isArray(parsed.agent.activity) ? parsed.agent.activity : [],
+          humanClicksByFlag: parsed.agent.humanClicksByFlag || {},
+          releasedAtByFlag: parsed.agent.releasedAtByFlag || {},
+          aiCallsByFlag: parsed.agent.aiCallsByFlag || {},
+          ...(parsed.agent.lastLlmUsed ? { lastLlmUsed: parsed.agent.lastLlmUsed } : {}),
+        }
         : createDefaultAgentState(),
       projectSettings: parsed.projectSettings || createDefaultProjectSettings(),
+      users: Array.isArray(parsed.users) ? parsed.users : [],
+      sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+      webauthnChallenges: Array.isArray(parsed.webauthnChallenges) ? parsed.webauthnChallenges : [],
       auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : [],
       updatedAt: parsed.updatedAt || new Date().toISOString(),
     };
@@ -207,6 +193,9 @@ export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState
       releases: {},
       agent: createDefaultAgentState(),
       projectSettings: createDefaultProjectSettings(),
+      users: [],
+      sessions: [],
+      webauthnChallenges: [],
       auditLog: [],
       updatedAt: new Date().toISOString(),
     };

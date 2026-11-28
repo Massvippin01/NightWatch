@@ -749,6 +749,24 @@ Closed 6 correctness/latency holes discovered during SDK review, each verified w
 
 ---
 
+## Phase P3.1 Human-Proof Security (`apps/nightwatch-core/src/parachute/`, `apps/dashboard/`)
+- **Removed `localhost` & `approver`-Name Spoofing ([auth.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/auth.ts), [routes.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/routes.ts), [brain.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/brain.ts))**:
+  - Removed all `isLocalhostRequest` checks from `/api/parachute/*` and deleted `activeMemberId` / dashboard role switcher.
+  - Legacy `/api/parachute/releases/:flag/confirmations` returns `403 Forbidden`; risk-raising actions (`promote`, `raise_risk`, `unquarantine`, raising mode, loosening timeouts/samples/auto-action thresholds/TTLs, risk-raising undo, `setup_shadow`, `go_live`, `release`) require BOTH an authenticated `owner`/`approver` session and a fresh WebAuthn passkey assertion.
+- **Real Accounts, `HttpOnly; SameSite=Strict` Sessions & CSRF ([webauthn.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/webauthn.ts), [login/page.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/app/login/page.tsx), [settings/page.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/app/settings/page.tsx))**:
+  - Added owner bootstrap (`POST /api/parachute/auth/bootstrap`), password login + WebAuthn passkey login, passkey registration, `HttpOnly; SameSite=Strict` session cookies (`parachute_session`), and `x-parachute-csrf` header verification; role assignment & member creation strictly restricted to `owner` sessions.
+- **Bound WebAuthn Step-Up (`@simplewebauthn/server@14.1.0` + `@simplewebauthn/browser@14.0.0`, [PasskeyStepUpModal.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/PasskeyStepUpModal.tsx))**:
+  - Single-use challenges (`≤ 2 min` TTL, `userVerification: "required"`) cryptographically bound via SHA-256 `bindingHash` to `{ flag, actionType, fromMode, toMode, settingsPatch, identity }`.
+  - Agent/MCP (`apply_shadow`, `raise_risk`) and CLI (`parachute agent apply|promote`) always refuse execution and return the Dashboard approval URL; `DEMO_MODE=true` renders an explicit `"Demo mode"` banner without weakening passkey checks.
+- **Verification**:
+  - Added real P-256 COSE WebAuthn unit/integration test suite ([webauthn_test_helper.test.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/webauthn_test_helper.test.ts), [brain.test.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/brain.test.ts), [agent.test.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/agent/agent.test.ts)) covering all required assertions `(a)`–`(g)`: legacy `/confirmations` & localhost -> `403`/`401`, `admin` key alone -> `403`, session without passkey -> `403`, cross-change assertion mismatch -> `403`, replayed assertion -> `403`, `viewer` with registered passkey -> `403`, `owner`/`approver` with bound passkey -> `200` applied & audited (`owner+passkey`).
+  - Playwright Chromium CDP Virtual Authenticator E2E ([test_dashboard_ui.py](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/e2e/test_dashboard_ui.py)) verified `DEMO_MODE=true` banner, owner bootstrap, passkey registration, viewer block, passkey login, passkey step-up approval, settings undo passkey step-up, audit log, and recorded [passkey-approve.gif](file:///c:/Users/massv/Desktop/NightWatch/docs/passkey-approve.gif).
+  - Updated [SPEC.md](file:///c:/Users/massv/Desktop/NightWatch/docs/SPEC.md) (Mechanism 7, G5) and [security.md](file:///c:/Users/massv/Desktop/NightWatch/docs/security.md).
+
+**PHASE P3.1 HUMAN-PROOF: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

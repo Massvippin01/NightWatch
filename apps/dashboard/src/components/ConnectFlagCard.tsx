@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Check, Copy, Loader2, Play, Radio, ShieldCheck } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/primitives";
+import { parachuteFetch } from "@/lib/parachuteAuth";
 
 export function ConnectFlagCard() {
   const [flag, setFlag] = useState("checkout_v2");
@@ -102,15 +103,14 @@ result = parachute.release(
       await navigator.clipboard.writeText(snippets[lang]);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
-    } catch {}
+    } catch { }
   };
 
   const sendProbe = async () => {
     setProbing(true);
     try {
-      await fetch("/api/parachute/connect/test-event", {
+      await parachuteFetch("/api/parachute/connect/test-event", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           flag: cleanFlag,
           kind: "regression_recovered",
@@ -182,11 +182,10 @@ result = parachute.release(
                 role="tab"
                 aria-selected={lang === t.id}
                 onClick={() => setLang(t.id)}
-                className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${
-                  lang === t.id
+                className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${lang === t.id
                     ? "bg-zinc-900 text-white border-zinc-900 dark:bg-white dark:text-zinc-900"
                     : "border-zinc-200 dark:border-slate-700 text-zinc-700 dark:text-slate-300 hover:bg-zinc-50 dark:hover:bg-slate-800"
-                }`}
+                  }`}
               >
                 {t.label}
               </button>

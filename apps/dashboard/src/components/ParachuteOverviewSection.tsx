@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Play, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
 import { Card, CardContent, SkeletonCard, StatusPill } from "@/components/ui/primitives";
+import { parachuteFetch } from "@/lib/parachuteAuth";
 import { formatFeatureTitle } from "@/lib/plain";
 
 interface ParachuteOverviewRelease {
@@ -53,9 +54,8 @@ export function ParachuteOverviewSection() {
   const handleSampleEvent = async () => {
     setSeedingSample(true);
     try {
-      await fetch("/api/parachute/connect/test-event", {
+      await parachuteFetch("/api/parachute/connect/test-event", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ flag: "checkout_v2", kind: "regression_recovered" }),
       });
       await load();

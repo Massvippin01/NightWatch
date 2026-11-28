@@ -9,6 +9,7 @@ import { createReadOnlyApiServer } from "../../api.js";
 import type { FlagsmithSyncAdapter } from "../flagsmith_sync.js";
 import { processIngestEvents } from "../brain.js";
 import { createApiKeyRecord, ensureReleaseRecord, loadParachuteDb, saveParachuteDb } from "../store.js";
+import { bootstrapAndRegisterPasskey, httpWithJar } from "../webauthn_test_helper.test.js";
 import {
   answerAgentChat,
   applyApprovedShadowSetup,
@@ -264,8 +265,10 @@ describe("Parachute Agent E2E, G5 Safety, LLM Fallback & Cleanup", () => {
     const port = (server.address() as any).port;
 
     try {
-      // 1) Intake from changed side-effecting checkout file
-      const planRes = await httpJson(port, "POST", "/api/parachute/agent/plan", {
+      // 2) Human with session + WebAuthn passkey step-up approves shadow setup
+      const { jar, passkey, user } = await bootstrapAndRegisterPasskey(port, "alice", "alice-pass-123");
+      const planRes = await httpWithJar(port, "POST", "/api/parachute/agent/plan", {
+        jar,
         body: {
           source: "pr",
           prNumber: 77,
@@ -284,20 +287,36 @@ describe("Parachute Agent E2E, G5 Safety, LLM Fallback & Cleanup", () => {
       expect(planRes.body.plan.functions[0].commitPointHint).toBeTruthy();
       expect(planRes.body.plan.codemodFiles.length).toBeGreaterThan(0);
 
-      // 2) Human prepares confirmation preview + approves proposal in Dashboard flow
-      const conf = await httpJson(port, "POST", "/api/parachute/releases/pricing_v2/confirmations", {
-        body: { approver: "Alice", action: "promote", targetMode: "shadow" },
-      });
-      expect(conf.status).toBe(201);
-      expect(conf.body.confirmationToken).toBeTruthy();
+      const stepUpShadow = await httpWithJar(
+        port,
+        "POST",
+        "/api/parachute/auth/passkey/step-up/options",
+        {
+          jar,
+          body: { flag: "pricing_v2", action: "setup_shadow", targetMode: "shadow" },
+        }
+      );
+      expect(stepUpShadow.status).toBe(201);
+      const shadowAssert = passkey.signChallenge(
+        stepUpShadow.body.options.challenge,
+        `http://localhost:${port}`,
+        "localhost",
+        user.id
+      );
 
       const setupPropId = planRes.body.proposal.id;
-      const approved = await httpJson(
+      const approved = await httpWithJar(
         port,
         "POST",
         `/api/parachute/agent/releases/pricing_v2/proposals/${setupPropId}/approve`,
         {
-          body: { approver: "Alice", confirmationToken: conf.body.confirmationToken },
+          jar,
+          body: {
+            passkeyAssertion: {
+              challengeId: stepUpShadow.body.challengeId,
+              response: shadowAssert,
+            },
+          },
         }
       );
       expect(approved.status).toBe(200);
@@ -363,12 +382,12 @@ describe("Parachute Agent E2E, G5 Safety, LLM Fallback & Cleanup", () => {
       await approveAgentProposal(db1, sync, {
         flag: "pricing_v2",
         proposalId: noiseProp!.id,
-        approver: "Alice",
         keyRecord: null,
+        sessionUser: db1.users?.find((u) => u.id === user.id) ?? null,
       });
       expect(db1.releases.pricing_v2.settings.compare.ignorePaths).toContain("requestId");
 
-      // 4) Clean shadow passes -> agent proposes go_live -> Alice confirms with token -> live
+      // 4) Clean shadow passes -> agent proposes go_live -> Alice approves with passkey -> live
       await processIngestEvents(
         db1,
         sync,
@@ -386,14 +405,30 @@ describe("Parachute Agent E2E, G5 Safety, LLM Fallback & Cleanup", () => {
       expect(goLiveProp).toBeDefined();
       saveParachuteDb(db1);
 
-      const liveConf = await httpJson(port, "POST", "/api/parachute/releases/pricing_v2/confirmations", {
-        body: { approver: "Alice", action: "promote", targetMode: "live" },
+      const stepUpLive = await httpWithJar(port, "POST", "/api/parachute/auth/passkey/step-up/options", {
+        jar,
+        body: { flag: "pricing_v2", action: "settings_patch", settings: { mode: "live" }, targetMode: "live" },
       });
-      const liveApproved = await httpJson(
+      expect(stepUpLive.status).toBe(201);
+      const liveAssert = passkey.signChallenge(
+        stepUpLive.body.options.challenge,
+        `http://localhost:${port}`,
+        "localhost",
+        user.id
+      );
+      const liveApproved = await httpWithJar(
         port,
         "POST",
         `/api/parachute/agent/releases/pricing_v2/proposals/${goLiveProp!.id}/approve`,
-        { body: { approver: "Alice", confirmationToken: liveConf.body.confirmationToken } }
+        {
+          jar,
+          body: {
+            passkeyAssertion: {
+              challengeId: stepUpLive.body.challengeId,
+              response: liveAssert,
+            },
+          },
+        }
       );
       expect(liveApproved.status).toBe(200);
       expect(liveApproved.body.release.settings.mode).toBe("live");

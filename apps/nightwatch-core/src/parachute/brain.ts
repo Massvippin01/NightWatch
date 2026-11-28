@@ -6,7 +6,8 @@ import {
   type SegmentVariantStats,
 } from "../detectors.js";
 import { betaZeroControlBeatsTreatment } from "../rules.js";
-import { enforceAsymmetricRiskControl, lowerModeOneLevel } from "./auth.js";
+import { enforceAsymmetricRiskControl, isRiskRaisingPatch, lowerModeOneLevel } from "./auth.js";
+import { verifyPasskeyStepUpAssertion } from "./webauthn.js";
 import type { FlagsmithSyncAdapter } from "./flagsmith_sync.js";
 import {
   appendAuditLog,
@@ -28,6 +29,7 @@ import type {
   ParachuteSettings,
   QuarantineRecord,
   ReleaseRecord,
+  UserAccountRecord,
 } from "./types.js";
 
 const CORROBORATION_WINDOW_MS = 10 * 60 * 1000;
@@ -670,21 +672,32 @@ export async function updateReleaseSettings(params: {
   flag: string;
   patch: Partial<ParachuteSettings>;
   keyRecord: ParachuteApiKeyRecord | null;
-  isLocalhostHuman?: boolean;
-  approver?: string;
-  confirmationToken?: string;
+  sessionUser?: UserAccountRecord | null;
+  passkeyAssertion?: { challengeId?: string; response?: any };
 }): Promise<ParachuteSettings> {
   const rel = ensureReleaseRecord(params.db, params.flag, params.keyRecord?.projectId ?? 1);
+  const check = isRiskRaisingPatch(rel.settings, params.patch);
+  let verifiedPasskeyUser: UserAccountRecord | null = null;
+  if (check.raising && params.sessionUser) {
+    const ver = await verifyPasskeyStepUpAssertion(params.db, params.sessionUser, params.passkeyAssertion, {
+      flag: params.flag,
+      actionType: "settings_patch",
+      fromMode: rel.settings.mode,
+      toMode: params.patch.mode ?? rel.settings.mode,
+      settingsPatch: params.patch as Record<string, unknown>,
+    });
+    verifiedPasskeyUser = ver.verifiedBy;
+  }
+
   enforceAsymmetricRiskControl({
     db: params.db,
     flag: params.flag,
     keyRecord: params.keyRecord,
-    isLocalhostHuman: params.isLocalhostHuman,
+    sessionUser: params.sessionUser,
+    verifiedPasskeyUser,
     actionType: "settings_patch",
     currentSettings: rel.settings,
     nextSettingsPatch: params.patch,
-    approverHuman: params.approver,
-    confirmationToken: params.confirmationToken,
   });
 
   if (!rel.featureId) {
@@ -695,7 +708,7 @@ export async function updateReleaseSettings(params: {
   }
 
   const prevMode = rel.settings.mode;
-  const actor = params.approver?.trim() || params.keyRecord?.name || "human";
+  const actor = verifiedPasskeyUser?.username || params.sessionUser?.username || params.keyRecord?.name || "system";
   const updated = pushSettingsVersion(params.db.releases[params.flag], params.patch, actor);
 
   await params.sync.pushFlagConfig(
@@ -716,7 +729,7 @@ export async function updateReleaseSettings(params: {
     category: "settings",
     action: "settings_update",
     actor,
-    actorRole: params.confirmationToken ? "approver" : params.keyRecord?.scope || "human",
+    actorRole: verifiedPasskeyUser ? `${verifiedPasskeyUser.role}+passkey` : params.sessionUser?.role || params.keyRecord?.scope || "system",
     detail: `Updated settings to v${updated.version} (mode=${updated.mode}, timeout=${updated.timeoutMs}ms)`,
   });
 
@@ -745,7 +758,7 @@ export async function updateReleaseSettings(params: {
     flag: params.flag,
     action: "settings_update",
     actor,
-    actorScope: params.confirmationToken ? "human" : params.keyRecord?.scope || "human",
+    actorScope: verifiedPasskeyUser ? "human" : params.keyRecord?.scope || "human",
     reason: `Settings v${updated.version} pushed (mode=${updated.mode})`,
   });
 
@@ -757,24 +770,34 @@ export async function undoReleaseSettings(params: {
   sync: FlagsmithSyncAdapter;
   flag: string;
   keyRecord: ParachuteApiKeyRecord | null;
-  isLocalhostHuman?: boolean;
-  approver?: string;
-  confirmationToken?: string;
+  sessionUser?: UserAccountRecord | null;
+  passkeyAssertion?: { challengeId?: string; response?: any };
 }): Promise<ParachuteSettings | null> {
   const rel = ensureReleaseRecord(params.db, params.flag, params.keyRecord?.projectId ?? 1);
   const peekPrev = rel.settingsHistory[rel.settingsHistory.length - 1];
+  const check = peekPrev ? isRiskRaisingPatch(rel.settings, peekPrev) : { raising: false };
+  let verifiedPasskeyUser: UserAccountRecord | null = null;
+  if (check.raising && params.sessionUser) {
+    const ver = await verifyPasskeyStepUpAssertion(params.db, params.sessionUser, params.passkeyAssertion, {
+      flag: params.flag,
+      actionType: "settings_undo",
+      fromMode: rel.settings.mode,
+      toMode: peekPrev?.mode ?? rel.settings.mode,
+    });
+    verifiedPasskeyUser = ver.verifiedBy;
+  }
+
   enforceAsymmetricRiskControl({
     db: params.db,
     flag: params.flag,
     keyRecord: params.keyRecord,
-    isLocalhostHuman: params.isLocalhostHuman,
+    sessionUser: params.sessionUser,
+    verifiedPasskeyUser,
     actionType: "settings_undo",
     currentSettings: rel.settings,
     nextSettingsPatch: peekPrev,
-    approverHuman: params.approver,
-    confirmationToken: params.confirmationToken,
   });
-  const actor = params.approver?.trim() || params.keyRecord?.name || "human";
+  const actor = verifiedPasskeyUser?.username || params.sessionUser?.username || params.keyRecord?.name || "system";
   const reverted = undoSettingsVersion(rel, actor);
   if (!reverted) return null;
   await params.sync.pushFlagConfig(
@@ -788,6 +811,7 @@ export async function undoReleaseSettings(params: {
     category: "settings",
     action: "settings_undo",
     actor,
+    actorRole: verifiedPasskeyUser ? `${verifiedPasskeyUser.role}+passkey` : params.sessionUser?.role || params.keyRecord?.scope || "system",
     detail: `Reverted settings to v${reverted.version} (mode=${reverted.mode})`,
   });
   return reverted;
@@ -799,9 +823,8 @@ export async function performRiskAction(params: {
   flag: string;
   action: "lower_mode" | "quarantine" | "stop_segment" | "promote" | "raise_risk" | "unquarantine";
   keyRecord: ParachuteApiKeyRecord | null;
-  isLocalhostHuman?: boolean;
-  approver?: string;
-  confirmationToken?: string;
+  sessionUser?: UserAccountRecord | null;
+  passkeyAssertion?: { challengeId?: string; response?: any };
   reason?: string;
   identity?: string;
   trait?: string;
@@ -809,18 +832,38 @@ export async function performRiskAction(params: {
   targetMode?: ParachuteSettings["mode"];
 }): Promise<ReleaseRecord> {
   const rel = ensureReleaseRecord(params.db, params.flag, params.keyRecord?.projectId ?? 1);
+  const patchCheck = params.targetMode
+    ? isRiskRaisingPatch(rel.settings, { mode: params.targetMode })
+    : { raising: false };
+  const isRaising =
+    params.action === "promote" ||
+    params.action === "raise_risk" ||
+    params.action === "unquarantine" ||
+    patchCheck.raising;
+
+  let verifiedPasskeyUser: UserAccountRecord | null = null;
+  if (isRaising && params.sessionUser) {
+    const ver = await verifyPasskeyStepUpAssertion(params.db, params.sessionUser, params.passkeyAssertion, {
+      flag: params.flag,
+      actionType: params.action,
+      fromMode: rel.settings.mode,
+      toMode: params.targetMode ?? rel.settings.mode,
+      identity: params.identity,
+    });
+    verifiedPasskeyUser = ver.verifiedBy;
+  }
+
   enforceAsymmetricRiskControl({
     db: params.db,
     flag: params.flag,
     keyRecord: params.keyRecord,
-    isLocalhostHuman: params.isLocalhostHuman,
+    sessionUser: params.sessionUser,
+    verifiedPasskeyUser,
     actionType: params.action,
     currentSettings: rel.settings,
     nextSettingsPatch: params.targetMode ? { mode: params.targetMode } : undefined,
-    approverHuman: params.approver,
-    confirmationToken: params.confirmationToken,
   });
-  const actor = params.approver?.trim() || params.keyRecord?.name || "human";
+  const actor = verifiedPasskeyUser?.username || params.sessionUser?.username || params.keyRecord?.name || "system";
 
   if (params.action === "lower_mode") {
     const nextMode =
@@ -831,12 +874,11 @@ export async function performRiskAction(params: {
       db: params.db,
       flag: params.flag,
       keyRecord: params.keyRecord,
-      isLocalhostHuman: params.isLocalhostHuman,
+      sessionUser: params.sessionUser,
+      verifiedPasskeyUser,
       actionType: "settings_patch",
       currentSettings: rel.settings,
       nextSettingsPatch: { mode: nextMode },
-      approverHuman: params.approver,
-      confirmationToken: params.confirmationToken,
     });
     const updated = pushSettingsVersion(rel, { mode: nextMode }, actor);
     await params.sync.pushFlagConfig(rel.flag, rel.featureId, serializeSettingsForFlagsmith(updated));
@@ -846,6 +888,14 @@ export async function performRiskAction(params: {
       flag: rel.flag,
       status: "unhealthy",
       reasonText: rel.healthReason,
+    });
+    appendAuditLog(params.db, {
+      flag: params.flag,
+      category: "settings",
+      action: "lower_mode",
+      actor,
+      actorRole: params.sessionUser?.role || params.keyRecord?.scope || "system",
+      detail: rel.healthReason,
     });
   } else if (params.action === "quarantine" && params.identity) {
     await quarantineUser(rel, params.sync, params.identity, params.reason || `Quarantined by ${actor}`);
@@ -891,12 +941,20 @@ export async function performRiskAction(params: {
       status: "healthy",
       reasonText: rel.healthReason,
     });
+    appendAuditLog(params.db, {
+      flag: params.flag,
+      category: "settings",
+      action: params.action,
+      actor,
+      actorRole: verifiedPasskeyUser ? `${verifiedPasskeyUser.role}+passkey` : params.sessionUser?.role || "system",
+      detail: `Passkey-verified promotion to ${nextMode} (v${updated.version})`,
+    });
   } else if (params.action === "unquarantine" && params.identity) {
     const remaining: QuarantineRecord[] = [];
     for (const q of rel.quarantines) {
       if (q.identity === params.identity) {
         await params.sync.removeIdentityQuarantine({
-          flag: rel.flag,
+          flag: params.flag,
           identityId: q.identityId,
           featureStateId: q.featureStateId,
         });
@@ -905,6 +963,14 @@ export async function performRiskAction(params: {
       }
     }
     rel.quarantines = remaining;
+    appendAuditLog(params.db, {
+      flag: params.flag,
+      category: "settings",
+      action: "unquarantine",
+      actor,
+      actorRole: verifiedPasskeyUser ? `${verifiedPasskeyUser.role}+passkey` : params.sessionUser?.role || "system",
+      detail: `Passkey-verified unquarantine of identity '${params.identity}'`,
+    });
   }
 
   return rel;

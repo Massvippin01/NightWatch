@@ -32,6 +32,15 @@ Nightwatch is built around one asymmetric safety invariant: **autonomous process
 - Enforced by a static unit test (`apps/nightwatch-core/src/flagsmith.test.ts`) checking that no other file in `apps/` or `packages/` issues `fetch()` or Flagsmith HTTP write calls.
 - **One-Time Bootstrap Exception (`D-017`):** `bootstrapMasterApiKey` in `apps/nightwatch-core/src/flagsmith.ts` makes direct HTTP `POST` calls solely during initial `pnpm run setup` when `FLAGSMITH_MASTER_API_KEY` is missing or invalid (`auth/users/`, `auth/login/`, `organisations/`, `master-api-keys/`), because `flagsmith` CLI v2 requires an Organisation Master API Key and cannot authenticate with email/password non-interactively.
 
-## 7. No LLM in the Product (Deterministic Forensics)
-- Nightwatch makes **zero LLM or external inference API calls**.
-- Failure attribution (`🔎 Evidence` in `apps/nightwatch-core/src/evidence.ts`) and release reports (`apps/nightwatch-core/src/report.ts`) compute everything deterministically from Flagsmith's data, parameterized SQL event counts, trait cohort breakdown, stack-trace regex grouping, and local Bayesian statistics (`@parachute-dev/stats`), verified by `pnpm nightwatch verify-safety`.
+## 7. Deterministic Core & Optional Budgeted AI Helper
+- Deterministic forensics, statistical comparison (`@parachute-dev/stats`), and safety shields compute all decisions without requiring an LLM (`AI_ENABLED=false` safe mode works for every step).
+- Optional free-tier LLM explanations/summaries (`@parachute-dev/ai`) redact secrets/PII before egress, enforce ≤ 3 calls per release, cache by input hash, and clearly label drafts (`"AI draft, may be wrong"`).
+
+## 8. Human-Proof G5 Control — WebAuthn Passkeys, HttpOnly Sessions & CSRF (Phase P3.1)
+Phase P3.1 permanently closed the `localhost` / body `approver`-name trust hole:
+- **Zero localhost privilege**: `/api/parachute/*` never infers human authority from `127.0.0.1` / `localhost` source IP or a plaintext `approver` string in the JSON body. The legacy `/api/parachute/releases/:flag/confirmations` endpoint returns `403 Forbidden`.
+- **Real Accounts & Role Assignment**: Dashboard sessions authenticate against `db.users` (username/password bootstrap or WebAuthn passkey login) with `HttpOnly; SameSite=Strict` session cookies (`parachute_session`) and CSRF token verification (`x-parachute-csrf` matching `parachute_csrf`). Only an authenticated `owner` can create team accounts or assign/change roles (`owner`, `approver`, `viewer`).
+- **Bound Single-Use WebAuthn Passkey Step-Up**: Every risk-raising action (`promote`, `raise_risk`, `setup_shadow`, `go_live`, `release`, `unquarantine`, loosening thresholds/timeouts/shadow sample, or risk-raising settings undo) requires a fresh `@simplewebauthn/server` assertion with `userVerification: "required"`, challenge TTL `≤ 2 min`, and single-use consumption (`consumedAt`) cryptographically bound to `SHA-256({ flag, actionType, fromMode, toMode, settingsPatch, identity })`.
+- **Role & Key Isolation**:
+  - `viewer` accounts (even with a registered passkey), unauthenticated requests, anonymous localhost processes, MCP tools (`apply_shadow`, `raise_risk`), CLI (`parachute agent apply|promote`), and API keys (`browser`, `ingest`, `agent`, AND `admin`) are all rejected with `401`/`403` on risk-raising operations.
+  - Only `owner` or `approver` sessions with a matching WebAuthn assertion succeed (`200`) and are audited with actor `${username}` and `${role}+passkey`.

@@ -1,7 +1,6 @@
 import json
 import os
 import subprocess
-import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -54,7 +53,7 @@ def post_json(url: str, body: dict, headers: dict | None = None) -> tuple[int, d
 
 
 def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
-    env_core = {**os.environ, "TEST_CORE_PORT": str(CORE_PORT)}
+    env_core = {**os.environ, "TEST_CORE_PORT": str(CORE_PORT), "DEMO_MODE": "true"}
     core_proc = subprocess.Popen(
         ["node", str(REPO_ROOT / "apps/dashboard/e2e/boot_test_backend.mjs")],
         cwd=str(REPO_ROOT),
@@ -103,6 +102,23 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             context = browser.new_context(viewport={"width": 1280, "height": 860})
             page = context.new_page()
 
+            # Enable Chromium CDP Virtual WebAuthn Authenticator (CTAP2 + UV)
+            cdp = context.new_cdp_session(page)
+            cdp.send("WebAuthn.enable")
+            cdp.send(
+                "WebAuthn.addVirtualAuthenticator",
+                {
+                    "options": {
+                        "protocol": "ctap2",
+                        "transport": "internal",
+                        "hasResidentKey": True,
+                        "hasUserVerification": True,
+                        "isUserVerified": True,
+                        "automaticPresenceSimulation": True,
+                    }
+                },
+            )
+
             page_errors: list[str] = []
             server_500s: list[str] = []
             page.on("pageerror", lambda exc: page_errors.append(str(exc)))
@@ -111,12 +127,14 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
                 lambda r: server_500s.append(f"{r.status} {r.url}") if r.status >= 500 else None,
             )
 
-            # 1) Overview page: Theme toggle, Keyboard shortcuts, Release card, Screenshot
+            # 1) Overview page + Demo mode banner + NO role switcher dropdown
             page.goto(f"{DASH_URL}/", wait_until="networkidle")
+            expect(page.get_by_test_id("demo-mode-banner")).to_be_visible()
+            expect(page.locator("#session-member-select")).to_have_count(0)
             expect(page.get_by_text("pricing_v2").first).to_be_visible()
             expect(page.get_by_text("Live in Flagsmith ✓").first).to_be_visible()
 
-            # Light/Dark toggle works cleanly
+            # Light/Dark toggle & Keyboard shortcuts modal ('?')
             theme_btn = page.get_by_role("button", name="Switch to light mode")
             if theme_btn.count() > 0:
                 theme_btn.click()
@@ -124,15 +142,57 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
                 page.get_by_role("button", name="Switch to dark mode").click()
                 expect(page.locator("html")).to_have_class("dark")
 
-            # Keyboard shortcuts modal via '?'
             page.keyboard.press("?")
             expect(page.get_by_role("dialog", name="Keyboard shortcuts")).to_be_visible()
             page.keyboard.press("Escape")
             expect(page.get_by_role("dialog", name="Keyboard shortcuts")).not_to_be_visible()
-
             page.screenshot(path=str(DOCS_DIR / "page-overview.png"), full_page=True)
 
-            # 2) Connect Wizard (/setup): Flag snippets + Live first-event check
+            # 2) Bootstrap Owner + Register WebAuthn Passkey (/login)
+            page.get_by_test_id("header-signin-link").click()
+            page.wait_for_url(f"{DASH_URL}/login")
+            page.get_by_label("Owner Username").fill("alice")
+            page.get_by_label("Display Name").fill("Alice Owner")
+            page.get_by_label("Password Fallback (min 4 chars)").fill("alice-pass-123")
+            page.get_by_test_id("bootstrap-submit-btn").click()
+            expect(page.get_by_test_id("login-status-msg")).to_contain_text("@alice")
+
+            page.get_by_test_id("register-passkey-btn").click()
+            expect(page.get_by_test_id("login-status-msg")).to_contain_text("registered ✓", timeout=8000)
+
+            # 3) Create viewer account (Bob) in Project Settings, test Viewer block, then sign back in via Passkey as Alice
+            page.get_by_role("link", name="Project Settings").click()
+            page.wait_for_url(f"{DASH_URL}/settings")
+            page.get_by_placeholder("Username (e.g. bob)").fill("bob")
+            page.get_by_placeholder("Display Name (e.g. Bob)").fill("Bob Viewer")
+            page.get_by_placeholder("Initial password").fill("bob-pass-123")
+            page.get_by_label("New member role").select_option("viewer")
+            page.get_by_test_id("add-member-submit-btn").click()
+            expect(page.get_by_text("Created team user account ✓")).to_be_visible(timeout=8000)
+
+            # Sign out, sign in as Bob (viewer), confirm Bob is blocked from raising risk
+            page.goto(f"{DASH_URL}/login", wait_until="networkidle")
+            page.get_by_test_id("logout-btn").click()
+            expect(page.get_by_test_id("password-login-btn")).to_be_visible(timeout=8000)
+            page.get_by_label("Username or Email").fill("bob")
+            page.get_by_label("Password").fill("bob-pass-123")
+            page.get_by_test_id("password-login-btn").click()
+            expect(page.get_by_test_id("session-user-badge")).to_contain_text("@bob (viewer)", timeout=8000)
+
+            # Bob cannot raise risk
+            page.goto(f"{DASH_URL}/releases/pricing_v2", wait_until="networkidle")
+            page.get_by_test_id("mode-switch-released").click()
+            expect(page.get_by_text("has role 'viewer' and cannot raise risk")).to_be_visible()
+
+            # Sign out and sign in as Alice using her Passkey!
+            page.goto(f"{DASH_URL}/login", wait_until="networkidle")
+            page.get_by_test_id("logout-btn").click()
+            expect(page.get_by_test_id("passkey-login-btn")).to_be_visible(timeout=8000)
+            page.get_by_label("Username or Email").fill("alice")
+            page.get_by_test_id("passkey-login-btn").click()
+            expect(page.get_by_test_id("session-user-badge")).to_contain_text("@alice (owner)", timeout=8000)
+
+            # 4) Connect Wizard (/setup): Flag snippets + Live first-event check
             page.get_by_role("link", name="Connect", exact=True).click()
             page.wait_for_url(f"{DASH_URL}/setup")
             expect(page.get_by_text("2-Minute Flag Connect & Snippet Generator")).to_be_visible()
@@ -144,17 +204,15 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             expect(page.get_by_test_id("connect-first-event-ok")).to_be_visible(timeout=10000)
             page.screenshot(path=str(DOCS_DIR / "page-connect-wizard.png"), full_page=True)
 
-            # 3) Release Room (/releases/pricing_v2) -> Live Tab, SSE & Parachute Opening GIF
+            # 5) Release Room (/releases/pricing_v2) -> Live Tab, SSE & Passkey Approve GIF!
             page.goto(f"{DASH_URL}/releases/pricing_v2", wait_until="networkidle")
             expect(page.get_by_test_id("live-four-counters")).to_be_visible()
             expect(page.get_by_test_id("sse-status-pill")).to_contain_text("SSE Connected", timeout=10000)
 
-            # Record Parachute Opening GIF while streaming a real live fallback over ingest API!
             gif1_frames: list[Path] = []
             f0 = frames_dir / "chute_0.png"
             page.screenshot(path=str(f0))
             gif1_frames.append(f0)
-
             post_json(
                 f"{CORE_URL}/api/parachute/ingest",
                 {
@@ -173,7 +231,7 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
                 headers={"x-parachute-key": ingest_key},
             )
             expect(page.get_by_test_id("live-sse-stream-list")).to_contain_text("sse-live-guest-99", timeout=8000)
-            for idx in range(1, 5):
+            for idx in range(1, 4):
                 time.sleep(0.2)
                 fp = frames_dir / f"chute_{idx}.png"
                 page.screenshot(path=str(fp))
@@ -181,21 +239,30 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             make_gif(gif1_frames, DOCS_DIR / "parachute-opening.gif", duration_ms=420)
             page.screenshot(path=str(DOCS_DIR / "page-release-live.png"), full_page=True)
 
-            # Viewer role CANNOT raise risk; Approver CAN raise risk with confirmation; Lowering risk is 1 click
-            page.get_by_test_id("mode-switch-shadow").click()  # 1-click lower live -> shadow
+            # Lower mode live -> shadow in 1 click, then raise shadow -> live using WebAuthn Passkey Step-Up (record passkey-approve.gif!)
+            page.get_by_test_id("mode-switch-shadow").click()
             expect(page.get_by_text("mode: shadow").first).to_be_visible(timeout=8000)
 
-            page.get_by_label("Logged-in user session").select_option(label="Bob (viewer)")
-            page.get_by_test_id("mode-switch-live").click()
-            expect(page.get_by_text("Blocked: logged-in user 'Bob'")).to_be_visible()
+            pk_frames: list[Path] = []
+            pk0 = frames_dir / "pk_0.png"
+            page.screenshot(path=str(pk0))
+            pk_frames.append(pk0)
 
-            page.get_by_label("Logged-in user session").select_option(label="Alice (approver)")
             page.get_by_test_id("mode-switch-live").click()
-            expect(page.get_by_test_id("live-mode-confirmation")).to_be_visible()
-            page.get_by_role("button", name="Confirm & Push to Flagsmith").click()
+            expect(page.get_by_test_id("passkey-stepup-modal")).to_be_visible()
+            pk1 = frames_dir / "pk_1.png"
+            page.screenshot(path=str(pk1))
+            pk_frames.append(pk1)
+
+            page.get_by_test_id("passkey-stepup-confirm-btn").click()
             expect(page.get_by_text("mode: live").first).to_be_visible(timeout=8000)
+            time.sleep(0.3)
+            pk2 = frames_dir / "pk_2.png"
+            page.screenshot(path=str(pk2))
+            pk_frames.append(pk2)
+            make_gif(pk_frames, DOCS_DIR / "passkey-approve.gif", duration_ms=750)
 
-            # 4) Shadow Tab + Shadow Diff GIF
+            # 6) Shadow Tab + Shadow Diff GIF
             page.get_by_test_id("release-tab-shadow").click()
             expect(page.get_by_test_id("shadow-group-coupon=LOYALTY10, user_type=guest")).to_be_visible()
             gif2_frames: list[Path] = []
@@ -210,22 +277,23 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             page.screenshot(path=str(DOCS_DIR / "page-release-shadow.png"), full_page=True)
             make_gif(gif2_frames, DOCS_DIR / "shadow-diff.gif", duration_ms=700)
 
-            # 5) Failures Tab
+            # 7) Failures Tab
             page.get_by_test_id("release-tab-failures").click()
             expect(page.get_by_text("Cannot read properties of undefined")).to_be_visible()
             page.screenshot(path=str(DOCS_DIR / "page-release-failures.png"), full_page=True)
 
-            # 6) Users Tab + Unquarantine button
+            # 8) Users Tab + Passkey Unquarantine
             page.get_by_test_id("release-tab-users").click()
             expect(page.get_by_text("guest-1")).to_be_visible()
             page.get_by_role("button", name="Unquarantine").first.click()
+            expect(page.get_by_test_id("passkey-stepup-modal")).to_be_visible()
+            page.get_by_test_id("passkey-stepup-confirm-btn").click()
             time.sleep(0.6)
             page.screenshot(path=str(DOCS_DIR / "page-release-users.png"), full_page=True)
 
-            # 7) Settings Tab (all SPEC settings + validation + preview + save Live in Flagsmith ✓ + Undo) + Settings GIF
+            # 9) Settings Tab (lower timeout 200ms = 1 click, Undo raises timeout back -> Passkey Step-Up!)
             page.get_by_test_id("release-tab-settings").click()
             expect(page.get_by_test_id("settings-what-changes-preview")).to_be_visible()
-            # Validation test
             page.get_by_label("Timeout (ms)").fill("5")
             expect(page.get_by_text("Timeout must be between 10 ms and 60,000 ms.")).to_be_visible()
             expect(page.get_by_test_id("settings-save-btn")).to_be_disabled()
@@ -244,6 +312,8 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             gif3_frames.append(st1)
 
             page.get_by_test_id("settings-undo-btn").click()
+            expect(page.get_by_test_id("passkey-stepup-modal")).to_be_visible()
+            page.get_by_test_id("passkey-stepup-confirm-btn").click()
             expect(page.get_by_test_id("settings-saved-banner")).to_contain_text("Reverted to", timeout=8000)
             st2 = frames_dir / "settings_2.png"
             page.screenshot(path=str(st2))
@@ -251,15 +321,15 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             make_gif(gif3_frames, DOCS_DIR / "settings-live.gif", duration_ms=750)
             page.screenshot(path=str(DOCS_DIR / "page-release-settings.png"), full_page=True)
 
-            # 8) History Tab
+            # 10) History Tab
             page.get_by_test_id("release-tab-history").click()
             expect(page.get_by_text("Settings Versions")).to_be_visible()
             page.screenshot(path=str(DOCS_DIR / "page-release-history.png"), full_page=True)
 
-            # 9) Project Settings (/settings)
+            # 11) Project Settings (/settings)
             page.get_by_role("link", name="Project Settings").click()
             page.wait_for_url(f"{DASH_URL}/settings")
-            page.get_by_label("Key label").fill("playwright-browser-key")
+            page.get_by_label("Key label", exact=True).fill("playwright-browser-key")
             page.get_by_label("Scope").select_option("browser")
             page.get_by_role("button", name="Create Scoped Key").click()
             expect(page.get_by_text("New key secret (copy once):")).to_be_visible(timeout=8000)
@@ -271,13 +341,14 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             page.evaluate("window.scrollTo(0, 0)")
             page.screenshot(path=str(DOCS_DIR / "page-project-settings.png"), full_page=True)
 
-            # 10) Audit Log (/audit)
+            # 12) Audit Log (/audit) - must record owner+passkey & key revocation!
             page.get_by_role("link", name="Audit Log").click()
             page.wait_for_url(f"{DASH_URL}/audit")
             expect(page.get_by_text("api_key_revoked")).to_be_visible()
+            expect(page.get_by_text("owner+passkey").first).to_be_visible()
             page.screenshot(path=str(DOCS_DIR / "page-audit-log.png"), full_page=True)
 
-            # 11) Mobile responsiveness check (390x844, zero horizontal overflow)
+            # 13) Mobile responsiveness check (390x844, zero horizontal overflow)
             page.set_viewport_size({"width": 390, "height": 844})
             page.goto(f"{DASH_URL}/releases/pricing_v2", wait_until="networkidle")
             overflow = page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 2")

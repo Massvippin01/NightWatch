@@ -4,6 +4,8 @@ import React, { useEffect, useState } from "react";
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Radio, ShieldAlert } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/primitives";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
+import { PasskeyStepUpModal, type StepUpRequest } from "@/components/PasskeyStepUpModal";
+import { fetchParachuteSession, parachuteFetch, type ParachuteSessionUser } from "@/lib/parachuteAuth";
 import { ParachuteOpenStage } from "./ParachuteAnimation";
 
 export interface StreamEventItem {
@@ -26,14 +28,6 @@ const MODE_ORDER: Array<"off" | "shadow" | "live" | "released"> = [
   "released",
 ];
 
-interface RaiseConfirmState {
-  targetMode: "off" | "shadow" | "live" | "released";
-  confirmationToken: string;
-  approver: string;
-  summary: string;
-  audienceImpact: string;
-}
-
 export function ReleaseLiveTab({
   flag,
   currentMode,
@@ -52,26 +46,16 @@ export function ReleaseLiveTab({
 }) {
   const [events, setEvents] = useState<StreamEventItem[]>([]);
   const [sseConnected, setSseConnected] = useState(false);
-  const [sessionMember, setSessionMember] = useState<{
-    id: string;
-    name: string;
-    role: "owner" | "approver" | "viewer";
-  }>({ id: "member-alice", name: "Alice", role: "approver" });
-  const [confirmState, setConfirmState] = useState<RaiseConfirmState | null>(null);
+  const [sessionUser, setSessionUser] = useState<ParachuteSessionUser | null>(null);
+  const [stepUpRequest, setStepUpRequest] = useState<StepUpRequest | null>(null);
   const [busyMode, setBusyMode] = useState(false);
   const [modeError, setModeError] = useState<string | null>(null);
 
   const loadSession = async () => {
     try {
-      const res = await fetch("/api/parachute/project-settings", { cache: "no-store" });
-      if (!res.ok) return;
-      const json = await res.json();
-      const ps = json.projectSettings;
-      if (ps && Array.isArray(ps.team)) {
-        const m = ps.team.find((t: any) => t.id === ps.activeMemberId) || ps.team[0];
-        if (m) setSessionMember({ id: m.id, name: m.name, role: m.role });
-      }
-    } catch {}
+      const s = await fetchParachuteSession();
+      setSessionUser(s.user);
+    } catch { }
   };
 
   useEffect(() => {
@@ -94,7 +78,7 @@ export function ReleaseLiveTab({
           setEvents(payload.events.slice().reverse());
           setSseConnected(true);
         }
-      } catch {}
+      } catch { }
     });
     es.addEventListener("parachute", (ev: MessageEvent) => {
       try {
@@ -103,7 +87,7 @@ export function ReleaseLiveTab({
           setEvents((prev) => [item, ...prev].slice(0, 60));
           onReload();
         }
-      } catch {}
+      } catch { }
     });
     es.onerror = () => {
       if (!closed) setSseConnected(false);
@@ -122,16 +106,14 @@ export function ReleaseLiveTab({
     const targetIdx = MODE_ORDER.indexOf(target);
 
     if (targetIdx < currentIdx) {
-      // Lowering risk = 1 click!
+      // Lowering risk = 1 click for logged-in owner/approver!
       setBusyMode(true);
       try {
-        const res = await fetch(`/api/parachute/releases/${encodeURIComponent(flag)}/actions`, {
+        const res = await parachuteFetch(`/api/parachute/releases/${encodeURIComponent(flag)}/actions`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             action: "lower_mode",
             targetMode: target,
-            approver: sessionMember.name,
             reason: `Lowered risk ${currentMode} -> ${target} from Live tab`,
           }),
         });
@@ -144,65 +126,24 @@ export function ReleaseLiveTab({
       return;
     }
 
-    // Raising risk requires logged-in approver/owner + confirmation summary
-    if (sessionMember.role === "viewer") {
+    // Raising risk requires logged-in approver/owner + fresh WebAuthn passkey step-up
+    if (!sessionUser) {
+      setModeError("Blocked: Sign in at /login with an owner or approver account to raise risk.");
+      return;
+    }
+    if (sessionUser.role === "viewer") {
       setModeError(
-        `Blocked: logged-in user '${sessionMember.name}' has role 'viewer'. Switch to an approver or owner in the top bar to raise risk.`
+        `Blocked: logged-in user '@${sessionUser.username}' has role 'viewer' and cannot raise risk.`
       );
       return;
     }
-    setBusyMode(true);
-    try {
-      const res = await fetch(`/api/parachute/releases/${encodeURIComponent(flag)}/confirmations`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          approver: sessionMember.name,
-          action: "promote",
-          targetMode: target,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setModeError(json.error || "Could not prepare risk-raising confirmation");
-      } else {
-        setConfirmState({
-          targetMode: target,
-          confirmationToken: json.confirmationToken,
-          approver: json.approver || sessionMember.name,
-          summary: json.summary,
-          audienceImpact: json.audienceImpact,
-        });
-      }
-    } finally {
-      setBusyMode(false);
-    }
-  };
-
-  const confirmPromote = async () => {
-    if (!confirmState) return;
-    setBusyMode(true);
-    setModeError(null);
-    try {
-      const res = await fetch(`/api/parachute/releases/${encodeURIComponent(flag)}/actions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "promote",
-          targetMode: confirmState.targetMode,
-          approver: confirmState.approver,
-          confirmationToken: confirmState.confirmationToken,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) setModeError(json.error || "Failed confirming promotion");
-      else {
-        setConfirmState(null);
-        await onReload();
-      }
-    } finally {
-      setBusyMode(false);
-    }
+    setStepUpRequest({
+      flag,
+      action: "promote",
+      targetMode: target,
+      title: `Confirm Promotion (${currentMode} → ${target})`,
+      previewSummary: `Promote '${flag}' from ${currentMode.toUpperCase()} to ${target.toUpperCase()}`,
+    });
   };
 
   const latestCatch = events.find((e) => e.parachuteOpened) || null;
@@ -224,9 +165,8 @@ export function ReleaseLiveTab({
           <CardContent className="p-5">
             <div className="text-xs font-medium text-zinc-600 dark:text-slate-400">Users Harmed</div>
             <div
-              className={`mt-1 text-3xl font-bold tabular-nums ${
-                metrics.usersHarmed > 0 ? "text-red-700 dark:text-red-400" : "text-zinc-950 dark:text-white"
-              }`}
+              className={`mt-1 text-3xl font-bold tabular-nums ${metrics.usersHarmed > 0 ? "text-red-700 dark:text-red-400" : "text-zinc-950 dark:text-white"
+                }`}
             >
               <AnimatedNumber value={metrics.usersHarmed} />
             </div>
@@ -257,8 +197,9 @@ export function ReleaseLiveTab({
             <div>
               <CardTitle>Mode Switcher (Asymmetric Control)</CardTitle>
               <p className="text-xs text-zinc-600 dark:text-slate-400 mt-0.5">
-                Lowering risk applies in 1 click. Raising risk requires a logged-in approver ({sessionMember.name} ·{" "}
-                <span className="font-mono">{sessionMember.role}</span>) and confirmation summary.
+                Lowering risk applies in 1 click. Raising risk requires a logged-in approver (
+                {sessionUser ? `@${sessionUser.username} · ${sessionUser.role}` : "not signed in"}
+                ) + WebAuthn passkey step-up.
               </p>
             </div>
           </div>
@@ -276,13 +217,12 @@ export function ReleaseLiveTab({
                   disabled={isCurrent || busyMode}
                   onClick={() => handleModeClick(m)}
                   data-testid={`mode-switch-${m}`}
-                  className={`px-3.5 py-2.5 rounded-xl border text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
-                    isCurrent
+                  className={`px-3.5 py-2.5 rounded-xl border text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${isCurrent
                       ? "bg-zinc-900 text-white border-zinc-900 dark:bg-white dark:text-zinc-900"
                       : isLower
-                      ? "border-emerald-300 dark:border-emerald-500/40 bg-emerald-50/50 dark:bg-emerald-500/10 hover:bg-emerald-100/70 dark:hover:bg-emerald-500/20 text-emerald-950 dark:text-emerald-200"
-                      : "border-zinc-200 dark:border-slate-700 hover:bg-zinc-50 dark:hover:bg-slate-800 text-zinc-800 dark:text-slate-200"
-                  }`}
+                        ? "border-emerald-300 dark:border-emerald-500/40 bg-emerald-50/50 dark:bg-emerald-500/10 hover:bg-emerald-100/70 dark:hover:bg-emerald-500/20 text-emerald-950 dark:text-emerald-200"
+                        : "border-zinc-200 dark:border-slate-700 hover:bg-zinc-50 dark:hover:bg-slate-800 text-zinc-800 dark:text-slate-200"
+                    }`}
                 >
                   <div className="flex items-center justify-between font-mono text-xs font-bold uppercase">
                     <span>{m}</span>
@@ -293,10 +233,10 @@ export function ReleaseLiveTab({
                     {isCurrent
                       ? "Current active"
                       : isLower
-                      ? "1-click lower risk"
-                      : sessionMember.role === "viewer"
-                      ? "Requires approver"
-                      : "Needs confirmation"}
+                        ? "1-click lower risk"
+                        : sessionUser?.role === "viewer"
+                          ? "Requires approver"
+                          : "Passkey required"}
                   </div>
                 </button>
               );
@@ -313,37 +253,25 @@ export function ReleaseLiveTab({
             </div>
           )}
 
-          {confirmState && (
-            <div
-              data-testid="live-mode-confirmation"
-              className="rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-500/40 dark:bg-amber-500/10 p-4 space-y-3"
-            >
-              <div className="text-sm font-semibold text-amber-950 dark:text-amber-200">
-                Confirm Promotion ({currentMode} → {confirmState.targetMode}) — What changes, for whom
-              </div>
-              <p className="text-xs text-amber-900 dark:text-amber-300">{confirmState.summary}</p>
-              <p className="text-xs text-amber-800 dark:text-amber-400">
-                Audience: {confirmState.audienceImpact} · Logged-in approver: {confirmState.approver}
-              </p>
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  disabled={busyMode}
-                  onClick={confirmPromote}
-                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
-                >
-                  Confirm &amp; Push to Flagsmith
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmState(null)}
-                  className="px-3 py-2 rounded-lg border border-zinc-300 dark:border-slate-700 text-xs text-zinc-700 dark:text-slate-300"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
+          <PasskeyStepUpModal
+            request={stepUpRequest}
+            user={sessionUser}
+            onClose={() => setStepUpRequest(null)}
+            onVerified={async (passkeyAssertion) => {
+              if (!stepUpRequest) return;
+              const res = await parachuteFetch(`/api/parachute/releases/${encodeURIComponent(flag)}/actions`, {
+                method: "POST",
+                body: JSON.stringify({
+                  action: "promote",
+                  targetMode: stepUpRequest.targetMode,
+                  passkeyAssertion,
+                }),
+              });
+              const json = await res.json();
+              if (!res.ok) throw new Error(json.error || "Failed confirming promotion");
+              await onReload();
+            }}
+          />
         </CardContent>
       </Card>
 
@@ -359,9 +287,8 @@ export function ReleaseLiveTab({
               className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-slate-800 text-zinc-700 dark:text-slate-300"
             >
               <Radio
-                className={`h-3 w-3 ${
-                  sseConnected ? "text-emerald-500 animate-pulse" : "text-amber-500"
-                }`}
+                className={`h-3 w-3 ${sseConnected ? "text-emerald-500 animate-pulse" : "text-amber-500"
+                  }`}
               />
               {sseConnected ? "SSE Connected" : "Connecting SSE..."}
             </span>

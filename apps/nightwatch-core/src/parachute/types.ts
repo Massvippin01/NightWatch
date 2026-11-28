@@ -5,6 +5,54 @@ export type ParachuteMode = "off" | "shadow" | "live" | "released";
 export type IngestTrustLevel = "browser" | "server";
 export type TeamRole = "owner" | "approver" | "viewer";
 
+export interface WebAuthnPasskeyRecord {
+  id: string;
+  publicKeyBase64Url: string;
+  counter: number;
+  transports?: string[];
+  deviceType?: string;
+  backedUp?: boolean;
+  name: string;
+  createdAt: string;
+}
+
+export interface UserAccountRecord {
+  id: string;
+  username: string;
+  displayName: string;
+  email: string;
+  role: TeamRole;
+  passwordHash?: string;
+  passkeys: WebAuthnPasskeyRecord[];
+  createdAt: string;
+}
+
+export interface UserSessionRecord {
+  tokenHash: string;
+  userId: string;
+  csrfToken: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface WebAuthnChallengeRecord {
+  id: string;
+  challenge: string;
+  purpose: "register_passkey" | "login_passkey" | "step_up";
+  userId?: string;
+  rpID: string;
+  expectedOrigins: string[];
+  bindingHash?: string;
+  flag?: string;
+  fromMode?: ParachuteMode;
+  toMode?: ParachuteMode;
+  actionType?: string;
+  summary?: string;
+  createdAt: string;
+  expiresAt: string;
+  consumedAt?: string;
+}
+
 export interface TeamMemberRecord {
   id: string;
   name: string;
@@ -33,7 +81,6 @@ export interface ProjectSettingsState {
   environments: ProjectEnvironmentConfig[];
   notifications: ProjectNotificationsConfig;
   team: TeamMemberRecord[];
-  activeMemberId: string;
   updatedAt: string;
 }
 
@@ -286,6 +333,9 @@ export interface ParachuteDbState {
   releases: Record<string, ReleaseRecord>;
   agent?: AgentStateStore;
   projectSettings?: ProjectSettingsState;
+  users?: UserAccountRecord[];
+  sessions?: UserSessionRecord[];
+  webauthnChallenges?: WebAuthnChallengeRecord[];
   auditLog?: AuditEntryRecord[];
   updatedAt: string;
 }

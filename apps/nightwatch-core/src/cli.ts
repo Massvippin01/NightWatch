@@ -743,33 +743,15 @@ async function main() {
           console.error("Missing --flag <name>");
           process.exit(1);
         }
-        const approver = parseFlagArg(args, "--approver");
-        const confirmationToken = parseFlagArg(args, "--confirm-token");
-        const planId = parseFlagArg(args, "--plan-id");
-        if (!approver || !confirmationToken) {
-          const approvalUrl = getApprovalUrl(flag);
-          const payload = {
-            ok: false,
-            error: "G5: CLI cannot raise risk or enable shadow without a human Dashboard confirmation token.",
-            approvalUrl,
-          };
-          console.error(jsonOut ? JSON.stringify(payload) : `${payload.error} Approve at: ${approvalUrl}`);
-          process.exit(1);
-        }
-        const applied = await applyApprovedShadowSetup(db, sync, {
-          flag,
-          planId,
-          approver,
-          confirmationToken,
-          keyRecord: null,
-        });
-        saveParachuteDb(db);
-        if (jsonOut) {
-          console.log(JSON.stringify({ ok: true, ...applied }, null, 2));
-        } else {
-          console.log(`Shadow enabled for '${flag}'. CLI steps: ${applied.cliCommands.length}`);
-        }
-        break;
+        const approvalUrl = getApprovalUrl(flag);
+        const payload = {
+          ok: false,
+          error:
+            "G5: CLI cannot raise risk or enable shadow. Open the Dashboard and approve with a passkey.",
+          approvalUrl,
+        };
+        console.error(jsonOut ? JSON.stringify(payload) : `${payload.error} Approve at: ${approvalUrl}`);
+        process.exit(1);
       }
 
       if (sub === "status") {

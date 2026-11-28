@@ -31,7 +31,7 @@ Claim: Parachute protects every user from crashes, timeouts and invalid results 
 4. Two shadow kinds: `"refactor"` (should behave identically: any mismatch is a bug) and `"behaviour change"` (differences expected: judge only failures, invariants and latency).
 5. Learned contract: in shadow, learn field names, types and null rates of `current()`'s results; in live, a `next()` result that breaks the contract counts as a failure and falls back.
 6. Fail-safe: protection runs inside the request with no network needed; if Parachute's server is down the parachute still works; if Flagsmith is down the SDK uses the last known config; unknown always means `current`; the SDK never throws its own errors. Until a quarantine or segment override propagates through Flagsmith local evaluation, the in-request parachute still protects every individual request by falling back to `current()` on failure.
-7. Asymmetric control: lowering risk (`live` → `shadow` → `off`, quarantine a user, stop a segment) is automatic; raising risk (`shadow` → `live` → `released`) always requires a logged-in human. Agent and API keys cannot raise risk. Every automatic action is logged, reversible and time-limited.
+7. Asymmetric control: lowering risk (`live` → `shadow` → `off`, quarantine a user, stop a segment) is automatic; raising risk (`shadow` → `live` → `released`, unquarantining, loosening thresholds/timeouts/samples) always requires a logged-in human (`owner` or `approver`) verified with a fresh, single-use WebAuthn passkey assertion (`userVerification: "required"`, TTL ≤ 2 min) cryptographically bound via SHA-256 to the exact change (`flag`, `from → to`, settings diff). `localhost` origin, API keys (`admin`/`agent`), and unverified `approver` names grant zero risk-raising privilege. Every automatic action is logged, reversible and time-limited.
 
 ## 3. Guarantees (each backed by a test in `docs/correctness.md`)
 
@@ -39,7 +39,7 @@ Claim: Parachute protects every user from crashes, timeouts and invalid results 
 - **G2**: `release()` never throws an error of its own and never changes the returned value in shadow mode.
 - **G3**: code marked with side effects never runs twice.
 - **G4**: if anything is unknown or unreachable, users get `current`.
-- **G5**: only humans raise risk; every automatic action can be undone.
+- **G5**: only passkey-verified humans (`owner`/`approver` accounts via WebAuthn step-up bound to the exact diff) raise risk — never `localhost`, API keys, or `viewer` accounts; every automatic action can be undone.
 - **G6**: a regression is only counted when `current` succeeds on the same request.
 
 ## 4. Modes

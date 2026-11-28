@@ -2,27 +2,22 @@ import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
-function isLocalHostHeader(value: string | null): boolean {
-  if (!value) return false;
-  return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(value.trim());
-}
-
 async function forward(req: Request, pathSegments: string[]) {
   const host = req.headers.get("host");
-  if (!isLocalHostHeader(host)) {
-    return NextResponse.json(
-      { error: "Parachute Dashboard Approve flow is only reachable from localhost." },
-      { status: 403 }
-    );
-  }
-
   const coreUrl = (process.env.NIGHTWATCH_CORE_URL || "http://127.0.0.1:4000").replace(/\/$/, "");
   const suffix = pathSegments.map(encodeURIComponent).join("/");
   const search = new URL(req.url).search || "";
-  const headers: Record<string, string> = {
-    "x-nightwatch-proxy": "dashboard",
-    "x-nightwatch-client-host": host || "localhost",
-  };
+  const headers: Record<string, string> = {};
+  if (host) {
+    headers["x-forwarded-host"] = host;
+    headers["x-nightwatch-client-host"] = host;
+  }
+  const cookie = req.headers.get("cookie");
+  if (cookie) headers["cookie"] = cookie;
+  const csrf = req.headers.get("x-parachute-csrf");
+  if (csrf) headers["x-parachute-csrf"] = csrf;
+  const origin = req.headers.get("origin");
+  if (origin) headers["origin"] = origin;
 
   let body: string | undefined;
   if (req.method === "POST") {
@@ -49,8 +44,19 @@ async function forward(req: Request, pathSegments: string[]) {
       });
     }
     const text = await res.text();
-    const data = text ? JSON.parse(text) : {};
-    return NextResponse.json(data, { status: res.status });
+    const outHeaders = new Headers({
+      "Content-Type": "application/json",
+    });
+    const setCookies =
+      typeof (res.headers as any).getSetCookie === "function"
+        ? ((res.headers as any).getSetCookie() as string[])
+        : res.headers.get("set-cookie")
+        ? [res.headers.get("set-cookie")!]
+        : [];
+    for (const sc of setCookies) {
+      outHeaders.append("Set-Cookie", sc);
+    }
+    return new Response(text || "{}", { status: res.status, headers: outHeaders });
   } catch (err: any) {
     return NextResponse.json(
       { offline: true, error: err?.message || "Parachute core unreachable" },

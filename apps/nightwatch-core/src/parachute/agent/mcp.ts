@@ -196,25 +196,8 @@ export async function handleMcpJsonRpc(
 
       case "apply_shadow": {
         const flag = String(args.flag || "");
-        if (!args.confirmationToken || !args.approver) {
-          payload = agentProposeRaiseRiskInstead(db, flag, "shadow", "mcp-agent", deps.agentOpts);
-          saveParachuteDb(db);
-          break;
-        }
-        const setup = await applyApprovedShadowSetup(
-          db,
-          sync,
-          {
-            flag,
-            planId: args.planId,
-            approver: args.approver,
-            confirmationToken: args.confirmationToken,
-            keyRecord: agentKey,
-          },
-          deps.agentOpts
-        );
+        payload = agentProposeRaiseRiskInstead(db, flag, "shadow", "mcp-agent", deps.agentOpts);
         saveParachuteDb(db);
-        payload = { ok: true, flag, draftPr: setup.draftPr, cliCommands: setup.cliCommands };
         break;
       }
 

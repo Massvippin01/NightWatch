@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Info, RotateCcw, Save, SlidersHorizontal } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/primitives";
+import { PasskeyStepUpModal, type StepUpRequest } from "@/components/PasskeyStepUpModal";
+import { fetchParachuteSession, parachuteFetch, type ParachuteSessionUser } from "@/lib/parachuteAuth";
 
 const MODE_RISK_RANK: Record<string, number> = {
   off: 0,
@@ -117,16 +119,8 @@ export function ReleaseSettingsTab({
   const [notifEmail, setNotifEmail] = useState(Boolean(settings.notifications?.email));
   const [notifGithub, setNotifGithub] = useState(settings.notifications?.github !== false);
 
-  const [activeMember, setActiveMember] = useState<{ name: string; role: string }>({
-    name: "Alice",
-    role: "approver",
-  });
-  const [confirmRaise, setConfirmRaise] = useState<{
-    confirmationToken: string;
-    summary: string;
-    audienceImpact: string;
-    patch: any;
-  } | null>(null);
+  const [sessionUser, setSessionUser] = useState<ParachuteSessionUser | null>(null);
+  const [stepUpRequest, setStepUpRequest] = useState<StepUpRequest | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -161,12 +155,8 @@ export function ReleaseSettingsTab({
   useEffect(() => {
     const loadSession = async () => {
       try {
-        const res = await fetch("/api/parachute/project-settings", { cache: "no-store" });
-        if (!res.ok) return;
-        const json = await res.json();
-        const ps = json.projectSettings;
-        const m = ps?.team?.find((t: any) => t.id === ps.activeMemberId);
-        if (m) setActiveMember({ name: m.name, role: m.role });
+        const s = await fetchParachuteSession();
+        setSessionUser(s.user);
       } catch {}
     };
     loadSession();
@@ -276,78 +266,37 @@ export function ReleaseSettingsTab({
     const patch = buildPatch();
 
     if (isRaisingRisk) {
-      if (activeMember.role === "viewer") {
+      if (!sessionUser) {
+        setSaveError("Sign in at /login with an owner or approver account to push risk-raising settings.");
+        return;
+      }
+      if (sessionUser.role === "viewer") {
         setSaveError(
-          `Blocked: logged-in session '${activeMember.name}' is a 'viewer' and cannot raise risk.`
+          `Blocked: logged-in session '@${sessionUser.username}' has role 'viewer' and cannot raise risk.`
         );
         return;
       }
-      setSaving(true);
-      try {
-        const res = await fetch(`/api/parachute/releases/${encodeURIComponent(flag)}/confirmations`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            approver: activeMember.name,
-            action: "settings_patch",
-            settings: patch,
-          }),
-        });
-        const json = await res.json();
-        if (!res.ok) {
-          setSaveError(json.error || "Could not prepare risk-raising confirmation.");
-        } else {
-          setConfirmRaise({
-            confirmationToken: json.confirmationToken,
-            summary: json.summary,
-            audienceImpact: json.audienceImpact,
-            patch,
-          });
-        }
-      } finally {
-        setSaving(false);
-      }
+      setStepUpRequest({
+        flag,
+        action: "settings_patch",
+        targetMode: mode,
+        settings: patch,
+        title: "Passkey Verification Required for Risk-Raising Config",
+        previewSummary: previewText,
+      });
       return;
     }
 
     setSaving(true);
     try {
-      const res = await fetch(`/api/parachute/releases/${encodeURIComponent(flag)}/settings`, {
+      const res = await parachuteFetch(`/api/parachute/releases/${encodeURIComponent(flag)}/settings`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approver: activeMember.name, settings: patch }),
+        body: JSON.stringify({ settings: patch }),
       });
       const json = await res.json();
       if (!res.ok) {
         setSaveError(json.error || "Failed saving settings to Flagsmith.");
       } else {
-        setSaveBanner(`Saved v${json.settings.version} — Live in Flagsmith ✓`);
-        await onReload();
-      }
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const confirmAndPushRaise = async () => {
-    if (!confirmRaise) return;
-    setSaving(true);
-    setSaveError(null);
-    try {
-      const res = await fetch(`/api/parachute/releases/${encodeURIComponent(flag)}/settings`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          approver: activeMember.name,
-          confirmationToken: confirmRaise.confirmationToken,
-          settings: confirmRaise.patch,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setSaveError(json.error || "Failed pushing settings.");
-      } else {
-        setConfirmRaise(null);
         setSaveBanner(`Saved v${json.settings.version} — Live in Flagsmith ✓`);
         await onReload();
       }
@@ -362,32 +311,25 @@ export function ReleaseSettingsTab({
     const undoRaisesRisk =
       MODE_RISK_RANK[prevVersion.mode] > MODE_RISK_RANK[settings.mode] ||
       prevVersion.timeoutMs > settings.timeoutMs;
-    setSaving(true);
     setSaveError(null);
     setSaveBanner(null);
+
+    if (undoRaisesRisk) {
+      setStepUpRequest({
+        flag,
+        action: "settings_undo",
+        targetMode: prevVersion.mode,
+        title: `Verify Passkey to Undo to v${prevVersion.version}`,
+        previewSummary: `Revert '${flag}' back to v${prevVersion.version} (mode=${prevVersion.mode}, timeout=${prevVersion.timeoutMs}ms)`,
+      });
+      return;
+    }
+
+    setSaving(true);
     try {
-      let confirmationToken: string | undefined;
-      if (undoRaisesRisk) {
-        const cRes = await fetch(`/api/parachute/releases/${encodeURIComponent(flag)}/confirmations`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            approver: activeMember.name,
-            action: "settings_undo",
-            targetMode: prevVersion.mode,
-          }),
-        });
-        const cJson = await cRes.json();
-        if (!cRes.ok) {
-          setSaveError(cJson.error || "Approver confirmation required to undo.");
-          return;
-        }
-        confirmationToken = cJson.confirmationToken;
-      }
-      const res = await fetch(`/api/parachute/releases/${encodeURIComponent(flag)}/settings/undo`, {
+      const res = await parachuteFetch(`/api/parachute/releases/${encodeURIComponent(flag)}/settings/undo`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approver: activeMember.name, confirmationToken }),
+        body: JSON.stringify({}),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -471,35 +413,40 @@ export function ReleaseSettingsTab({
             </div>
           )}
 
-          {confirmRaise && (
-            <div
-              data-testid="settings-raise-confirm-box"
-              className="rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-500/40 dark:bg-amber-500/10 p-4 space-y-2.5"
-            >
-              <div className="font-semibold text-sm text-amber-950 dark:text-amber-200">
-                Confirm Risk-Raising Settings Update as {activeMember.name}
-              </div>
-              <p className="text-amber-900 dark:text-amber-300">{confirmRaise.summary}</p>
-              <p className="text-amber-800 dark:text-amber-400">Impact: {confirmRaise.audienceImpact}</p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={confirmAndPushRaise}
-                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
-                >
-                  Confirm &amp; Push to Flagsmith
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmRaise(null)}
-                  className="px-3 py-2 rounded-lg border border-zinc-300 dark:border-slate-700 text-zinc-700 dark:text-slate-300"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
+          <PasskeyStepUpModal
+            request={stepUpRequest}
+            user={sessionUser}
+            onClose={() => setStepUpRequest(null)}
+            onVerified={async (passkeyAssertion) => {
+              if (!stepUpRequest) return;
+              if (stepUpRequest.action === "settings_undo") {
+                const res = await parachuteFetch(
+                  `/api/parachute/releases/${encodeURIComponent(flag)}/settings/undo`,
+                  {
+                    method: "POST",
+                    body: JSON.stringify({ passkeyAssertion }),
+                  }
+                );
+                const json = await res.json();
+                if (!res.ok) throw new Error(json.error || "Could not undo settings.");
+                setSaveBanner(
+                  `Reverted to v${json.settings.version} (mode=${json.settings.mode}) — Live in Flagsmith ✓`
+                );
+              } else {
+                const res = await parachuteFetch(
+                  `/api/parachute/releases/${encodeURIComponent(flag)}/settings`,
+                  {
+                    method: "POST",
+                    body: JSON.stringify({ settings: stepUpRequest.settings, passkeyAssertion }),
+                  }
+                );
+                const json = await res.json();
+                if (!res.ok) throw new Error(json.error || "Failed pushing settings.");
+                setSaveBanner(`Saved v${json.settings.version} — Live in Flagsmith ✓`);
+              }
+              await onReload();
+            }}
+          />
 
           {/* Section 1: Mode, Timeout & Shadow Sampling */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

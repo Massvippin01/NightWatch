@@ -14,15 +14,19 @@ import type { FlagsmithSyncAdapter } from "../flagsmith_sync.js";
 import {
   computeReleaseMetrics,
   computeShadowAnalytics,
-  consumeConfirmationToken,
-  createConfirmationToken,
   ensureAgentState,
   ensureReleaseRecord,
   loadParachuteDb,
   serializeSettingsForFlagsmith,
   pushSettingsVersion,
 } from "../store.js";
-import type { ParachuteApiKeyRecord, ParachuteDbState, ParachuteMode } from "../types.js";
+import type {
+  ParachuteApiKeyRecord,
+  ParachuteDbState,
+  ParachuteMode,
+  UserAccountRecord,
+} from "../types.js";
+import { verifyPasskeyStepUpAssertion } from "../webauthn.js";
 import {
   analyzeChangedFilesForIntake,
   buildReleaseWrapperCodemod,
@@ -290,9 +294,9 @@ export async function applyApprovedShadowSetup(
   params: {
     flag: string;
     planId?: string;
-    approver?: string;
-    confirmationToken?: string;
     keyRecord: ParachuteApiKeyRecord | null;
+    sessionUser?: UserAccountRecord | null;
+    passkeyAssertion?: { challengeId?: string; response?: any };
   },
   opts: AgentRuntimeOptions = {}
 ): Promise<{
@@ -301,18 +305,30 @@ export async function applyApprovedShadowSetup(
   cliCommands: string[];
 }> {
   const rel = ensureReleaseRecord(db, params.flag, params.keyRecord?.projectId ?? 1);
+  if (!params.sessionUser) {
+    throw new ParachuteAuthError(
+      403,
+      "G5 violation: enabling shadow requires a logged-in owner/approver session and bound passkey assertion."
+    );
+  }
+  const ver = await verifyPasskeyStepUpAssertion(db, params.sessionUser, params.passkeyAssertion, {
+    flag: params.flag,
+    actionType: "setup_shadow",
+    fromMode: rel.settings.mode,
+    toMode: "shadow",
+  });
   enforceAsymmetricRiskControl({
     db,
     flag: params.flag,
     keyRecord: params.keyRecord,
+    sessionUser: params.sessionUser,
+    verifiedPasskeyUser: ver.verifiedBy,
     actionType: "settings_patch",
     currentSettings: rel.settings,
     nextSettingsPatch: { mode: "shadow" },
-    approverHuman: params.approver,
-    confirmationToken: params.confirmationToken,
   });
 
-  const actor = params.approver!.trim();
+  const actor = ver.verifiedBy.username;
   const st = ensureAgentState(db);
   const plan =
     (params.planId ? st.plans.find((p) => p.id === params.planId) : undefined) ||
@@ -377,7 +393,7 @@ export async function applyApprovedShadowSetup(
     flag: params.flag,
     stepType: "setup",
     what: `Provisioned '${params.flag}' in Flagsmith (SHADOW mode v${nextSettings.version}) and opened Draft PR (${branch})`,
-    why: `Human '${actor}' approved setup plan with one-time confirmation token`,
+    why: `Human '${actor}' (${ver.verifiedBy.role}+passkey) approved setup plan`,
     evidence: draftPr.url || cliCommands[3],
     flagsmithCliCommand: cliCommands.join(" ; "),
     actor,
@@ -643,9 +659,9 @@ export async function approveAgentProposal(
   params: {
     flag: string;
     proposalId: string;
-    approver?: string;
-    confirmationToken?: string;
     keyRecord: ParachuteApiKeyRecord | null;
+    sessionUser?: UserAccountRecord | null;
+    passkeyAssertion?: { challengeId?: string; response?: any };
   },
   opts: AgentRuntimeOptions = {}
 ): Promise<AgentProposal> {
@@ -661,9 +677,9 @@ export async function approveAgentProposal(
       sync,
       {
         flag: params.flag,
-        approver: params.approver,
-        confirmationToken: params.confirmationToken,
         keyRecord: params.keyRecord,
+        sessionUser: params.sessionUser,
+        passkeyAssertion: params.passkeyAssertion,
       },
       opts
     );
@@ -678,35 +694,37 @@ export async function approveAgentProposal(
       flag: params.flag,
       patch: { mode: targetMode },
       keyRecord: params.keyRecord,
-      approver: params.approver,
-      confirmationToken: params.confirmationToken,
+      sessionUser: params.sessionUser,
+      passkeyAssertion: params.passkeyAssertion,
     });
     if (targetMode === "released") {
       st.releasedAtByFlag[params.flag] = (opts.nowFn?.() ?? new Date()).toISOString();
     }
+    const actor = params.sessionUser?.username || "human";
     prop.status = "executed";
     prop.resolvedAt = new Date().toISOString();
-    prop.resolvedBy = params.approver || params.keyRecord?.name || "human";
+    prop.resolvedBy = actor;
     recordHumanClick(db, params.flag, 1);
     recordAgentActivity(db, {
       flag: params.flag,
       stepType: "setup",
-      what: `Executed human-approved '${prop.kind}' -> mode=${targetMode}`,
-      why: `Approved by '${prop.resolvedBy}' with one-time confirmation token`,
+      what: `Executed passkey-approved '${prop.kind}' -> mode=${targetMode}`,
+      why: `Approved by '${actor}' (${params.sessionUser?.role ?? "human"}+passkey)`,
       flagsmithCliCommand: `flagsmith api /api/v1/environments/{env}/featurestates/ -X PATCH (mode=${targetMode})`,
-      actor: prop.resolvedBy,
+      actor,
     });
     return prop;
   }
 
   // Non-risk-raising proposals (mark_noise, draft_fix, cleanup_pr)
+  const actor = params.sessionUser?.username || params.keyRecord?.name || "human";
   if (prop.kind === "mark_noise" && prop.noisePath) {
     const rel = ensureReleaseRecord(db, params.flag);
     const ignorePaths = Array.from(new Set([...(rel.settings.compare.ignorePaths ?? []), prop.noisePath]));
     const updated = pushSettingsVersion(
       rel,
       { compare: { ...rel.settings.compare, ignorePaths } },
-      params.approver || "parachute-agent"
+      actor
     );
     await sync.pushFlagConfig(params.flag, rel.featureId, serializeSettingsForFlagsmith(updated));
     recordAgentActivity(db, {
@@ -715,12 +733,12 @@ export async function approveAgentProposal(
       what: `Marked field '${prop.noisePath}' as expected noise (compare.ignorePaths v${updated.version})`,
       why: prop.reason,
       flagsmithCliCommand: `flagsmith api /api/v1/environments/{env}/featurestates/${rel.featureId ?? 1}/ -X PATCH`,
-      actor: params.approver || "human",
+      actor,
     });
   }
   prop.status = "approved";
   prop.resolvedAt = new Date().toISOString();
-  prop.resolvedBy = params.approver || params.keyRecord?.name || "human";
+  prop.resolvedBy = actor;
   recordHumanClick(db, params.flag, 1);
   return prop;
 }
