@@ -158,8 +158,8 @@ export function ReleaseDetailView({ id }: { id: string }) {
         </div>
       </div>
 
-      {/* 3 Big Numbers Above Timeline */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {/* Headline KPIs Above Timeline */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card>
           <CardContent className="p-6">
             <div className="text-sm font-medium text-zinc-500 dark:text-slate-400">
@@ -170,6 +170,26 @@ export function ReleaseDetailView({ id }: { id: string }) {
             </div>
             <div className="mt-1 text-xs sm:text-sm text-zinc-500 dark:text-slate-400">
               From problem start to stop signal
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="p-6">
+            <div className="text-sm font-medium text-zinc-500 dark:text-slate-400">
+              Users harmed
+            </div>
+            <div
+              className={`mt-2 text-3xl sm:text-4xl font-bold tracking-tight tabular-nums ${
+                (rollout.usersHarmed ?? 0) > 0
+                  ? "text-red-700 dark:text-red-400"
+                  : "text-zinc-950 dark:text-white"
+              }`}
+            >
+              {(rollout.usersHarmed ?? 0).toLocaleString("en-US")}
+            </div>
+            <div className="mt-1 text-xs sm:text-sm text-zinc-500 dark:text-slate-400">
+              Distinct real users hit an error on new version
             </div>
           </CardContent>
         </Card>

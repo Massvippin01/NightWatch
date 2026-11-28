@@ -238,6 +238,7 @@ export interface RolloutState {
   treatmentErrors?: number;
   treatmentCheckouts?: number;
   checkoutViews?: number;
+  usersHarmed?: number;
   usersProtected?: number;
   protectedPercentage?: number;
   estimatedErrorsPrevented?: number;

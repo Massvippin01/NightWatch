@@ -100,6 +100,7 @@ export function renderReleaseReport(params: {
   const trtChk = state.treatmentCheckouts ?? 0;
   const views = state.checkoutViews ?? ctrlExposed + trtExposed;
   const usersProtected = state.usersProtected ?? ctrlExposed;
+  const usersHarmed = state.status === "blocked" ? 0 : (state.usersHarmed ?? trtErr);
   const protectedPct =
     state.protectedPercentage !== undefined
       ? state.protectedPercentage.toFixed(1)
@@ -150,7 +151,7 @@ export function renderReleaseReport(params: {
     `| Guardrail errors | ${ctrlErr} (${fmtPct(ctrlErr, ctrlExposed)}) | ${trtErr} (${fmtPct(trtErr, trtExposed)}) |`,
     `| Success checkouts | ${ctrlChk} (${fmtPct(ctrlChk, ctrlExposed)}) | ${trtChk} (${fmtPct(trtChk, trtExposed)}) |`,
     "",
-    `- **Users protected:** ${usersProtected.toLocaleString("en-US")} (${protectedPct}%) · **Est. errors prevented:** ~${errPrevented}`,
+    `- **Users harmed:** ${usersHarmed.toLocaleString("en-US")} (distinct real users affected) · **Users protected:** ${usersProtected.toLocaleString("en-US")} (${protectedPct}%) · **Est. errors prevented:** ~${errPrevented}`,
     `- **Time to detect:** ${fmtDurationSec(state.timeToDetectMs)} · **Time to stop:** ${fmtDurationSec(state.timeToKillMs)} · **Live cutoff (users):** ${fmtDurationSec(state.killPropagationMs)}`,
   ];
 

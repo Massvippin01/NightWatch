@@ -64,6 +64,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 Releases
               </Link>
               <Link
+                href="/history"
+                className="text-sm font-medium text-zinc-600 hover:text-zinc-950 dark:text-slate-300 dark:hover:text-white px-2.5 py-1.5 rounded-lg transition-colors"
+              >
+                History
+              </Link>
+              <Link
                 href="/setup"
                 className="text-sm font-medium text-zinc-600 hover:text-zinc-950 dark:text-slate-300 dark:hover:text-white px-2.5 py-1.5 rounded-lg transition-colors"
               >

@@ -17,6 +17,7 @@ export interface PlainRolloutSummary {
   decisionCommentId?: number;
   decisionCommentUrl?: string;
   pauseReason?: string;
+  usersHarmed?: number;
   usersProtected: number;
   protectedPercentage: number;
   estimatedErrorsPrevented: number;

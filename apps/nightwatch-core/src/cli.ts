@@ -54,7 +54,7 @@ import {
 } from "./ai_assist.js";
 import { applyWizardConfigToEnv } from "./wizard.js";
 import { buildAudiencePlanDecisionFields, provisionInitialTargeting } from "./targeting.js";
-import { assessAndApplyPrRisk, formatRiskSummaryLine } from "./policy.js";
+import { assessAndApplyPrRisk, assessMemoryRiskForPlan, formatRiskSummaryLine } from "./policy.js";
 import { draftFlowStepsText } from "@nightwatch/ai";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
@@ -110,6 +110,13 @@ async function cmdStart(
       }
     } catch (err: any) {
       console.warn(`[nightwatch] Could not assess PR #${overrides.prNumber} risk: ${err?.message || err}`);
+    }
+  } else {
+    const memAssessed = assessMemoryRiskForPlan(cfg);
+    cfg = memAssessed.config;
+    riskAssessment = memAssessed.risk;
+    if (riskAssessment) {
+      console.log(`[nightwatch] Release memory safeguard applied: ${formatRiskSummaryLine(riskAssessment)}`);
     }
   }
   const featureName = cfg.flag;

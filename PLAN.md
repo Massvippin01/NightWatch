@@ -594,6 +594,22 @@ Verified live against self-hosted Flagsmith (`http://localhost:8000`) + `flagsmi
 
 ---
 
+## Phase 12C Users Harmed, Release Memory & Dashboard History (Implemented & Verified)
+- **`Users harmed` Metric (`rules.ts`, `state.ts`, `loop.ts`, `api.ts`, `github.ts`, `report.ts`, Dashboard)**:
+  - Computed via `computeUsersHarmed` from distinct real (non-synthetic) users who received the new version AND hit a guardrail error/failed flow (`0` when blocked in preflight before Step 1).
+  - Displayed as a headline KPI right next to `Users protected` on the Dashboard release detail page ([ReleaseDetailView.tsx](file:///C:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/ReleaseDetailView.tsx)), Dashboard release list cards ([page.tsx](file:///C:/Users/massv/Desktop/NightWatch/apps/dashboard/src/app/page.tsx)), GitHub status comments ([github.ts](file:///C:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/github.ts)), and Markdown release reports ([report.ts](file:///C:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/report.ts)).
+- **Persistent Release Memory & Deterministic Plan Hardening (`apps/nightwatch-core/src/memory.ts`, `policy.ts`, `cli.ts`, `autostart.ts`, `loop.ts`)**:
+  - `recordFinishedReleaseToMemory` appends each finished release idempotently to `release-memory.json` (`featureName`, `prFiles`, `outcome`, `detector`, `cohort`, `topCodeLocation`, `timeToDetectMs`, `usersHarmed`, `usersProtected`, `startedAt`, `finishedAt`).
+  - `applyReleaseMemoryToPlan` / `assessAndApplyPrRisk` / `assessMemoryRiskForPlan` deterministically inspect historical stops: matching risky code areas make Preflight mandatory (`preflight.enabled = true`), prepend `internal` (`is_internal=true`) as Stage 1, double hold times, and emit clear reasons (e.g. `"checkout/route.ts caused 2 of the last 5 stops"`).
+- **Dashboard History Page (`/history` & `/api/history`)**:
+  - Added read-only `GET /api/history` endpoint ([api.ts](file:///C:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/api.ts)), Next.js proxy ([route.ts](file:///C:/Users/massv/Desktop/NightWatch/apps/dashboard/src/app/api/history/route.ts)), nav link ([layout.tsx](file:///C:/Users/massv/Desktop/NightWatch/apps/dashboard/src/app/layout.tsx)), and [history/page.tsx](file:///C:/Users/massv/Desktop/NightWatch/apps/dashboard/src/app/history/page.tsx) displaying releases over time, `Users harmed per release` trend chart, and riskiest code areas.
+- **Verification**:
+  - `pnpm build` (including Next.js `/history` & `/api/history`), `pnpm test` (`@nightwatch/core` `20` files / `93` tests including [memory.test.ts](file:///C:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/memory.test.ts), `@nightwatch/ai` `5/5`, `@nightwatch/stats` `2/2`), and `pnpm nightwatch verify-safety` all passed.
+
+**PHASE 12C MEMORY: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

@@ -772,6 +772,13 @@ export function computeImpactMetrics(
 }
 
 /**
+ * Distinct real (non-synthetic) users who received the new version and hit an error/failed flow.
+ */
+export function computeUsersHarmed(treatmentErrors: number): number {
+  return Math.max(0, Math.round(Number(treatmentErrors) || 0));
+}
+
+/**
  * Estimate minutes remaining until both variants clear the MIN_IDENTITIES_PER_VARIANT floor
  * based on measured identities-per-minute traffic rate. Returns 0 when floors are met, or null if zero traffic yet.
  */

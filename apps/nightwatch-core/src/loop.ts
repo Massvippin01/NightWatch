@@ -10,6 +10,7 @@ import {
   BrakeDecision,
   AcceleratorDecision,
   computeImpactMetrics,
+  computeUsersHarmed,
   estimateTimeToDecisionMinutes,
 } from "./rules.js";
 import { startReadOnlyApiServer } from "./api.js";
@@ -46,6 +47,7 @@ import {
   generateAiIncidentSummary,
   proposeAiFixAfterStopOrBlock,
 } from "./ai_assist.js";
+import { recordFinishedReleaseToMemory } from "./memory.js";
 import { planFlagCleanupChanges } from "./cleanup.js";
 import { evaluateReleaseWindow } from "./policy.js";
 import {
@@ -214,6 +216,7 @@ async function executePreflightGateBeforeStep1(
 
     state.status = "blocked";
     state.rolloutPercentage = 0;
+    state.usersHarmed = 0;
     state.pendingDecision = undefined;
     state.decisionCommentId = undefined;
     if (pf.evidence) {
@@ -614,6 +617,12 @@ export async function finalizeRolloutRelease(
     releaseReportPath: savedPath,
     releaseReportPosted: true,
   });
+
+  try {
+    recordFinishedReleaseToMemory(latest, outcome);
+  } catch (err: any) {
+    console.error("[MEMORY] Failed recording finished release to memory:", err?.message || err);
+  }
 
   if (outcome === "shipped") {
     latest = await syncRolloutFeatureHealth(latest, {
@@ -1423,6 +1432,7 @@ export async function executeBrakeCycle(
     treatmentErrors: data.treatment.errors,
     treatmentCheckouts: data.treatment.checkouts,
     checkoutViews: data.checkoutViews,
+    usersHarmed: computeUsersHarmed(data.treatment.errors),
     usersProtected: impact.usersProtected,
     protectedPercentage: impact.protectedPercentage,
     estimatedErrorsPrevented: impact.estimatedErrorsPrevented,

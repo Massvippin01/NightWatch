@@ -1,5 +1,6 @@
 import type { NightwatchConfig, RolloutStageConfig } from "./config.js";
 import { AI_DRAFT_LABEL, AiRiskHintItem, draftPrRiskHints, draftRiskHintText } from "@nightwatch/ai";
+import { applyReleaseMemoryToPlan } from "./memory.js";
 
 export interface BlockedWindowRule {
   start: string;
@@ -46,11 +47,13 @@ export interface PrRiskAssessment {
   prTitle?: string;
   filesChanged: number;
   linesChanged: number;
+  prFiles?: string[];
   sensitiveFiles: string[];
   testsTouched: boolean;
   aiHint?: string;
   aiRiskHints?: AiRiskHintItem[];
   aiLabel?: string;
+  memoryReasons?: string[];
 }
 
 const WEEKDAY_MAP: Record<string, number> = {
@@ -323,6 +326,7 @@ export function evaluatePrRisk(
     prTitle: input.prTitle,
     filesChanged,
     linesChanged,
+    prFiles: files.map((f) => f.filename),
     sensitiveFiles,
     testsTouched,
   };
@@ -422,14 +426,28 @@ export async function assessAndApplyPrRisk(
       title: string;
       files: PrDiffFile[];
     }>;
-  } | null
+  } | null,
+  options: { memoryPath?: string } = {}
 ): Promise<{ config: NightwatchConfig; risk?: PrRiskAssessment }> {
   if (!prNumber || !githubClient || typeof githubClient.getPullRequestDiffFiles !== "function") {
-    return { config: cfg };
+    return assessMemoryRiskForPlan(cfg, options);
   }
   const diff = await githubClient.getPullRequestDiffFiles(prNumber);
   const rawRisk = evaluatePrRisk(diff, cfg.riskPolicy);
   const applied = applyHighRiskPolicyToConfig(cfg, rawRisk, cfg.riskPolicy);
+  const mem = applyReleaseMemoryToPlan(applied.config, {
+    prFiles: diff.files.map((f) => f.filename),
+    featureName: cfg.flag,
+    memoryPath: options.memoryPath,
+  });
+  const combinedRisk: PrRiskAssessment = {
+    ...applied.risk,
+    reasons: [...applied.risk.reasons, ...mem.reasons],
+    appliedActions: Array.from(new Set([...applied.risk.appliedActions, ...mem.appliedActions])),
+    ...(mem.reasons.length > 0 ? { memoryReasons: mem.reasons } : {}),
+    ...(mem.triggered && applied.risk.level === "Low" ? { level: "High" as const, score: Math.max(applied.risk.score, 5) } : {}),
+  };
+
   const releaseId = `risk:${cfg.flag}:${prNumber}`;
   const hintsRes = await draftPrRiskHints(
     {
@@ -442,13 +460,42 @@ export async function assessAndApplyPrRisk(
   ).catch(() => null);
   const aiHint = hintsRes?.hints?.length
     ? undefined
-    : await draftRiskHintText(applied.risk).catch(() => null);
+    : await draftRiskHintText(combinedRisk).catch(() => null);
   return {
-    config: applied.config,
+    config: mem.config,
     risk: {
-      ...applied.risk,
+      ...combinedRisk,
       ...(aiHint ? { aiHint } : {}),
       ...(hintsRes?.hints?.length ? { aiRiskHints: hintsRes.hints, aiLabel: hintsRes.label || AI_DRAFT_LABEL } : {}),
+    },
+  };
+}
+
+export function assessMemoryRiskForPlan(
+  cfg: NightwatchConfig,
+  options: { prFiles?: string[]; memoryPath?: string } = {}
+): { config: NightwatchConfig; risk?: PrRiskAssessment } {
+  const mem = applyReleaseMemoryToPlan(cfg, {
+    prFiles: options.prFiles,
+    featureName: cfg.flag,
+    memoryPath: options.memoryPath,
+  });
+  if (!mem.triggered) {
+    return { config: cfg };
+  }
+  return {
+    config: mem.config,
+    risk: {
+      level: "High",
+      score: 5,
+      reasons: mem.reasons,
+      appliedActions: mem.appliedActions,
+      filesChanged: options.prFiles?.length ?? 0,
+      linesChanged: 0,
+      ...(options.prFiles ? { prFiles: options.prFiles } : {}),
+      sensitiveFiles: [],
+      testsTouched: false,
+      memoryReasons: mem.reasons,
     },
   };
 }

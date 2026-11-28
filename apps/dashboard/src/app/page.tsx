@@ -149,6 +149,21 @@ export default function ReleasesPage() {
 
                   <div className="flex items-center justify-between sm:justify-end gap-6 shrink-0">
                     <div className="text-left sm:text-right">
+                      <div
+                        className={`text-2xl sm:text-3xl font-bold tabular-nums ${
+                          (r.usersHarmed ?? 0) > 0
+                            ? "text-red-700 dark:text-red-400"
+                            : "text-zinc-950 dark:text-white"
+                        }`}
+                      >
+                        {(r.usersHarmed ?? 0).toLocaleString("en-US")}
+                      </div>
+                      <div className="text-xs sm:text-sm text-zinc-500 dark:text-slate-400">
+                        users harmed
+                      </div>
+                    </div>
+
+                    <div className="text-left sm:text-right">
                       <div className="text-2xl sm:text-3xl font-bold text-zinc-950 dark:text-white tabular-nums">
                         {keyNumber.toLocaleString("en-US")}
                       </div>

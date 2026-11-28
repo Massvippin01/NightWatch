@@ -171,6 +171,8 @@ export function formatStatusComment(ctx: GithubStatusContext): string {
       : `${brakeDecision.type}: ${brakeDecision.message}`;
   const gateSummary = formatGateChecklist(brakeDecision.details?.gateChecklist);
 
+  const usersHarmed =
+    state.status === "blocked" ? 0 : Math.max(0, state.usersHarmed ?? data.treatment.errors ?? 0);
   const usersProtectedLine =
     state.status === "killed" || brakeDecision.type === "KILL_PROPOSED"
       ? `${formatCount(usersProtected)} (${formatPct(usersProtected, data.checkoutViews)} never saw the bug · ~${formatCount(estimatedErrorsPrevented)} errors prevented)`
@@ -194,7 +196,7 @@ export function formatStatusComment(ctx: GithubStatusContext): string {
     "",
     `Brake: ${brakeHealth}${gateSummary} · Next check in 30 s`,
     `Accelerator: ${ctx.acceleratorSummary}`,
-    `Users protected so far: ${usersProtectedLine}`,
+    `Users harmed: **${formatCount(usersHarmed)}** · Users protected so far: ${usersProtectedLine}`,
     "",
     "<sub>🌙 Nightwatch · Self-driving releases for Flagsmith</sub>",
   ].join("\n");

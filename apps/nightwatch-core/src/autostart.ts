@@ -15,7 +15,7 @@ import {
   formatStatusComment,
   GithubRolloutClient,
 } from "./github.js";
-import { assessAndApplyPrRisk, formatRiskSummaryLine } from "./policy.js";
+import { assessAndApplyPrRisk, assessMemoryRiskForPlan, formatRiskSummaryLine } from "./policy.js";
 import { syncFlagsmithDescription } from "./report.js";
 import { getDefaultRulesConfig } from "./rules.js";
 import {
@@ -146,6 +146,10 @@ export async function initializeRolloutForIssue(
     } catch {
       // Non-blocking if PR metadata unavailable
     }
+  } else {
+    const memAssessed = assessMemoryRiskForPlan(cfg);
+    cfg = memAssessed.config;
+    riskAssessment = memAssessed.risk;
   }
   const rulesCfg = { ...getDefaultRulesConfig(), HOLD_MINUTES: cfg.holdMinutes };
   const hypText =

@@ -2,6 +2,7 @@ import * as http from "node:http";
 import { loadState, RolloutState } from "./state.js";
 import { evaluateBrakeRules, getDefaultRulesConfig } from "./rules.js";
 import { formatAffectedUsersCsv, getAffectedUsersReport } from "./events.js";
+import { buildReleaseHistorySummary } from "./memory.js";
 import { evaluateReleaseWindow } from "./policy.js";
 import {
   applyWizardConfigToEnv,
@@ -36,6 +37,7 @@ export interface RolloutSummary {
   decisionCommentId?: number;
   decisionCommentUrl?: string;
   pauseReason?: string;
+  usersHarmed: number;
   usersProtected: number;
   protectedPercentage: number;
   estimatedErrorsPrevented: number;
@@ -105,6 +107,7 @@ export function toRolloutSummary(state: RolloutState, overrideId?: string): Roll
     decisionCommentId: state.decisionCommentId,
     decisionCommentUrl,
     pauseReason: state.pauseReason,
+    usersHarmed: state.status === "blocked" ? 0 : Math.max(0, state.usersHarmed ?? state.treatmentErrors ?? 0),
     usersProtected: state.usersProtected ?? 0,
     protectedPercentage: state.protectedPercentage ?? 100,
     estimatedErrorsPrevented: state.estimatedErrorsPrevented ?? 0,
@@ -259,6 +262,12 @@ export function createReadOnlyApiServer(): http.Server {
     } catch (err: any) {
       res.statusCode = 500;
       res.end(JSON.stringify({ error: err.message }));
+      return;
+    }
+
+    if (urlPath === "/api/history") {
+      res.statusCode = 200;
+      res.end(JSON.stringify({ history: buildReleaseHistorySummary() }));
       return;
     }
 
