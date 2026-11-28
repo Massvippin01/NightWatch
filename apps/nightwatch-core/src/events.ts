@@ -82,6 +82,14 @@ export interface EventNameConfig {
   excludedSegmentRules?: Array<{ trait: string; value: string }>;
 }
 
+/**
+ * Shared SQL predicate that excludes all Nightwatch synthetic preflight identities & events.
+ */
+export function nonSyntheticSqlPredicate(alias = ""): string {
+  const col = (name: string) => (alias ? `${alias}.${name}` : name);
+  return `${col("identifier")} NOT LIKE 'nw-synth-%' AND COALESCE(CASE WHEN ${col("traits")} IS NOT NULL AND left(ltrim(${col("traits")}), 1) = '{' THEN ${col("traits")}::jsonb->>'nightwatch_synthetic' ELSE '' END, '') <> 'true'`;
+}
+
 function parseJsonRecord(raw: unknown): Record<string, unknown> {
   if (!raw) return {};
   if (typeof raw === "object" && !Array.isArray(raw)) return raw as Record<string, unknown>;
@@ -122,6 +130,9 @@ export async function getBrakeEventsData(
       ? eventNames.segmentTraits
       : defaults.segmentTraits;
 
+  const nonSynth = nonSyntheticSqlPredicate();
+  const nonSynthEv = nonSyntheticSqlPredicate("ev");
+
   // 1. Distinct exposed identities per variant (using earliest exposure timestamp per user)
   const exposuresQuery = `
     SELECT value as variant, COUNT(DISTINCT identifier)::int as count
@@ -130,6 +141,7 @@ export async function getBrakeEventsData(
       AND feature_name = $1
       AND timestamp >= $2
       AND environment_key = $3
+      AND ${nonSynth}
     GROUP BY value;
   `;
   const exposuresRes = await pool.query<{ variant: string; count: number }>(exposuresQuery, [
@@ -147,6 +159,7 @@ export async function getBrakeEventsData(
         AND feature_name = $1
         AND timestamp >= $2
         AND environment_key = $3
+        AND ${nonSynth}
       GROUP BY identifier, value
     )
     SELECT e.variant, COUNT(DISTINCT ev.identifier)::int as count
@@ -156,6 +169,7 @@ export async function getBrakeEventsData(
     WHERE ev.event = ANY($4)
       AND ev.timestamp >= e.first_exposure_ts
       AND ev.environment_key = $3
+      AND ${nonSynthEv}
     GROUP BY e.variant;
   `;
   const errorsRes = await pool.query<{ variant: string; count: number }>(errorsQuery, [
@@ -174,6 +188,7 @@ export async function getBrakeEventsData(
         AND feature_name = $1
         AND timestamp >= $2
         AND environment_key = $3
+        AND ${nonSynth}
       GROUP BY identifier, value
     )
     SELECT e.variant, COUNT(DISTINCT ev.identifier)::int as count
@@ -183,6 +198,7 @@ export async function getBrakeEventsData(
     WHERE ev.event = $4
       AND ev.timestamp >= e.first_exposure_ts
       AND ev.environment_key = $3
+      AND ${nonSynthEv}
     GROUP BY e.variant;
   `;
   const checkoutsRes = await pool.query<{ variant: string; count: number }>(checkoutsQuery, [
@@ -198,7 +214,8 @@ export async function getBrakeEventsData(
     FROM experimentation_sdkexperimentationevent
     WHERE event = $3
       AND timestamp >= $1
-      AND environment_key = $2;
+      AND environment_key = $2
+      AND ${nonSynth};
   `;
   const checkoutViewsRes = await pool.query<{ count: number }>(checkoutViewsQuery, [
     startedAt,
@@ -218,6 +235,7 @@ export async function getBrakeEventsData(
         AND feature_name = $1
         AND timestamp >= $2
         AND environment_key = $3
+        AND ${nonSynth}
     ),
     window_errors AS (
       SELECT
@@ -227,6 +245,7 @@ export async function getBrakeEventsData(
       WHERE event = ANY($4)
         AND timestamp >= $2
         AND environment_key = $3
+        AND ${nonSynth}
     )
     SELECT
       we.window_start,
@@ -256,6 +275,7 @@ export async function getBrakeEventsData(
         AND value = 'treatment'
         AND timestamp >= $2
         AND environment_key = $3
+        AND ${nonSynth}
       GROUP BY identifier
     )
     SELECT DISTINCT ON (ev.identifier) ev.identifier, ev.traits, ev.metadata
@@ -265,6 +285,7 @@ export async function getBrakeEventsData(
     WHERE ev.event = ANY($4)
       AND ev.timestamp >= e.first_exposure_ts
       AND ev.environment_key = $3
+      AND ${nonSynthEv}
     ORDER BY ev.identifier, ev.timestamp ASC;
   `;
   const cohortRes = await pool.query<{ identifier: string; traits: any; metadata: any }>(cohortQuery, [
@@ -282,6 +303,7 @@ export async function getBrakeEventsData(
       AND feature_name = $1
       AND timestamp >= $2
       AND environment_key = $3
+      AND ${nonSynth}
     ORDER BY identifier, timestamp DESC;
   `;
   const exposedUsersRes = await pool.query<{ identifier: string; variant: string; traits: any }>(
@@ -298,6 +320,7 @@ export async function getBrakeEventsData(
         AND feature_name = $1
         AND timestamp >= $2
         AND environment_key = $3
+        AND ${nonSynth}
       GROUP BY identifier, value
     )
     SELECT e.variant, ev.identifier, ev.traits, ev.metadata
@@ -306,7 +329,8 @@ export async function getBrakeEventsData(
       ON e.identifier = ev.identifier
     WHERE ev.event = ANY($4)
       AND ev.timestamp >= e.first_exposure_ts
-      AND ev.environment_key = $3;
+      AND ev.environment_key = $3
+      AND ${nonSynthEv};
   `;
   const errorDetailsRes = await pool.query<{
     variant: string;
@@ -324,6 +348,7 @@ export async function getBrakeEventsData(
         AND feature_name = $1
         AND timestamp >= $2
         AND environment_key = $3
+        AND ${nonSynth}
       GROUP BY identifier, value
     )
     SELECT e.variant, COUNT(DISTINCT ev.identifier)::int as count
@@ -333,6 +358,7 @@ export async function getBrakeEventsData(
     WHERE ev.event = $4
       AND ev.timestamp >= e.first_exposure_ts
       AND ev.environment_key = $3
+      AND ${nonSynthEv}
     GROUP BY e.variant;
   `;
   const variantViewsRes = await pool.query<{ variant: string; count: number }>(
@@ -349,6 +375,7 @@ export async function getBrakeEventsData(
         AND feature_name = $1
         AND timestamp >= $2
         AND environment_key = $3
+        AND ${nonSynth}
       GROUP BY identifier, value
     )
     SELECT e.variant, ev.value::numeric as latency_ms
@@ -358,6 +385,7 @@ export async function getBrakeEventsData(
     WHERE ev.event = $4
       AND ev.timestamp >= e.first_exposure_ts
       AND ev.environment_key = $3
+      AND ${nonSynthEv}
       AND ev.value ~ '^[0-9]+(\\.[0-9]+)?$'
     LIMIT 5000;
   `;
@@ -613,6 +641,8 @@ export async function getKillErrorRows(
 ): Promise<KillErrorEventRow[]> {
   const pool = getEventsDbPool();
   const eventsList = guardrailEvents.length > 0 ? guardrailEvents : ["error"];
+  const nonSynth = nonSyntheticSqlPredicate();
+  const nonSynthEv = nonSyntheticSqlPredicate("ev");
   const query = `
     WITH trt_exposures AS (
       SELECT identifier, MIN(timestamp) as first_exposure_ts
@@ -622,6 +652,7 @@ export async function getKillErrorRows(
         AND value = 'treatment'
         AND timestamp >= $2
         AND environment_key = $3
+        AND ${nonSynth}
       GROUP BY identifier
     )
     SELECT ev.identifier, ev.timestamp, ev.traits, ev.metadata
@@ -631,6 +662,7 @@ export async function getKillErrorRows(
     WHERE ev.event = ANY($5)
       AND ev.timestamp >= e.first_exposure_ts
       AND ev.environment_key = $3
+      AND ${nonSynthEv}
     ORDER BY ev.timestamp ASC
     LIMIT $4;
   `;
@@ -758,6 +790,8 @@ export async function getAffectedUsersReport(
     eventNames.segmentTraits && eventNames.segmentTraits.length > 0
       ? eventNames.segmentTraits
       : defaults.segmentTraits;
+  const nonSynth = nonSyntheticSqlPredicate();
+  const nonSynthEv = nonSyntheticSqlPredicate("ev");
 
   const exposedRes = await pool.query<{
     identifier: string;
@@ -772,6 +806,7 @@ export async function getAffectedUsersReport(
         AND timestamp >= $2
         AND environment_key = $3
         AND value = 'treatment'
+        AND ${nonSynth}
       GROUP BY identifier
       ORDER BY MIN(timestamp) DESC;
     `,
@@ -793,6 +828,7 @@ export async function getAffectedUsersReport(
           AND timestamp >= $2
           AND environment_key = $3
           AND value = 'treatment'
+          AND ${nonSynth}
         GROUP BY identifier
       )
       SELECT DISTINCT ON (ev.identifier)
@@ -806,6 +842,7 @@ export async function getAffectedUsersReport(
       WHERE ev.event = ANY($4)
         AND ev.timestamp >= e.first_exposure_ts
         AND ev.environment_key = $3
+        AND ${nonSynthEv}
       ORDER BY ev.identifier, ev.timestamp ASC;
     `,
     [featureName, startedAt, environmentKey, guardrailEvents]
@@ -878,4 +915,91 @@ export async function getAffectedUsersReport(
     bySegment,
     users,
   };
+}
+
+/**
+ * Discover distinct real user cohorts from the last N days (default 7d) of non-synthetic SDK events.
+ */
+export async function discoverCohortsFromEvents(
+  environmentKey: string,
+  traits: string[] = ["user_type", "platform"],
+  lookbackDays = 7
+): Promise<Array<{ trait: string; value: string }>> {
+  const pool = getEventsDbPool();
+  const since = new Date(Date.now() - lookbackDays * 24 * 60 * 60 * 1000);
+  const nonSynth = nonSyntheticSqlPredicate();
+  const wantedTraits = new Set(traits.map((t) => t.trim()).filter(Boolean));
+  if (wantedTraits.size === 0) return [];
+
+  const res = await pool.query<{ traits: any }>(
+    `
+      SELECT DISTINCT traits
+      FROM experimentation_sdkexperimentationevent
+      WHERE environment_key = $1
+        AND timestamp >= $2
+        AND traits IS NOT NULL
+        AND ${nonSynth}
+      LIMIT 2000;
+    `,
+    [environmentKey, since]
+  );
+
+  const seen = new Set<string>();
+  const discovered: Array<{ trait: string; value: string }> = [];
+  for (const row of res.rows) {
+    const rec = parseJsonRecord(row.traits);
+    if (String(rec.nightwatch_synthetic || "") === "true") continue;
+    for (const trait of wantedTraits) {
+      const val = rec[trait];
+      if (val === undefined || val === null) continue;
+      const valStr = String(val).trim();
+      if (!valStr) continue;
+      const key = `${trait}::${valStr}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        discovered.push({ trait, value: valStr });
+      }
+    }
+  }
+
+  return discovered.sort((a, b) => a.trait.localeCompare(b.trait) || a.value.localeCompare(b.value));
+}
+
+/**
+ * Fetch guardrail error rows emitted exclusively by synthetic preflight identities during the run.
+ */
+export async function getPreflightSyntheticErrorRows(
+  identifiers: string[],
+  since: Date,
+  environmentKey: string,
+  guardrailEvents: string[] = ["error"]
+): Promise<KillErrorEventRow[]> {
+  if (identifiers.length === 0) return [];
+  const pool = getEventsDbPool();
+  const eventsList = guardrailEvents.length > 0 ? guardrailEvents : ["error"];
+  const res = await pool.query<{
+    identifier: string;
+    timestamp: Date;
+    traits: any;
+    metadata: any;
+  }>(
+    `
+      SELECT identifier, timestamp, traits, metadata
+      FROM experimentation_sdkexperimentationevent
+      WHERE environment_key = $1
+        AND identifier = ANY($2)
+        AND timestamp >= $3
+        AND event = ANY($4)
+      ORDER BY timestamp ASC
+      LIMIT 500;
+    `,
+    [environmentKey, identifiers, since, eventsList]
+  );
+
+  return res.rows.map((r) => ({
+    identifier: String(r.identifier || ""),
+    timestamp: new Date(r.timestamp).toISOString(),
+    traits: parseJsonRecord(r.traits),
+    metadata: parseJsonRecord(r.metadata),
+  }));
 }

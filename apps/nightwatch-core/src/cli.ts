@@ -43,6 +43,11 @@ import {
 } from "./github.js";
 import { runWatchLoop, finalizeRolloutRelease } from "./loop.js";
 import { provisionFlagsmithForRollout } from "./autostart.js";
+import {
+  runPreflightChecks,
+  formatPreflightSummaryComment,
+  sweepOrphanedSyntheticIdentities,
+} from "./preflight.js";
 import { applyWizardConfigToEnv } from "./wizard.js";
 import { buildAudiencePlanDecisionFields, provisionInitialTargeting } from "./targeting.js";
 import { assessAndApplyPrRisk, formatRiskSummaryLine } from "./policy.js";
@@ -176,6 +181,7 @@ async function cmdStart(
     ...(cfg.excludedIdentities ? { excludedIdentities: cfg.excludedIdentities } : {}),
     ...(cfg.excludedSegments ? { excludedSegments: cfg.excludedSegments } : {}),
     ...(cfg.releaseWindows ? { releaseWindows: cfg.releaseWindows } : {}),
+    ...(cfg.preflight ? { preflightConfig: cfg.preflight } : {}),
     ...(riskAssessment ? { riskAssessment } : {}),
     flagsmithCleanup: initialCleanup,
     status: "waiting",
@@ -308,6 +314,7 @@ async function cmdKill(featureName?: string) {
     process.exit(1);
   }
   const { envApiKey, mvOptionId } = getEnvConfig();
+  await sweepOrphanedSyntheticIdentities(envApiKey).catch(() => 0);
   const shopBase = process.env.DEMO_SHOP_URL?.trim().replace(/\/$/, "");
   const preKillIds = shopBase
     ? await findTreatmentProbeIdentities(`${shopBase}/checkout`).catch(() => [])
@@ -555,6 +562,39 @@ async function main() {
       }
       break;
     }
+    case "preflight": {
+      const configArg = parseFlagArg(args, "--config");
+      const cfg = loadNightwatchConfig({
+        ...(configArg !== undefined ? { configPath: configArg } : {}),
+      });
+      const featureName =
+        parseFlagArg(args, "--flag") ?? (args[1] && !args[1].startsWith("--") ? args[1] : cfg.flag);
+      const { envApiKey, projectId } = getEnvConfig();
+      const provisioned = await provisionFlagsmithForRollout({
+        envApiKey,
+        projectId,
+        featureName,
+        hypothesis: `Preflight verification for ${featureName}`,
+        cfg,
+      });
+      const result = await runPreflightChecks({
+        envApiKey,
+        featureName,
+        featureId: provisioned.featureId,
+        mvOptionId: provisioned.mvOptionId,
+        preflightConfig: cfg.preflight,
+        guardrailEvents: cfg.guardrailEvents,
+      });
+      if (args.includes("--json")) {
+        console.log(JSON.stringify(result, null, 2));
+      } else {
+        console.log(formatPreflightSummaryComment(result));
+      }
+      if (result.status === "blocked") {
+        process.exit(1);
+      }
+      break;
+    }
     case undefined:
     case "--help":
     case "-h":
@@ -562,6 +602,7 @@ async function main() {
 Commands:
   init                                  Create metrics, print SDK snippet, and run doctor
   doctor [--json]                       Run 9-point pre-flight check (exit 1 on any ❌)
+  preflight [flag] [--json]             Run synthetic Preflight cohort checks before Step 1
   start [flag] [--mode guarded|autopilot] [--ship auto|ask] [--steps 10,50,100] [--hold-minutes 3] [--hypothesis "..."]
                                         Initialize guarded rollout and open GitHub issue
   status [feature] [--json]             Show current rollout state

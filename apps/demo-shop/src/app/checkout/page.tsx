@@ -10,11 +10,18 @@ export default async function CheckoutPage() {
   const userId = getOrCreateUserId();
   const hdrs = headers();
   const cookieStore = cookies();
-  const isGuest = userId.startsWith("guest-");
+  const isSynthetic =
+    userId.startsWith("nw-synth-") ||
+    cookieStore.get("nw_synthetic")?.value === "true" ||
+    hdrs.get("x-nw-synthetic") === "true";
+  const rawUserType =
+    hdrs.get("x-nw-user-type") ||
+    cookieStore.get("nw_user_type")?.value;
+  const isGuest = rawUserType ? rawUserType === "guest" : userId.startsWith("guest-");
 
-  const platform = hdrs.get("x-nw-platform") || "web";
-  const userType = hdrs.get("x-nw-user-type") || (isGuest ? "guest" : "logged_in");
-  const country = hdrs.get("x-nw-country") || "US";
+  const platform = hdrs.get("x-nw-platform") || cookieStore.get("nw_platform")?.value || "web";
+  const userType = rawUserType || (isGuest ? "guest" : "logged_in");
+  const country = hdrs.get("x-nw-country") || cookieStore.get("nw_country")?.value || "US";
   const scenario =
     hdrs.get("x-nw-scenario") ||
     cookieStore.get("nw_scenario")?.value ||
@@ -30,6 +37,7 @@ export default async function CheckoutPage() {
     platform,
     country,
     cohort: isGuest ? "guest" : "authenticated",
+    ...(isSynthetic ? { nightwatch_synthetic: "true" } : {}),
   };
   if (isInternal === "true" || isInternal === "false") {
     traits.is_internal = isInternal;

@@ -108,7 +108,7 @@ export function RolloutRail({
   currentStep: number;
   status: string;
 }) {
-  const isStopped = status === "killed";
+  const isStopped = status === "killed" || status === "blocked";
   const isShipped = status === "completed";
   const effectiveStep = isShipped ? 4 : currentStep;
 

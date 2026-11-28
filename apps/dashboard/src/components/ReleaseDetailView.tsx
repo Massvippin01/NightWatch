@@ -18,6 +18,7 @@ import { BrakeSafetyPanel } from "./BrakeSafetyPanel";
 import { ReleaseReportCard } from "./ReleaseReportCard";
 import { AudiencePlanCard } from "./AudiencePlanCard";
 import { AffectedUsersCard } from "./AffectedUsersCard";
+import { PreflightCard } from "./PreflightCard";
 import {
   buildStatusSentence,
   buildStoryTimeline,
@@ -280,6 +281,8 @@ export function ReleaseDetailView({ id }: { id: string }) {
       )}
 
       <AudiencePlanCard rollout={rollout} />
+
+      <PreflightCard preflight={rollout.preflight} />
 
       {/* Main Element: Story Timeline */}
       <Card>

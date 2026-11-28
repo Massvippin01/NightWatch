@@ -31,3 +31,11 @@ All Nightwatch configuration lives in `.env` (see `.env.example` for defaults).
 - `NIGHTWATCH_CORE_URL`: Internal URL used by `apps/dashboard` (`http://nightwatch-core:4000` in Docker, `http://127.0.0.1:4000` locally).
 - `STATE_FILE_PATH`: Atomic JSON state path (`/data/state.json` in Docker, `.nightwatch-state.json` locally).
 - `APP_SOURCE_DIR`: Optional local source directory used deterministically to map compiled bundle frames (e.g. `.next/server/...`) back to source `file:line` in the post-kill Evidence card.
+
+## Preflight Checks (`preflight` in `nightwatch.yml`)
+- `PREFLIGHT_ENABLED`: Set `true` (or configure `preflight.enabled: true` in `nightwatch.yml`) to test synthetic identities across user cohorts before Step 1 while `0` real users see the new version.
+- `APP_BASE_URL`: Target base URL polled by synthetic preflight HTTP steps (defaults to `DEMO_SHOP_URL` or `http://localhost:3000`; `http://demo-shop:3000` inside Docker).
+- `preflight.traits`: Traits used for 7-day SQL cohort discovery (default: `user_type`, `platform`). Falls back to `preflight.cohorts` in `nightwatch.yml` when recent traffic is absent.
+- `preflight.identities_per_cohort`: Synthetic identities created and temporarily overridden per cohort (default: `3`).
+- `preflight.signed_header_secret`: Optional secret to emit signed `X-Nightwatch-Test` HMAC-SHA256 headers (`NODE_ENV !== "production"`) alongside demo-shop cookies (`nightwatch_user_id`, `nw_synthetic`, `nw_user_type`, `nw_platform`, `nw_country`).
+- `preflight.flows`: HTTP steps (`method`, `path`, optional `body`, `expect_status`) using `{{identity}}`, `{{trait}}`, `{{value}}`, and `{{flag}}` placeholders. All synthetic identities carry `nightwatch_synthetic=true` and are deleted immediately after preflight and on watch loop startup.

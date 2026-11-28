@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -1169,4 +1170,113 @@ export async function reportFeatureHealthFromEnv(params: {
     console.warn(`[FLAGSMITH HEALTH] Non-blocking webhook error: ${err?.message || err}`);
     return false;
   }
+}
+
+/**
+ * Attach string traits to a Flagsmith identity via the CLI.
+ */
+export async function setIdentityTraits(
+  envApiKey: string,
+  identityId: number,
+  traits: Record<string, string>,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<void> {
+  for (const [traitKey, traitVal] of Object.entries(traits)) {
+    flagsmithCliApi(
+      `/api/v1/environments/${encodeURIComponent(envApiKey)}/identities/${identityId}/traits/`,
+      {
+        ...cliOpts,
+        method: "POST",
+        body: {
+          trait_key: traitKey,
+          value_type: "unicode",
+          string_value: String(traitVal),
+        },
+      }
+    );
+  }
+}
+
+/**
+ * Delete a Flagsmith identity (and cascade-delete its feature overrides & traits) via the CLI.
+ */
+export async function deleteIdentity(
+  envApiKey: string,
+  identityId: number,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<void> {
+  try {
+    flagsmithCliApi(
+      `/api/v1/environments/${encodeURIComponent(envApiKey)}/identities/${identityId}/`,
+      { ...cliOpts, method: "DELETE" }
+    );
+  } catch (err: any) {
+    if (!String(err?.message || "").includes("404")) throw err;
+  }
+}
+
+/**
+ * List any orphaned synthetic Flagsmith identities matching identifier prefix so crashes clean up reliably.
+ */
+export async function listSyntheticIdentities(
+  envApiKey: string,
+  prefix = "nw-synth-",
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<Array<{ id: number; identifier: string }>> {
+  const res = flagsmithCliApi(
+    `/api/v1/environments/${encodeURIComponent(envApiKey)}/identities/?q=${encodeURIComponent(prefix)}&page_size=200`,
+    cliOpts
+  );
+  return unwrapResults<{ id: number; identifier: string }>(res).filter((i) =>
+    String(i.identifier || "").startsWith(prefix)
+  );
+}
+
+/**
+ * Build an optional HMAC-signed non-production test header for real apps supporting synthetic preflight routing.
+ */
+export function buildSignedPreflightHeader(params: {
+  identifier: string;
+  traits: Record<string, string>;
+  secret: string;
+  timestampMs?: number;
+}): Record<string, string> {
+  const ts = String(params.timestampMs ?? Date.now());
+  const payloadObj = { identifier: params.identifier, traits: params.traits, ts };
+  const encoded = Buffer.from(JSON.stringify(payloadObj), "utf8").toString("base64url");
+  const sig = crypto.createHmac("sha256", params.secret).update(encoded).digest("hex");
+  return {
+    "X-Nightwatch-Test": `${encoded}.${sig}`,
+  };
+}
+
+/**
+ * Execute one HTTP step of a synthetic preflight user flow against APP_BASE_URL.
+ */
+export async function executePreflightHttpStep(params: {
+  baseUrl: string;
+  method: string;
+  path: string;
+  body?: string;
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+}): Promise<{ status: number; bodyText: string; ok: boolean }> {
+  const target = new URL(params.path, params.baseUrl.endsWith("/") ? params.baseUrl : `${params.baseUrl}/`).toString();
+  const method = (params.method || "GET").toUpperCase();
+  const headers: Record<string, string> = { ...(params.headers || {}) };
+  if (params.body !== undefined && !Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) {
+    headers["Content-Type"] = "application/json";
+  }
+  const res = await fetch(target, {
+    method,
+    headers,
+    ...(params.body !== undefined && method !== "GET" && method !== "HEAD" ? { body: params.body } : {}),
+    signal: AbortSignal.timeout(params.timeoutMs ?? 8000),
+  });
+  const bodyText = await res.text().catch(() => "");
+  return {
+    status: res.status,
+    bodyText,
+    ok: res.status >= 200 && res.status < 400,
+  };
 }

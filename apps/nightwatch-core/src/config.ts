@@ -31,6 +31,30 @@ export interface RolloutStageConfig {
   approval: "auto" | "human";
 }
 
+export interface PreflightCohortSpec {
+  trait: string;
+  value: string;
+}
+
+export interface PreflightFlowStep {
+  name?: string;
+  method: string;
+  path: string;
+  body?: string;
+  headers?: Record<string, string>;
+  expectStatus?: number;
+}
+
+export interface PreflightConfig {
+  enabled: boolean;
+  identitiesPerCohort: number;
+  traits: string[];
+  cohorts?: PreflightCohortSpec[];
+  appBaseUrl?: string;
+  signedHeaderSecret?: string;
+  flows: PreflightFlowStep[];
+}
+
 export interface NightwatchConfig {
   configPath: string | null;
   flag: string;
@@ -48,6 +72,7 @@ export interface NightwatchConfig {
   excludedSegments?: SegmentRuleSpec[];
   releaseWindows?: ReleaseWindowsConfig;
   riskPolicy?: RiskPolicyConfig;
+  preflight?: PreflightConfig;
 }
 
 export interface ConfigCliOverrides {
@@ -77,6 +102,8 @@ const ALLOWED_KEYS = new Set([
   "excluded",
   "release_windows",
   "risk_policy",
+  "preflight",
+  "cohorts",
   "new_error_min_users",
   "new_error_min_consecutive",
   "segment_traits",
@@ -814,6 +841,126 @@ function resolveRiskPolicy(raw: unknown, sourceLabel: string): RiskPolicyConfig 
   return out;
 }
 
+function resolvePreflightCohorts(raw: unknown, sourceLabel: string): PreflightCohortSpec[] {
+  const out: PreflightCohortSpec[] = [];
+  if (Array.isArray(raw)) {
+    raw.forEach((item, i) => {
+      if (isPlainObject(item) && typeof item.trait === "string" && item.value !== undefined) {
+        out.push({ trait: item.trait.trim(), value: String(item.value).trim() });
+      } else {
+        throw new Error(`${sourceLabel} cohort entry [${i}] must have 'trait' and 'value'.`);
+      }
+    });
+    return out;
+  }
+  if (isPlainObject(raw)) {
+    for (const [trait, vals] of Object.entries(raw)) {
+      const list = Array.isArray(vals) ? vals : [vals];
+      for (const v of list) {
+        if (v !== undefined && String(v).trim()) {
+          out.push({ trait: trait.trim(), value: String(v).trim() });
+        }
+      }
+    }
+    return out;
+  }
+  throw new Error(`${sourceLabel} 'cohorts' must be a list of {trait, value} or a trait mapping.`);
+}
+
+function resolvePreflightFlows(raw: unknown, sourceLabel: string): PreflightFlowStep[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new Error(`${sourceLabel} 'preflight.flows' must be a non-empty list of HTTP steps.`);
+  }
+  return raw.map((item, idx) => {
+    if (!isPlainObject(item)) {
+      throw new Error(`${sourceLabel} 'preflight.flows[${idx}]' must be a mapping.`);
+    }
+    const method = typeof item.method === "string" ? item.method.trim().toUpperCase() : "GET";
+    if (!["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].includes(method)) {
+      throw new Error(`${sourceLabel} 'preflight.flows[${idx}].method' invalid: '${method}'.`);
+    }
+    const stepPath = typeof item.path === "string" ? item.path.trim() : "";
+    if (!stepPath) {
+      throw new Error(`${sourceLabel} 'preflight.flows[${idx}].path' must be a non-empty path.`);
+    }
+    let bodyStr: string | undefined;
+    if (item.body !== undefined && item.body !== "") {
+      bodyStr = typeof item.body === "string" ? item.body : JSON.stringify(item.body);
+    }
+    let headers: Record<string, string> | undefined;
+    if (item.headers !== undefined) {
+      if (!isPlainObject(item.headers)) {
+        throw new Error(`${sourceLabel} 'preflight.flows[${idx}].headers' must be a mapping.`);
+      }
+      headers = {};
+      for (const [hk, hv] of Object.entries(item.headers)) {
+        headers[hk] = String(hv);
+      }
+    }
+    const expectStatus =
+      item.expect_status !== undefined
+        ? resolvePositiveInt(item.expect_status, `preflight.flows[${idx}].expect_status`, sourceLabel, 100)
+        : undefined;
+    return {
+      ...(typeof item.name === "string" && item.name.trim() ? { name: item.name.trim() } : {}),
+      method,
+      path: stepPath,
+      ...(bodyStr !== undefined ? { body: bodyStr } : {}),
+      ...(headers ? { headers } : {}),
+      ...(expectStatus !== undefined ? { expectStatus } : {}),
+    };
+  });
+}
+
+function resolvePreflightConfig(
+  raw: unknown,
+  topLevelCohortsRaw: unknown,
+  sourceLabel: string
+): PreflightConfig {
+  if (!isPlainObject(raw)) {
+    throw new Error(`${sourceLabel} 'preflight' must be a mapping.`);
+  }
+  const allowed = new Set([
+    "enabled",
+    "identities_per_cohort",
+    "traits",
+    "cohorts",
+    "app_base_url",
+    "signed_header_secret",
+    "flows",
+  ]);
+  for (const k of Object.keys(raw)) {
+    if (!allowed.has(k)) {
+      throw new Error(`${sourceLabel} 'preflight' contains unknown key '${k}'.`);
+    }
+  }
+  const enabled = raw.enabled === undefined ? true : Boolean(raw.enabled);
+  const identitiesPerCohort =
+    raw.identities_per_cohort !== undefined
+      ? resolvePositiveInt(raw.identities_per_cohort, "preflight.identities_per_cohort", sourceLabel, 1)
+      : 3;
+  const traits =
+    raw.traits !== undefined
+      ? resolveStringList(raw.traits, "preflight.traits", sourceLabel)
+      : ["user_type", "platform"];
+  const cohortsRaw = raw.cohorts !== undefined ? raw.cohorts : topLevelCohortsRaw;
+  const cohorts = cohortsRaw !== undefined ? resolvePreflightCohorts(cohortsRaw, sourceLabel) : undefined;
+  const flows = raw.flows !== undefined ? resolvePreflightFlows(raw.flows, sourceLabel) : [];
+  return {
+    enabled,
+    identitiesPerCohort,
+    traits,
+    ...(cohorts ? { cohorts } : {}),
+    ...(typeof raw.app_base_url === "string" && raw.app_base_url.trim()
+      ? { appBaseUrl: raw.app_base_url.trim() }
+      : {}),
+    ...(typeof raw.signed_header_secret === "string" && raw.signed_header_secret.trim()
+      ? { signedHeaderSecret: raw.signed_header_secret.trim() }
+      : {}),
+    flows,
+  };
+}
+
 export function loadNightwatchConfig(
   cliOverrides: ConfigCliOverrides = {},
   cwd = process.cwd()
@@ -961,6 +1108,7 @@ export function loadNightwatchConfig(
   let excludedSegments: SegmentRuleSpec[] | undefined;
   let releaseWindows: ReleaseWindowsConfig | undefined;
   let riskPolicy: RiskPolicyConfig | undefined;
+  let preflight: PreflightConfig | undefined;
 
   if (yamlData.pinned !== undefined) {
     pinnedIdentities = resolveIdentityList(yamlData.pinned, "pinned", yamlLabel);
@@ -975,6 +1123,17 @@ export function loadNightwatchConfig(
   }
   if (yamlData.risk_policy !== undefined) {
     riskPolicy = resolveRiskPolicy(yamlData.risk_policy, yamlLabel);
+  }
+  if (yamlData.preflight !== undefined) {
+    preflight = resolvePreflightConfig(yamlData.preflight, yamlData.cohorts, yamlLabel);
+  } else if (yamlData.cohorts !== undefined) {
+    preflight = {
+      enabled: true,
+      identitiesPerCohort: 3,
+      traits: ["user_type", "platform"],
+      cohorts: resolvePreflightCohorts(yamlData.cohorts, yamlLabel),
+      flows: [],
+    };
   }
 
   // 2. Environment variable overrides
@@ -1051,6 +1210,7 @@ export function loadNightwatchConfig(
     ...(excludedSegments ? { excludedSegments } : {}),
     ...(releaseWindows ? { releaseWindows } : {}),
     ...(riskPolicy ? { riskPolicy } : {}),
+    ...(preflight ? { preflight } : {}),
   };
 }
 

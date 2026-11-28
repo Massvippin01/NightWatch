@@ -85,6 +85,7 @@ services:
       - FLAGSMITH_SERVER_SIDE_KEY=${FLAGSMITH_SERVER_SIDE_KEY}
       - FLAG_NAME=${FLAG_NAME:-new_checkout}
       - OUTAGE_MODE=${OUTAGE_MODE:-false}
+      - PLANTED_BUG=${PLANTED_BUG:-false}
     volumes:
       - ./.nightwatch-data:/data:ro
     depends_on:
@@ -120,6 +121,8 @@ services:
       - BRAKE_INTERVAL_SECONDS=${BRAKE_INTERVAL_SECONDS:-30}
       - ACCELERATOR_INTERVAL_SECONDS=${ACCELERATOR_INTERVAL_SECONDS:-300}
       - DEMO_SHOP_URL=${DEMO_SHOP_URL:-http://demo-shop:3000}
+      - APP_BASE_URL=${APP_BASE_URL:-http://demo-shop:3000}
+      - PREFLIGHT_ENABLED=${PREFLIGHT_ENABLED:-false}
       - NIGHTWATCH_PORT=4000
       - NIGHTWATCH_ALLOW_DOCKER_PROXY=true
       - STATE_FILE_PATH=/data/state.json

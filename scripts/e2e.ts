@@ -24,7 +24,9 @@ type ScenarioName =
   | "pinned-excluded"
   | "partial-rollback"
   | "policy-window"
-  | "policy-risk-and-ship";
+  | "policy-risk-and-ship"
+  | "preflight-block"
+  | "preflight-pass";
 
 const ALL_SCENARIOS: ScenarioName[] = [
   "guarded-normal",
@@ -43,6 +45,8 @@ const ALL_SCENARIOS: ScenarioName[] = [
   "partial-rollback",
   "policy-window",
   "policy-risk-and-ship",
+  "preflight-block",
+  "preflight-pass",
 ];
 
 const HOLD_MINUTES = "0.5";
@@ -341,11 +345,14 @@ async function freshResetAndStart(opts: {
   ship: "auto" | "ask";
   hypothesis: string;
   pythonApp?: boolean;
+  plantedBug?: boolean;
   yamlContent?: string;
   prNumber?: number;
 }) {
   setEnvKeys({
     OUTAGE_MODE: "false",
+    PLANTED_BUG: opts.plantedBug ? "true" : "false",
+    PREFLIGHT_ENABLED: "false",
     DEMO_SHOP_URL: opts.pythonApp ? "http://python-app:5001" : "http://demo-shop:3000",
     HOLD_MINUTES,
     BRAKE_INTERVAL_SECONDS,
@@ -463,10 +470,19 @@ async function runScenario(
       scenario === "pinned-excluded" ||
       scenario === "partial-rollback" ||
       scenario === "policy-window" ||
-      scenario === "policy-risk-and-ship"
+      scenario === "policy-risk-and-ship" ||
+      scenario === "preflight-block" ||
+      scenario === "preflight-pass"
       ? "autopilot"
       : "guarded";
-  const ship = scenario === "autopilot-normal" || scenario === "staged-normal" || scenario === "partial-rollback" ? "auto" : "ask";
+  const ship =
+    scenario === "autopilot-normal" ||
+    scenario === "staged-normal" ||
+    scenario === "partial-rollback" ||
+    scenario === "preflight-block" ||
+    scenario === "preflight-pass"
+      ? "auto"
+      : "ask";
 
   let yamlContent: string | undefined;
   let mergedPrNumber: number | undefined;
@@ -630,6 +646,34 @@ async function runScenario(
       "      operator: EQUAL",
       "      value: enterprise",
     ].join("\n");
+  } else if (scenario === "preflight-block" || scenario === "preflight-pass") {
+    yamlContent = [
+      "flag: new_checkout",
+      "mode: autopilot",
+      "ship: auto",
+      "hold_minutes: 0.25",
+      "preflight:",
+      "  enabled: true",
+      "  identities_per_cohort: 3",
+      "  traits: [user_type, platform]",
+      "  cohorts:",
+      "    - trait: user_type",
+      "      value: guest",
+      "    - trait: user_type",
+      "      value: logged_in",
+      "    - trait: platform",
+      "      value: web",
+      "    - trait: platform",
+      "      value: mobile_ios",
+      "  flows:",
+      "    - name: View checkout",
+      "      method: GET",
+      "      path: /checkout",
+      "    - name: Submit checkout",
+      "      method: POST",
+      "      path: /api/checkout",
+      "      body: '{\"userId\":\"{{userId}}\",\"variant\":\"{{variant}}\",\"userType\":\"{{user_type}}\",\"platform\":\"{{platform}}\",\"country\":\"{{country}}\"}'",
+    ].join("\n");
   }
 
   const initState = await freshResetAndStart({
@@ -637,6 +681,7 @@ async function runScenario(
     ship,
     hypothesis: `E2E ${scenario} round ${round}`,
     pythonApp: scenario === "python-app",
+    plantedBug: scenario === "preflight-block",
     yamlContent,
     prNumber: mergedPrNumber,
   });
@@ -1243,6 +1288,135 @@ async function runScenario(
     };
   }
 
+  if (scenario === "preflight-block") {
+    await human.react(initState.decisionCommentId, "+1");
+    const blocked = await waitForState(
+      "Preflight blocked release before Step 1",
+      (s) => s.status === "blocked" && s.preflight?.status === "blocked" && s.releaseReportPosted === true,
+      90_000
+    );
+
+    if (blocked.rolloutPercentage !== 0) {
+      throw new Error(`Expected blocked rolloutPercentage=0, got ${blocked.rolloutPercentage}`);
+    }
+    const guestVerdict = blocked.preflight?.verdicts?.find((v: any) => v.value === "guest");
+    if (!guestVerdict || guestVerdict.passed) {
+      throw new Error(`Expected guest cohort to fail in Preflight: ${JSON.stringify(blocked.preflight?.verdicts)}`);
+    }
+    if ((blocked.preflight?.cleanedUpCount ?? 0) < 12) {
+      throw new Error(`Expected >=12 cleaned up synthetic identities, got ${blocked.preflight?.cleanedUpCount}`);
+    }
+    if (blocked.lastHealthStatus !== "unhealthy") {
+      throw new Error(`Expected lastHealthStatus='unhealthy' on preflight block, got ${blocked.lastHealthStatus}`);
+    }
+
+    const sqlRealExposures = parseInt(
+      execSync(
+        `docker compose exec -T postgres psql -U postgres -d flagsmith -tAc "SELECT COUNT(*)::int FROM experimentation_sdkexperimentationevent WHERE event = '$flag_exposure' AND feature_name = 'new_checkout' AND identifier NOT LIKE 'nw-synth-%';"`,
+        { encoding: "utf8" }
+      ).trim() || "0",
+      10
+    );
+    if (sqlRealExposures !== 0) {
+      throw new Error(`Expected 0 real user exposures before Step 1, SQL reported ${sqlRealExposures}`);
+    }
+
+    const envMap = readEnvMap(fs.readFileSync(ENV_PATH, "utf8"));
+    const synthListRes = await fetch(
+      `http://localhost:8000/api/v1/environments/${encodeURIComponent(envMap.FLAGSMITH_CLIENT_KEY)}/identities/?q=nw-synth-`,
+      { headers: { Authorization: `Api-Key ${envMap.FLAGSMITH_MASTER_API_KEY}` } }
+    );
+    const synthListJson: any = await synthListRes.json();
+    const leftoverSynth: any[] = Array.isArray(synthListJson) ? synthListJson : synthListJson.results || [];
+    if (leftoverSynth.length > 0) {
+      throw new Error(`Expected 0 synthetic identities remaining in Flagsmith, found ${leftoverSynth.length}`);
+    }
+
+    const comments = await human.listComments(issueNum);
+    if (!comments.some((c) => c.body.includes("Release blocked") && c.body.includes("0 real users affected"))) {
+      throw new Error("Expected GitHub comment announcing Preflight block and 0 real users affected");
+    }
+
+    const dashDetail: any = await fetch("http://localhost:3001/api/rollouts/new_checkout").then((r) => r.json());
+    if (dashDetail?.rollout?.status !== "blocked" || dashDetail?.rollout?.preflight?.status !== "blocked") {
+      throw new Error(`Expected Dashboard preflight blocked panel state, got status=${dashDetail?.rollout?.status}`);
+    }
+
+    return {
+      scenario,
+      round,
+      passed: true,
+      detector: "Preflight synthetic probe (guest bug)",
+      issueUrl,
+      timeToDetectSec: `${((blocked.preflight?.durationMs ?? 0) / 1000).toFixed(1)}s`,
+      timeToKillSec: "blocked before Step 1",
+      killCutoffSec: "0.00s (0% rollout)",
+      usersProtected: "100% (0 real exposures)",
+      brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
+      holdTime: "0.25m",
+      notes: `Guest crash caught pre-release; cleaned ${blocked.preflight?.cleanedUpCount}/12 synth IDs; SQL real exposures=0`,
+    };
+  }
+
+  if (scenario === "preflight-pass") {
+    await human.react(initState.decisionCommentId, "+1");
+    const passedPf = await waitForState(
+      "Preflight passed -> Step 1 started",
+      (s) => s.preflight?.status === "passed" && s.status === "running",
+      90_000
+    );
+
+    if ((passedPf.preflight?.cleanedUpCount ?? 0) < 12) {
+      throw new Error(`Expected >=12 synthetic identities deleted on pass, got ${passedPf.preflight?.cleanedUpCount}`);
+    }
+    const envMap = readEnvMap(fs.readFileSync(ENV_PATH, "utf8"));
+    const synthListRes = await fetch(
+      `http://localhost:8000/api/v1/environments/${encodeURIComponent(envMap.FLAGSMITH_CLIENT_KEY)}/identities/?q=nw-synth-`,
+      { headers: { Authorization: `Api-Key ${envMap.FLAGSMITH_MASTER_API_KEY}` } }
+    );
+    const synthListJson: any = await synthListRes.json();
+    const leftoverSynth: any[] = Array.isArray(synthListJson) ? synthListJson : synthListJson.results || [];
+    if (leftoverSynth.length > 0) {
+      throw new Error(`Expected 0 synthetic identities remaining in Flagsmith after pass, found ${leftoverSynth.length}`);
+    }
+
+    runCmd("pnpm sim -- --users 1650 --rate 85 --scenario normal --seed 42");
+    await waitForState("Step 2 after Preflight pass", (s) => s.currentStep >= 2, 120_000);
+    runCmd("pnpm sim -- --users 220 --rate 75 --scenario normal --seed 43");
+    await waitForState("Step 3 after Preflight pass", (s) => s.currentStep >= 3, 120_000);
+    runCmd("pnpm sim -- --users 180 --rate 75 --scenario normal --seed 44");
+    const shipped = await waitForState(
+      "Shipped after Preflight pass",
+      (s) => s.status === "completed",
+      120_000
+    );
+    await verifyReleaseReportAndRestore(human, issueNum);
+    await verifyFlagsmithCleanOfNightwatchObjects();
+
+    const affectedJson: any = await fetch("http://localhost:3001/api/rollouts/new_checkout/affected-users").then((r) => r.json());
+    const anySynthLeaked = (affectedJson?.affectedUsers?.bySegment || []).some((seg: any) =>
+      String(seg.value || "").includes("nw-synth-")
+    );
+    if (anySynthLeaked) {
+      throw new Error("Synthetic identities leaked into affected-users analytics!");
+    }
+
+    return {
+      scenario,
+      round,
+      passed: true,
+      detector: "Preflight passed -> shipped 100%",
+      issueUrl,
+      timeToDetectSec: `${((passedPf.preflight?.durationMs ?? 0) / 1000).toFixed(1)}s`,
+      timeToKillSec: "none",
+      killCutoffSec: "—",
+      usersProtected: String(shipped.usersProtected ?? 0),
+      brakeInterval: `${BRAKE_INTERVAL_SECONDS}s`,
+      holdTime: "0.25m",
+      notes: `Preflight 4/4 ✅ (${passedPf.preflight?.cleanedUpCount} cleaned) -> shipped cleanly; 0 synthetic leaks`,
+    };
+  }
+
     if (scenario === "wrong-price") {
     await human.react(initState.decisionCommentId, "+1");
     await waitForState("Autopilot Step 1", (s) => s.status === "running" && s.planApproved === true);
@@ -1514,6 +1688,8 @@ async function main() {
   } finally {
     setEnvKeys({
       OUTAGE_MODE: "false",
+      PLANTED_BUG: "false",
+      PREFLIGHT_ENABLED: "false",
       DEMO_SHOP_URL: origDemoUrl,
       HOLD_MINUTES: origHold,
       BRAKE_INTERVAL_SECONDS: origBrake,

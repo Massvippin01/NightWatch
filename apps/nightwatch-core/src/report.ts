@@ -3,7 +3,7 @@ import * as path from "node:path";
 import type { RolloutState } from "./state.js";
 
 export type FlagsmithHealthStatus = "healthy" | "paused" | "killed" | "shipped";
-export type RolloutOutcome = "shipped" | "killed" | "abandoned";
+export type RolloutOutcome = "shipped" | "killed" | "blocked" | "abandoned";
 
 /**
  * Format active rollout description displayed on the Flagsmith feature flag row.
@@ -108,12 +108,14 @@ export function renderReleaseReport(params: {
       : "100.0";
   const errPrevented = state.estimatedErrorsPrevented ?? 0;
 
-  const outcomeLabel = outcome === "killed" ? "STOPPED" : outcome.toUpperCase();
+  const outcomeLabel = outcome === "killed" ? "STOPPED" : outcome === "blocked" ? "BLOCKED" : outcome.toUpperCase();
   const outcomeLower = outcome === "killed" ? "stopped" : outcome;
 
   let summaryLine = "";
   if (outcome === "shipped") {
     summaryLine = `**Summary:** Shipped \`${state.featureName}\` cleanly to 100% of users at Step ${state.currentStep}/${totalSteps} (New version errors ${fmtPct(trtErr, trtExposed)} vs Current version ${fmtPct(ctrlErr, ctrlExposed)}; ${ctrlExposed + trtExposed} exposed users).`;
+  } else if (outcome === "blocked") {
+    summaryLine = `**Summary:** Blocked \`${state.featureName}\` during preflight before Step 1 — **0 real users affected**.${state.preflight?.summaryLine ? ` (${state.preflight.summaryLine})` : ""}`;
   } else if (outcome === "killed") {
     summaryLine = `**Summary:** Stopped \`${state.featureName}\` at Step ${state.currentStep}/${totalSteps} — protected **${usersProtected.toLocaleString("en-US")}** users (${protectedPct}% never saw the bug, ~**${errPrevented}** errors prevented).`;
   } else {
@@ -152,8 +154,22 @@ export function renderReleaseReport(params: {
     `- **Time to detect:** ${fmtDurationSec(state.timeToDetectMs)} · **Time to stop:** ${fmtDurationSec(state.timeToKillMs)} · **Live cutoff (users):** ${fmtDurationSec(state.killPropagationMs)}`,
   ];
 
-  if (outcome === "killed" && state.evidence?.markdown) {
-    sections.push("", state.evidence.markdown);
+  if ((outcome === "killed" || outcome === "blocked") && (state.evidence?.markdown || state.preflight?.evidenceMarkdown)) {
+    sections.push("", state.evidence?.markdown || state.preflight!.evidenceMarkdown!);
+  }
+
+  if (state.preflight) {
+    sections.push(
+      "",
+      "### Preflight Check",
+      `- **Status:** ${state.preflight.status.toUpperCase()} (${state.preflight.cohortsTested} groups tested, ${state.preflight.syntheticIdentitiesCreated} synthetic runs deleted, source: \`${state.preflight.source}\`)`,
+      ...state.preflight.verdicts.map(
+        (v) =>
+          `- ${v.passed ? "✅" : "❌"} **${v.label}** (\`${v.trait}=${v.value}\`): ${
+            v.passed ? `${v.stepsRun} steps OK` : `${v.errorMessage || "failed"}${v.topCodeLocation ? ` @ ${v.topCodeLocation}` : ""}`
+          }`
+      )
+    );
   }
 
   if (

@@ -44,14 +44,24 @@ export async function POST(req: NextRequest) {
   }
 
   const flagsmith = getFlagsmith();
-  const isGuest = userId.startsWith("guest-");
-  const resolvedUserType = userType || (isGuest ? "guest" : "logged_in");
-  const cohort = resolvedUserType === "guest" ? "guest" : "authenticated";
-  const traits = {
+  const isSynthetic =
+    userId.startsWith("nw-synth-") ||
+    req.cookies.get("nw_synthetic")?.value === "true" ||
+    req.headers.get("x-nw-synthetic") === "true";
+  const resolvedUserType =
+    userType ||
+    req.cookies.get("nw_user_type")?.value ||
+    (userId.startsWith("guest-") ? "guest" : "logged_in");
+  const isGuest = resolvedUserType === "guest" || userId.startsWith("guest-");
+  const cohort = isGuest ? "guest" : "authenticated";
+  const resolvedPlatform = platform || req.cookies.get("nw_platform")?.value || "web";
+  const resolvedCountry = country || req.cookies.get("nw_country")?.value || "US";
+  const traits: Record<string, string> = {
     cohort,
     user_type: resolvedUserType,
-    platform,
-    country,
+    platform: resolvedPlatform,
+    country: resolvedCountry,
+    ...(isSynthetic ? { nightwatch_synthetic: "true" } : {}),
   };
 
   // Optional latency simulation for 'slow' scenario (or SLOW_MODE=true)

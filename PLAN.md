@@ -548,6 +548,35 @@ Verified live against self-hosted Flagsmith (`http://localhost:8000`) + `flagsmi
 
 ---
 
+## Phase 12A Preflight Spike (Verified Live)
+- **Script**: [docs/spike/preflight/spike-preflight.ts](file:///C:/Users/massv/Desktop/NightWatch/docs/spike/preflight/spike-preflight.ts) against live Flagsmith (`localhost:8000`), Demo Shop (`localhost:3000`), and Postgres (`experimentation_sdkexperimentationevent`).
+- **Identity overrides before Step 1 (0% waiting experiment)**:
+  - With the experiment at `0%` (`status: "waiting"`, `started_at: null`, zero real traffic enrolled), `setIdentityOverride` (`100% MV`) forced `"treatment"` cleanly for `nw-synth-spike-...` (`synth=treatment`), while `10/10` real users saw `"control"` (`real_treatment=0/10`).
+- **Traits & SQL / Flagsmith isolation**:
+  - `POST /api/v1/environments/<key>/identities/<id>/traits/` accepts `{"trait_key": "nightwatch_synthetic", "value_type": "unicode", "string_value": "true"}` (plus `user_type`, `platform`).
+  - `@flagsmith/nodejs` `getExperimentFlag` with an active identity override emitted `0` `$flag_exposure` rows (`results: null` on the Flagsmith experiment — zero pollution).
+  - Because `experimentation_sdkexperimentationevent.traits` is `TEXT` (not `jsonb`), every SQL query must safely guard JSON parsing (`COALESCE(CASE WHEN traits IS NOT NULL AND left(ltrim(traits), 1) = '{' THEN traits::jsonb->>'nightwatch_synthetic' ELSE '' END, '') <> 'true' AND identifier NOT LIKE 'nw-synth-%'`). Verified `0` leaked errors and `0` leaked exposures.
+- **Deletion cleanup**: `DELETE /api/v1/environments/<key>/identities/<id>/` deletes both the synthetic identity and all its overrides (`0` remaining).
+
+### Phase 12A Preflight Implementation & Verification
+- **Cohort Discovery & SQL Isolation (`apps/nightwatch-core/src/events.ts`, `preflight.ts`, `config.ts`)**:
+  - `discoverCohortsFromEvents` queries non-synthetic events from the last 7 days for distinct configured trait values (default `user_type`, `platform`), falling back to `preflight.cohorts` in `nightwatch.yml` or defaults.
+  - All SQL queries (`getBrakeEventsData`, `getKillErrorRows`, `getAffectedUsersReport`, `getPreflightSyntheticErrorRows`) apply `nonSyntheticSqlPredicate` (`nightwatch_synthetic <> 'true'` + `identifier NOT LIKE 'nw-synth-%'`).
+- **Synthetic Flow Runner & Always-Clean Shutdown (`apps/nightwatch-core/src/preflight.ts`, `flagsmith.ts`, `loop.ts`, `cli.ts`, `demo-shop`)**:
+  - Provisions 3 temporary synthetic identities per cohort (`nw-synth-*`, trait `nightwatch_synthetic=true`), attaches Flagsmith identity overrides -> `treatment`, runs `preflight.flows` HTTP steps (`Cookie` for demo shop; optional `X-Nightwatch-Test` HMAC header outside production), computes per-cohort `✅/❌` verdicts + deterministic `EvidenceReport`, and deletes every synthetic identity in `finally` plus `sweepOrphanedSyntheticIdentities` on watch-loop startup and `kill`.
+  - Wired `executePreflightGateBeforeStep1` ahead of `startExperiment` / `patchRollout` on both `/approve-plan` and `/approve`: any `❌` blocks at `0%` (`status: "blocked"`, GitHub comment `"Preflight: ... Release blocked · 0 real users affected"`, Dashboard `PreflightCard` + `Blocked` pill, Feature Health `"unhealthy"`).
+- **Dashboard & Docs (`apps/dashboard/src/components/PreflightCard.tsx`, `ReleaseDetailView.tsx`, `lib/plain.ts`, `ui/primitives.tsx`, `docs/configuration.md`, `docs/using-it-in-your-app.md`)**:
+  - Added Dashboard Preflight card (`Blocked before Step 1` / `All cohorts passed`, cohort source, cleaned counts, per-cohort table), `Blocked` status badge, timeline entries, and configuration docs.
+- **Verification**:
+  - `pnpm build`, `pnpm test` (`18` test files, `87` tests passing including `preflight.test.ts` and `config.test.ts`), and `pnpm nightwatch verify-safety` passed.
+  - Live E2E (`AI_ENABLED=false`, rebuilt Docker images):
+    - `preflight-block` (`https://github.com/Massvippin01/Test/issues/100`): PASSED in `17.2s` — guest bug caught at `app/api/checkout/route.ts:149`, blocked before Step 1 (`rolloutPercentage: 0`, Postgres SQL real `$flag_exposure = 0`, `12/12` synthetic identities deleted, `0` remaining in Flagsmith, Feature Health `unhealthy`, Dashboard [docs/preflight-blocked-dashboard.png](file:///C:/Users/massv/Desktop/NightWatch/docs/preflight-blocked-dashboard.png)).
+    - `preflight-pass` (`https://github.com/Massvippin01/Test/issues/101`): PASSED — `4/4` cohorts passed in `16.3s` (`12/12` synthetic identities deleted), shipped `100%` protecting `1,742` users with `0` synthetic leaks in SQL / Affected Users ([docs/preflight-passed-dashboard.png](file:///C:/Users/massv/Desktop/NightWatch/docs/preflight-passed-dashboard.png)).
+
+**PHASE 12A PREFLIGHT: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

@@ -242,4 +242,51 @@ describe("nightwatch.yml Config Loading & Validation", () => {
     );
     expect(() => loadNightwatchConfig({}, tmpDir)).toThrow(/must appear before percentage/);
   });
+
+  it("loads and validates preflight configuration (traits, cohorts, flows, signed_header_secret)", () => {
+    const cfgPath = path.join(tmpDir, "nightwatch.yml");
+    fs.writeFileSync(
+      cfgPath,
+      [
+        "flag: new_checkout",
+        "preflight:",
+        "  enabled: true",
+        "  identities_per_cohort: 2",
+        "  traits: [user_type, platform]",
+        "  signed_header_secret: dev-secret",
+        "  cohorts:",
+        "    - trait: user_type",
+        "      value: guest",
+        "    - trait: platform",
+        "      value: mobile_ios",
+        "  flows:",
+        "    - name: Checkout GET",
+        "      method: GET",
+        "      path: /checkout",
+        "    - name: Checkout POST",
+        "      method: POST",
+        "      path: /api/checkout",
+        '      body: \'{"userId":"{{userId}}","variant":"{{variant}}"}\'',
+      ].join("\n"),
+      "utf8"
+    );
+
+    const cfg = loadNightwatchConfig({}, tmpDir);
+    expect(cfg.preflight?.enabled).toBe(true);
+    expect(cfg.preflight?.identitiesPerCohort).toBe(2);
+    expect(cfg.preflight?.traits).toEqual(["user_type", "platform"]);
+    expect(cfg.preflight?.signedHeaderSecret).toBe("dev-secret");
+    expect(cfg.preflight?.cohorts).toEqual([
+      { trait: "user_type", value: "guest" },
+      { trait: "platform", value: "mobile_ios" },
+    ]);
+    expect(cfg.preflight?.flows).toHaveLength(2);
+    expect(cfg.preflight?.flows[1].method).toBe("POST");
+
+    fs.writeFileSync(cfgPath, "preflight:\n  identities_per_cohort: 0\n", "utf8");
+    expect(() => loadNightwatchConfig({}, tmpDir)).toThrow(/identities_per_cohort/);
+
+    fs.writeFileSync(cfgPath, "preflight:\n  bad_key: true\n", "utf8");
+    expect(() => loadNightwatchConfig({}, tmpDir)).toThrow(/unknown key 'bad_key'/);
+  });
 });

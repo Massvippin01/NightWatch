@@ -41,3 +41,8 @@
    nightwatch start new_checkout --hypothesis "New checkout improves conversion cleanly"
    nightwatch watch
    ```
+
+6. **Optional: Synthetic Preflight Before Step 1**
+   When `preflight.enabled: true` is set in `nightwatch.yml` (or `PREFLIGHT_ENABLED=true`), Nightwatch creates temporary synthetic identities tagged `nightwatch_synthetic=true` (sending demo-shop cookies by default, plus optional `X-Nightwatch-Test` HMAC headers when `preflight.signed_header_secret` is configured in non-production environments) and runs `preflight.flows` before Step 1 starts:
+   - Signed test headers (`X-Nightwatch-Test: <base64url({ identifier, traits, ts })>.<hmac-sha256>`) should be honored **only** outside `NODE_ENV=production` unless explicitly enabled for a staging environment.
+   - Always propagate `nightwatch_synthetic: "true"` as a Flagsmith trait so SQL analytics and experiment metrics exclude synthetic test traffic, and Nightwatch deletes all synthetic identities immediately afterwards.

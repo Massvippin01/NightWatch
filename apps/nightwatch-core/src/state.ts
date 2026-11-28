@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { EvidenceReport } from "./evidence.js";
-import type { RolloutStageConfig, SegmentRuleSpec } from "./config.js";
+import type { PreflightConfig, RolloutStageConfig, SegmentRuleSpec } from "./config.js";
 import type { FlagsmithTargetingCleanup } from "./flagsmith.js";
 import type { PrRiskAssessment, ReleaseWindowsConfig } from "./policy.js";
 
@@ -70,6 +70,35 @@ export interface QueuedRolloutStart {
   queuedAt: string;
 }
 
+export interface PreflightCohortVerdict {
+  trait: string;
+  value: string;
+  label: string;
+  passed: boolean;
+  identitiesTested: number;
+  stepsRun: number;
+  failedStep?: string;
+  httpStatus?: number;
+  errorMessage?: string;
+  topCodeLocation?: string;
+  variantObserved?: string;
+}
+
+export interface PreflightResultState {
+  status: "passed" | "blocked";
+  ranAt: string;
+  completedAt: string;
+  durationMs: number;
+  source: "sql_7d" | "config_fallback" | "default";
+  cohortsTested: number;
+  syntheticIdentitiesCreated: number;
+  cleanedUpCount: number;
+  verdicts: PreflightCohortVerdict[];
+  summaryLine: string;
+  evidence?: EvidenceReport;
+  evidenceMarkdown?: string;
+}
+
 export interface RolloutState {
   featureName: string;
   featureId?: number;
@@ -96,7 +125,10 @@ export interface RolloutState {
   riskAssessment?: PrRiskAssessment;
   windowBlockedNoticeKey?: string;
   cleanupPr?: CleanupPrState;
-  status: "waiting" | "running" | "paused" | "killed" | "completed";
+  preflightConfig?: PreflightConfig;
+  preflight?: PreflightResultState;
+  syntheticIdentityIds?: Array<{ identifier: string; identityId: number }>;
+  status: "waiting" | "running" | "paused" | "killed" | "blocked" | "completed";
   currentStep: number;
   rolloutPercentage: number;
   startedAt: string;

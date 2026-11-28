@@ -9,7 +9,7 @@ export interface PlainRolloutSummary {
   holdMinutes?: number;
   startedAt?: string;
   stepStartedAt?: string;
-  health: "healthy" | "kill_proposed" | "killed" | "paused" | "waiting" | "completed";
+  health: "healthy" | "kill_proposed" | "killed" | "paused" | "waiting" | "completed" | "blocked";
   rolloutMode?: "guarded" | "autopilot";
   planApproved?: boolean;
   shipMode?: "auto" | "ask";
@@ -115,6 +115,34 @@ export interface PlainCleanupPr {
   archived?: boolean;
 }
 
+export interface PlainPreflightCohortVerdict {
+  trait: string;
+  value: string;
+  label: string;
+  passed: boolean;
+  identitiesTested: number;
+  stepsRun: number;
+  failedStep?: string;
+  httpStatus?: number;
+  errorMessage?: string;
+  topCodeLocation?: string;
+  variantObserved?: string;
+}
+
+export interface PlainPreflightResult {
+  status: "passed" | "blocked";
+  ranAt: string;
+  completedAt: string;
+  durationMs: number;
+  source: "sql_7d" | "config_fallback" | "default";
+  cohortsTested: number;
+  syntheticIdentitiesCreated: number;
+  cleanedUpCount: number;
+  verdicts: PlainPreflightCohortVerdict[];
+  summaryLine: string;
+  evidenceMarkdown?: string;
+}
+
 export interface PlainRolloutDetail extends PlainRolloutSummary {
   controlExposed: number;
   controlErrors: number;
@@ -133,6 +161,7 @@ export interface PlainRolloutDetail extends PlainRolloutSummary {
   riskAssessment?: PlainRiskAssessment;
   releaseWindowStatus?: { allowed: boolean; timezone: string; reason?: string; nextOpenSummary?: string };
   cleanupPr?: PlainCleanupPr;
+  preflight?: PlainPreflightResult;
   gateChecklist?: {
     minExposed: boolean;
     minErrors: boolean;
@@ -163,6 +192,7 @@ export type PlainStatusLabel =
   | "Rolling out"
   | "Healthy"
   | "Stopped"
+  | "Blocked"
   | "Shipped";
 
 export type SemanticTone = "amber" | "green" | "red";
@@ -179,6 +209,9 @@ export function deriveStatusDisplay(r: Pick<PlainRolloutSummary, "status" | "hea
   label: PlainStatusLabel;
   tone: SemanticTone;
 } {
+  if (r.status === "blocked" || r.health === "blocked") {
+    return { label: "Blocked", tone: "red" };
+  }
   if (r.status === "killed" || r.health === "killed") {
     return { label: "Stopped", tone: "red" };
   }
@@ -203,7 +236,7 @@ export function deriveStatusDisplay(r: Pick<PlainRolloutSummary, "status" | "hea
 
 export function needsHumanApproval(r: Pick<PlainRolloutSummary, "status" | "health" | "pendingDecision" | "issueUrl">): boolean {
   if (!r.issueUrl) return false;
-  if (r.status === "completed" || r.status === "killed") return false;
+  if (r.status === "completed" || r.status === "killed" || r.status === "blocked") return false;
   return Boolean(r.pendingDecision || r.status === "waiting" || r.status === "paused" || r.health === "kill_proposed");
 }
 
@@ -216,6 +249,9 @@ export function stepTreatmentShare(rolloutPercentage: number, currentStep: numbe
 }
 
 export function buildStatusSentence(r: PlainRolloutSummary): string {
+  if (r.status === "blocked" || r.health === "blocked") {
+    return "Blocked by Preflight before Step 1 — 0 real users affected.";
+  }
   if (r.status === "killed" || r.health === "killed") {
     return "Stopped automatically after catching errors — rolled back to 0%.";
   }
@@ -376,6 +412,26 @@ export function buildStoryTimeline(rollout: PlainRolloutDetail): StoryStep[] {
         time,
         sentence: ev.details || `Stopped new version for failing segment only — healthy users kept rolling out`,
         tone: "amber",
+      });
+      continue;
+    }
+
+    if (act === "preflight_block") {
+      steps.push({
+        id: `${i}-preflight-block`,
+        time,
+        sentence: ev.details || `Preflight blocked release before Step 1 — 0 real users affected`,
+        tone: "red",
+      });
+      continue;
+    }
+
+    if (act === "preflight_pass") {
+      steps.push({
+        id: `${i}-preflight-pass`,
+        time,
+        sentence: ev.details || `Preflight checks passed across all cohorts — 0 real users affected`,
+        tone: "green",
       });
       continue;
     }

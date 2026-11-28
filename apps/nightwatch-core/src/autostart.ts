@@ -196,6 +196,7 @@ export async function initializeRolloutForIssue(
     ...(cfg.excludedIdentities ? { excludedIdentities: cfg.excludedIdentities } : {}),
     ...(cfg.excludedSegments ? { excludedSegments: cfg.excludedSegments } : {}),
     ...(cfg.releaseWindows ? { releaseWindows: cfg.releaseWindows } : {}),
+    ...(cfg.preflight ? { preflightConfig: cfg.preflight } : {}),
     ...(riskAssessment ? { riskAssessment } : {}),
     flagsmithCleanup: initialCleanup,
     status: "waiting",

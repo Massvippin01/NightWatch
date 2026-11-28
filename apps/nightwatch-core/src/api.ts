@@ -28,7 +28,7 @@ export interface RolloutSummary {
   holdMinutes: number;
   startedAt: string;
   stepStartedAt: string;
-  health: "healthy" | "kill_proposed" | "killed" | "paused" | "waiting" | "completed";
+  health: "healthy" | "kill_proposed" | "killed" | "blocked" | "paused" | "waiting" | "completed";
   rolloutMode?: "guarded" | "autopilot";
   planApproved?: boolean;
   shipMode?: "auto" | "ask";
@@ -70,6 +70,7 @@ function computeConfidencePct(state: RolloutState): number | null {
 }
 
 function deriveHealth(state: RolloutState): RolloutSummary["health"] {
+  if (state.status === "blocked") return "blocked";
   if (state.status === "killed") return "killed";
   if (state.status === "paused") return "paused";
   if (state.status === "completed") return "completed";
@@ -388,6 +389,7 @@ export function createReadOnlyApiServer(): http.Server {
               ? evaluateReleaseWindow(target.releaseWindows)
               : undefined,
             cleanupPr: target.cleanupPr,
+            preflight: target.preflight,
             evidence: target.evidence,
             releaseReport: target.releaseReport,
             releaseReportPath: target.releaseReportPath,

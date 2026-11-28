@@ -35,6 +35,11 @@ import {
   applyPartialRollbackOverride,
   formatStageSummary,
 } from "./targeting.js";
+import {
+  formatPreflightSummaryComment,
+  runPreflightChecks,
+  sweepOrphanedSyntheticIdentities,
+} from "./preflight.js";
 import { planFlagCleanupChanges } from "./cleanup.js";
 import { evaluateReleaseWindow } from "./policy.js";
 import {
@@ -76,6 +81,7 @@ export interface FlagsmithActionHandlers {
     issueUrl?: string;
     environment?: string;
   }) => Promise<boolean>;
+  runPreflight?: typeof runPreflightChecks;
 }
 
 const defaultFlagsmithHandlers: FlagsmithActionHandlers = {
@@ -127,6 +133,93 @@ function appendTimeline(state: RolloutState, entry: Omit<TimelineEntry, "timesta
 
 function getExcludedSegmentRules(state: Pick<RolloutState, "partialRollbacks">): Array<{ trait: string; value: string }> {
   return (state.partialRollbacks || []).map((r) => ({ trait: r.trait, value: r.value }));
+}
+
+async function executePreflightGateBeforeStep1(
+  state: RolloutState,
+  params: {
+    envApiKey: string;
+    mvOptionId: number;
+    actor: string;
+    githubClient: GithubRolloutClient | null;
+    handlers: FlagsmithActionHandlers;
+  }
+): Promise<"passed" | "blocked" | "skipped"> {
+  const preflightEnabled = Boolean(
+    state.preflightConfig?.enabled || process.env.PREFLIGHT_ENABLED === "true"
+  );
+  if (!preflightEnabled || state.preflight) {
+    return "skipped";
+  }
+
+  const featureId = state.featureId ?? parseInt(process.env.FLAGSMITH_FEATURE_ID || "1", 10);
+  const runFn = params.handlers.runPreflight ?? runPreflightChecks;
+  const pf = await runFn({
+    envApiKey: params.envApiKey,
+    featureName: state.featureName,
+    featureId,
+    mvOptionId: state.mvOptionId ?? params.mvOptionId,
+    preflightConfig: state.preflightConfig,
+    guardrailEvents: state.guardrailEvents,
+  });
+
+  state.preflight = pf;
+  const commentBody = formatPreflightSummaryComment(pf);
+
+  if (pf.status === "blocked") {
+    const firstFail = pf.verdicts.find((v) => !v.passed);
+    const shortLoc = firstFail?.topCodeLocation
+      ? formatCodeLocationShort(firstFail.topCodeLocation)
+      : undefined;
+    const healthReason = firstFail
+      ? `Preflight blocked (${firstFail.label}): ${firstFail.errorMessage || "error"}${shortLoc ? ` · ${shortLoc}` : ""}`
+      : "Preflight blocked before Step 1";
+
+    state.status = "blocked";
+    state.rolloutPercentage = 0;
+    state.pendingDecision = undefined;
+    state.decisionCommentId = undefined;
+    if (pf.evidence) {
+      state.evidence = pf.evidence;
+      state.evidencePosted = true;
+    }
+    state.timeline = appendTimeline(state, {
+      actor: params.actor,
+      source: "system",
+      action: "preflight_block",
+      details: pf.summaryLine,
+    });
+    saveState(state);
+
+    if (params.githubClient && state.issueNumber) {
+      await params.githubClient.postComment(state.issueNumber, commentBody).catch(() => {});
+    }
+
+    const synced = await syncRolloutFeatureHealth(state, {
+      handlers: params.handlers,
+      status: "unhealthy",
+      reasonText: healthReason,
+    });
+    Object.assign(state, synced);
+
+    const finalized = await finalizeRolloutRelease(state, "blocked", params.githubClient, {
+      handlers: params.handlers,
+    });
+    Object.assign(state, finalized);
+    return "blocked";
+  }
+
+  state.timeline = appendTimeline(state, {
+    actor: params.actor,
+    source: "system",
+    action: "preflight_pass",
+    details: pf.summaryLine,
+  });
+  saveState(state);
+  if (params.githubClient && state.issueNumber) {
+    await params.githubClient.postComment(state.issueNumber, commentBody).catch(() => {});
+  }
+  return "passed";
 }
 
 async function enterStageInRollout(
@@ -568,6 +661,17 @@ export async function applyGithubActionsCycle(
           continue;
         }
         if (state.status === "waiting" && state.rolloutMode === "autopilot") {
+          const gate = await executePreflightGateBeforeStep1(state, {
+            envApiKey,
+            mvOptionId,
+            actor: action.username,
+            githubClient,
+            handlers,
+          });
+          if (gate === "blocked") {
+            persistIds();
+            continue;
+          }
           const projectId = parseInt(process.env.FLAGSMITH_PROJECT_ID || "1", 10);
           await handlers.startExperiment(envApiKey, state.experimentId);
           state.status = "running";
@@ -637,6 +741,17 @@ export async function applyGithubActionsCycle(
             `⚠️ @${action.username}: Autopilot plan approval is required before Step 1. React 👍 on the plan comment or reply \`/approve-plan\`.`
           );
         } else if (state.status === "waiting") {
+          const gate = await executePreflightGateBeforeStep1(state, {
+            envApiKey,
+            mvOptionId,
+            actor: action.username,
+            githubClient,
+            handlers,
+          });
+          if (gate === "blocked") {
+            persistIds();
+            continue;
+          }
           await handlers.startExperiment(envApiKey, state.experimentId);
           state.status = "running";
           state.startedAt = new Date().toISOString();
@@ -2035,6 +2150,8 @@ export async function runWatchLoop(options: WatchLoopOptions = {}): Promise<void
   };
 
   const apiServer = options.runOnce ? null : startReadOnlyApiServer();
+
+  await sweepOrphanedSyntheticIdentities(process.env.FLAGSMITH_CLIENT_KEY || "").catch(() => 0);
 
   try {
     while (true) {
