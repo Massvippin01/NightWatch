@@ -15,6 +15,7 @@ import {
   getOrCreateWarehouse,
   getFeatureDescription,
   setFeatureDescription,
+  getOrCreateFeatureHealthProvider,
   flagsmithCliApi,
 } from "./flagsmith.js";
 import { FlagsmithApiClient } from "@nightwatch/flagsmith-client";
@@ -32,6 +33,7 @@ export interface WizardSavedConfig {
   projectId: number;
   featureId: number;
   mvOptionId: number;
+  flagsmithHealthWebhookUrl?: string;
   githubRepo: string;
   githubToken: string;
   mode: "guarded" | "autopilot";
@@ -61,6 +63,7 @@ interface PendingWizardDraft {
   projectId?: number;
   featureId?: number;
   mvOptionId?: number;
+  flagsmithHealthWebhookUrl?: string;
   githubRepo?: string;
   githubToken?: string;
   flagName?: string;
@@ -137,6 +140,9 @@ export function applyWizardConfigToEnv(env: NodeJS.ProcessEnv = process.env): vo
   if (saved.projectId) env.FLAGSMITH_PROJECT_ID = String(saved.projectId);
   if (saved.featureId) env.FLAGSMITH_FEATURE_ID = String(saved.featureId);
   if (saved.mvOptionId) env.FLAGSMITH_MV_OPTION_ID = String(saved.mvOptionId);
+  if (isRealValue(saved.flagsmithHealthWebhookUrl)) {
+    env.FLAGSMITH_HEALTH_WEBHOOK_URL = saved.flagsmithHealthWebhookUrl;
+  }
   if (isRealValue(saved.githubToken)) env.GITHUB_TOKEN = saved.githubToken;
   if (isRealValue(saved.githubRepo)) env.GITHUB_REPO = saved.githubRepo;
   if (saved.mode) env.ROLLOUT_MODE = saved.mode;
@@ -316,6 +322,7 @@ export async function testFlagsmithWizardStep(input: {
     serverKey: string;
     featureId: number;
     mvOptionId: number;
+    healthWebhookUrl?: string;
   } | null = null;
   let provisionErr: string | null = null;
 
@@ -325,6 +332,7 @@ export async function testFlagsmithWizardStep(input: {
       const orgs = flagsmithCliApi<{ results: Array<{ id: number }> }>("/api/v1/organisations/", cliOpts);
       const orgId = orgs?.results?.[0]?.id || 1;
       const projectId = await getOrCreateProject("Nightwatch Demo", orgId, cliOpts);
+      const healthProvider = await getOrCreateFeatureHealthProvider(projectId, cliOpts);
       const { apiKey: envKey } = await getOrCreateEnvironment("Production", projectId, cliOpts);
       const serverKey = await getOrCreateServerKey(envKey, "Nightwatch Server Key", cliOpts);
       await getOrCreateWarehouse(envKey, "Local Postgres", cliOpts);
@@ -348,7 +356,14 @@ export async function testFlagsmithWizardStep(input: {
           setFeatureDescription: (pid, fid, desc) => setFeatureDescription(pid, fid, desc, cliOpts),
         }
       );
-      provisioned = { projectId, envKey, serverKey, featureId, mvOptionId };
+      provisioned = {
+        projectId,
+        envKey,
+        serverKey,
+        featureId,
+        mvOptionId,
+        healthWebhookUrl: healthProvider.webhookUrl,
+      };
     } catch (err: any) {
       provisionErr = err?.message || "Failed to authenticate with Flagsmith API key.";
     }
@@ -360,6 +375,8 @@ export async function testFlagsmithWizardStep(input: {
       FLAGSMITH_API_URL: internalUrl,
       FLAGSMITH_CLIENT_KEY: provisioned?.envKey || "",
       FLAGSMITH_MASTER_API_KEY: masterKey,
+      ...(provisioned?.projectId ? { FLAGSMITH_PROJECT_ID: String(provisioned.projectId) } : {}),
+      ...(provisioned?.healthWebhookUrl ? { FLAGSMITH_HEALTH_WEBHOOK_URL: provisioned.healthWebhookUrl } : {}),
     },
     checkCliAuthenticated: async () => {
       if (!masterKey) {
@@ -375,9 +392,22 @@ export async function testFlagsmithWizardStep(input: {
       const client = new FlagsmithApiClient({ apiUrl: url, token: masterKey });
       await client.listExperiments(key);
     },
+    ...(provisioned?.healthWebhookUrl
+      ? {
+          ensureFeatureHealthProvider: async () => ({
+            name: "Webhook",
+            webhookUrl: provisioned!.healthWebhookUrl!,
+          }),
+        }
+      : {}),
   });
 
-  const relevantIds = new Set(["flagsmith_reachable", "cli_authenticated", "experimentation_enabled"]);
+  const relevantIds = new Set([
+    "flagsmith_reachable",
+    "cli_authenticated",
+    "experimentation_enabled",
+    "feature_health_provider",
+  ]);
   const checks = summary.checks.filter((c) => relevantIds.has(c.id));
   const ok = checks.every((c) => c.status === "pass");
 
@@ -392,6 +422,7 @@ export async function testFlagsmithWizardStep(input: {
       projectId: provisioned.projectId,
       featureId: provisioned.featureId,
       mvOptionId: provisioned.mvOptionId,
+      ...(provisioned.healthWebhookUrl ? { flagsmithHealthWebhookUrl: provisioned.healthWebhookUrl } : {}),
       flagName,
     };
     writeSdkFile(internalUrl, provisioned.serverKey, flagName);
@@ -495,6 +526,14 @@ export function saveWizardConfiguration(input: {
     projectId: pendingDraft.projectId || prev?.projectId || parseInt(process.env.FLAGSMITH_PROJECT_ID || "1", 10),
     featureId: pendingDraft.featureId || prev?.featureId || parseInt(process.env.FLAGSMITH_FEATURE_ID || "1", 10),
     mvOptionId: pendingDraft.mvOptionId || prev?.mvOptionId || parseInt(process.env.FLAGSMITH_MV_OPTION_ID || "1", 10),
+    ...(pendingDraft.flagsmithHealthWebhookUrl || prev?.flagsmithHealthWebhookUrl || process.env.FLAGSMITH_HEALTH_WEBHOOK_URL
+      ? {
+          flagsmithHealthWebhookUrl:
+            pendingDraft.flagsmithHealthWebhookUrl ||
+            prev?.flagsmithHealthWebhookUrl ||
+            process.env.FLAGSMITH_HEALTH_WEBHOOK_URL,
+        }
+      : {}),
     githubRepo:
       (isRealValue(input.githubRepo) ? input.githubRepo.trim() : undefined) ||
       pendingDraft.githubRepo ||

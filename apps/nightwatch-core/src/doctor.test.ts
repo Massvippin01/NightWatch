@@ -21,10 +21,16 @@ function allPassDeps(): DoctorDeps {
     checkRecentEvents: async () => 18,
     getGithubAuth: async () => "nightwatch-bot",
     getRepoPushAccess: async () => ({ push: true, detail: "write" }),
+    ensureFeatureHealthProvider: async () => ({
+      name: "Webhook",
+      webhookUrl: "http://localhost:8000/api/v1/feature-health/sig123/",
+    }),
+    reportPreflightHealth: async () => true,
     closeDb: async () => {},
     env: {
       FLAGSMITH_API_URL: "http://localhost:8000/api/v1/",
       FLAGSMITH_CLIENT_KEY: "env_key_123",
+      FLAGSMITH_MASTER_API_KEY: "master.key",
       FLAGSMITH_PROJECT_ID: "1",
       GITHUB_TOKEN: "ghp_valid_token",
       GITHUB_REPO: "acme/shop",
@@ -33,10 +39,10 @@ function allPassDeps(): DoctorDeps {
 }
 
 describe("Nightwatch Doctor Checks", () => {
-  it("passes all 9 checks when everything is healthy and bot differs from owner", async () => {
+  it("passes all 10 checks when everything is healthy and bot differs from owner", async () => {
     const summary = await runDoctorChecks(allPassDeps());
     expect(summary.ok).toBe(true);
-    expect(summary.checks).toHaveLength(9);
+    expect(summary.checks).toHaveLength(10);
     expect(summary.checks.every((c) => c.status === "pass")).toBe(true);
     expect(formatDoctorReport(summary)).toContain("DOCTOR PASSED");
   });
@@ -135,5 +141,27 @@ describe("Nightwatch Doctor Checks", () => {
     expect(res.ok).toBe(false);
     expect(res.checks.find((c) => c.id === "github_repo_push")?.status).toBe("fail");
     expect(res.checks.find((c) => c.id === "github_repo_push")?.fix).toContain("Write/Push access");
+
+    // 9. Feature health provider fails -> reports unhealthy on preflight block
+    const preflightPosts: Array<{ status: string; reasonText?: string }> = [];
+    res = await runDoctorChecks({
+      ...allPassDeps(),
+      ensureFeatureHealthProvider: async () => {
+        throw new Error("Webhook provider forbidden");
+      },
+      env: {
+        ...allPassDeps().env,
+        FLAGSMITH_HEALTH_WEBHOOK_URL: "http://localhost:8000/api/v1/feature-health/sig123/",
+      },
+      reportPreflightHealth: async (p) => {
+        preflightPosts.push({ status: p.status, reasonText: p.reasonText });
+        return true;
+      },
+    });
+    expect(res.ok).toBe(false);
+    expect(res.checks.find((c) => c.id === "feature_health_provider")?.status).toBe("fail");
+    expect(preflightPosts).toHaveLength(1);
+    expect(preflightPosts[0].status).toBe("unhealthy");
+    expect(preflightPosts[0].reasonText).toContain("Preflight blocked:");
   });
 });

@@ -23,7 +23,13 @@ import {
   setFeatureDescription,
   cleanupNightwatchTargeting,
   archiveFeature,
+  reportFeatureHealthFromEnv,
 } from "./flagsmith.js";
+import {
+  FeatureHealthStatus,
+  formatBrakeHealthReason,
+  formatCodeLocationShort,
+} from "./health.js";
 import {
   activateStageSegmentOverride,
   applyPartialRollbackOverride,
@@ -62,6 +68,14 @@ export interface FlagsmithActionHandlers {
   pauseExperiment: typeof pauseExperiment;
   completeExperiment: typeof completeExperiment;
   setFeatureDescription?: typeof setFeatureDescription;
+  reportFeatureHealth?: (params: {
+    featureName: string;
+    status: FeatureHealthStatus;
+    reasonText?: string;
+    title?: string;
+    issueUrl?: string;
+    environment?: string;
+  }) => Promise<boolean>;
 }
 
 const defaultFlagsmithHandlers: FlagsmithActionHandlers = {
@@ -71,7 +85,39 @@ const defaultFlagsmithHandlers: FlagsmithActionHandlers = {
   pauseExperiment,
   completeExperiment,
   setFeatureDescription: (...args) => setFeatureDescription(...args),
+  reportFeatureHealth: (...args) => reportFeatureHealthFromEnv(...args),
 };
+
+async function syncRolloutFeatureHealth(
+  state: RolloutState,
+  params: {
+    handlers?: FlagsmithActionHandlers;
+    status: FeatureHealthStatus;
+    reasonText?: string;
+    title?: string;
+  }
+): Promise<RolloutState> {
+  const reporter =
+    params.handlers?.reportFeatureHealth ??
+    (params.handlers === undefined || params.handlers === defaultFlagsmithHandlers
+      ? reportFeatureHealthFromEnv
+      : undefined);
+
+  if (reporter) {
+    await reporter({
+      featureName: state.featureName,
+      status: params.status,
+      reasonText: params.reasonText,
+      title: params.title,
+      issueUrl: state.issueUrl,
+    }).catch(() => false);
+  }
+
+  return updateState({
+    lastHealthStatus: params.status,
+    lastHealthReason: params.reasonText,
+  });
+}
 
 function appendTimeline(state: RolloutState, entry: Omit<TimelineEntry, "timestamp">): TimelineEntry[] {
   const list = [...(state.timeline || [])];
@@ -227,7 +273,15 @@ async function executePartialRollback(
       () => { }
     );
   }
-  return updated;
+  const segLabel = target.humanLabel.replace(/\s+users$/i, " only");
+  const healthReason =
+    params.reason ||
+    `${segLabel.charAt(0).toUpperCase() + segLabel.slice(1)}: ${trtPct}% errors vs ${ctrlPct}% (partial stop)`;
+  return await syncRolloutFeatureHealth(updated, {
+    handlers: params.handlers,
+    status: "unhealthy",
+    reasonText: healthReason,
+  });
 }
 
 export async function finalizeRolloutRelease(
@@ -410,6 +464,14 @@ export async function finalizeRolloutRelease(
     releaseReportPath: savedPath,
     releaseReportPosted: true,
   });
+
+  if (outcome === "shipped") {
+    latest = await syncRolloutFeatureHealth(latest, {
+      handlers: options?.handlers,
+      status: "healthy",
+      reasonText: "Shipped cleanly to 100% of users",
+    });
+  }
 
   if (githubClient && latest.queuedStarts && latest.queuedStarts.length > 0) {
     try {
@@ -738,7 +800,14 @@ export async function applyGithubActionsCycle(
           );
           saveState(state);
           await triggerPostKillEvidence(state, githubClient);
-          const finalized = await finalizeRolloutRelease(state, "killed", githubClient, {
+          const withEvidence = loadState() ?? state;
+          const shortLoc = formatCodeLocationShort(withEvidence.evidence?.topCodeLocation?.location);
+          await syncRolloutFeatureHealth(withEvidence, {
+            handlers,
+            status: "unhealthy",
+            reasonText: `Stopped by @${action.username}${shortLoc ? ` · ${shortLoc}` : ""}`,
+          });
+          const finalized = await finalizeRolloutRelease(loadState() ?? withEvidence, "killed", githubClient, {
             handlers,
             probePromise,
           });
@@ -1198,7 +1267,12 @@ export async function executeBrakeCycle(
             mvOptionId,
             handlers: actionHandlers,
             githubClient,
-            reason: decision.message,
+            reason: formatBrakeHealthReason({
+              decision,
+              state: latestState,
+              controlRate: ctrlErrRate,
+              treatmentRate: trtErrRate,
+            }),
           }
         );
       } catch (err: any) {
@@ -1259,6 +1333,17 @@ export async function executeBrakeCycle(
         await githubClient.postComment(latestState.issueNumber, msg);
       }
       await triggerPostKillEvidence(latestState, githubClient, data);
+      const afterEvidence = loadState() ?? latestState;
+      latestState = await syncRolloutFeatureHealth(afterEvidence, {
+        handlers: actionHandlers,
+        status: "unhealthy",
+        reasonText: formatBrakeHealthReason({
+          decision,
+          state: afterEvidence,
+          controlRate: ctrlErrRate,
+          treatmentRate: trtErrRate,
+        }),
+      });
       latestState = await finalizeRolloutRelease(latestState, "killed", githubClient, {
         handlers: actionHandlers,
         probePromise,
@@ -1350,6 +1435,16 @@ export async function executeBrakeCycle(
       pendingDecision,
       pendingPartialTarget,
     });
+    latestState = await syncRolloutFeatureHealth(latestState, {
+      handlers: actionHandlers,
+      status: "unhealthy",
+      reasonText: formatBrakeHealthReason({
+        decision,
+        state: latestState,
+        controlRate: ctrlErrRate,
+        treatmentRate: trtErrRate,
+      }),
+    });
   } else if (
     decision.type === "PAUSE_NOT_YOUR_FAULT" ||
     decision.type === "PAUSE_SRM_ALARM" ||
@@ -1364,7 +1459,7 @@ export async function executeBrakeCycle(
 
     console.log(`[${new Date().toISOString()}] [BRAKE] PAUSE (${logLabel}): ${decision.message}`);
     try {
-      await pauseExperiment(envApiKey, state.experimentId);
+      await actionHandlers.pauseExperiment(envApiKey, state.experimentId);
       let decisionCommentId = latestState.decisionCommentId;
       if (githubClient && latestState.issueNumber) {
         decisionCommentId = await githubClient.postComment(
@@ -1399,11 +1494,48 @@ export async function executeBrakeCycle(
         lastBrakeAction: `${actionKey}_FAILED`,
       });
     }
+    latestState = await syncRolloutFeatureHealth(latestState, {
+      handlers: actionHandlers,
+      status: "unhealthy",
+      reasonText: formatBrakeHealthReason({
+        decision,
+        state: latestState,
+        controlRate: ctrlErrRate,
+        treatmentRate: trtErrRate,
+      }),
+    });
   } else {
     latestState = updateState({
       consecutiveKillBreaches: decision.consecutiveKillBreaches,
       lastBrakeCheck: new Date().toISOString(),
     });
+    const dBreaches = decision.details?.detectorBreaches;
+    const activeEarlyBreach = Math.max(
+      decision.consecutiveKillBreaches || 0,
+      dBreaches?.errorRate || 0,
+      dBreaches?.newErrorType || 0,
+      dBreaches?.segment || 0,
+      dBreaches?.latency || 0
+    );
+    if (activeEarlyBreach > 0) {
+      latestState = await syncRolloutFeatureHealth(latestState, {
+        handlers: actionHandlers,
+        status: "unhealthy",
+        reasonText: formatBrakeHealthReason({
+          decision,
+          state: latestState,
+          controlRate: ctrlErrRate,
+          treatmentRate: trtErrRate,
+          earlyCheckNumber: activeEarlyBreach,
+        }),
+      });
+    } else if (latestState.lastHealthStatus === "unhealthy" && latestState.status === "running") {
+      latestState = await syncRolloutFeatureHealth(latestState, {
+        handlers: actionHandlers,
+        status: "healthy",
+        reasonText: "Recovered: guardrail error and latency checks normal",
+      });
+    }
   }
 
   try {

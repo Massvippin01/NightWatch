@@ -29,6 +29,7 @@ import {
   getFlagsmithCliPath,
   getFeatureDescription,
   setFeatureDescription,
+  reportFeatureHealthFromEnv,
 } from "./flagsmith.js";
 import { syncFlagsmithDescription } from "./report.js";
 import { createReadOnlyApiServer } from "./api.js";
@@ -117,28 +118,43 @@ async function cmdStart(
   const step1 = buildStepConfig(cfg.steps, 1);
 
   console.log(`[nightwatch] Initializing ${rolloutMode} rollout for feature '${featureName}'...`);
-  const { envApiKey, projectId } = getEnvConfig();
-  const rulesCfg = { ...getDefaultRulesConfig(), HOLD_MINUTES: cfg.holdMinutes };
-  const hypText = hypothesis || `Treatment ${featureName} increases ${cfg.successEvent} without increasing ${cfg.guardrailEvents.join("/")}`;
-
-  // Provision feature, keyed option, configured metrics, and experiment via Flagsmith CLI
-  const { featureId, mvOptionId, originalFlagDescription, experiment: exp } =
-    await provisionFlagsmithForRollout({
+  let featureId: number;
+  let mvOptionId: number;
+  let originalFlagDescription: string;
+  let exp: { id: number; status: string; startedAt: string | null };
+  let initialCleanup: any;
+  try {
+    const { envApiKey, projectId } = getEnvConfig();
+    const prov = await provisionFlagsmithForRollout({
       envApiKey,
       projectId,
       featureName,
-      hypothesis: hypText,
+      hypothesis: hypothesis || `Treatment ${featureName} increases ${cfg.successEvent} without increasing ${cfg.guardrailEvents.join("/")}`,
       cfg,
     });
-
-  const initialCleanup = await provisionInitialTargeting({
-    envApiKey,
-    projectId,
-    featureId,
-    mvOptionId,
-    featureName,
-    cfg,
-  });
+    featureId = prov.featureId;
+    mvOptionId = prov.mvOptionId;
+    originalFlagDescription = prov.originalFlagDescription;
+    exp = prov.experiment;
+    initialCleanup = await provisionInitialTargeting({
+      envApiKey,
+      projectId,
+      featureId,
+      mvOptionId,
+      featureName,
+      cfg,
+    });
+  } catch (err: any) {
+    await reportFeatureHealthFromEnv({
+      featureName,
+      status: "unhealthy",
+      reasonText: `Preflight blocked starting '${featureName}': ${err?.message || err}`,
+      title: "Nightwatch Preflight",
+    }).catch(() => false);
+    throw err;
+  }
+  const rulesCfg = { ...getDefaultRulesConfig(), HOLD_MINUTES: cfg.holdMinutes };
+  const hypText = hypothesis || `Treatment ${featureName} increases ${cfg.successEvent} without increasing ${cfg.guardrailEvents.join("/")}`;
 
   const nowIso = new Date().toISOString();
   const state: RolloutState = {
@@ -301,6 +317,12 @@ async function cmdKill(featureName?: string) {
   const nowKillIso = new Date(patchReturnedAt).toISOString();
   const timeline = [...(state.timeline || []), { timestamp: nowKillIso, actor: "cli", source: "cli" as const, action: "kill" }];
   updateState({ status: "killed", killAppliedAt: nowKillIso, pendingDecision: undefined, timeline });
+  await reportFeatureHealthFromEnv({
+    featureName: state.featureName,
+    status: "unhealthy",
+    reasonText: "Stopped manually via Nightwatch CLI",
+    issueUrl: state.issueUrl,
+  }).catch(() => false);
 
   const gh = createGithubClientFromEnv();
   if (gh && state.issueNumber) {

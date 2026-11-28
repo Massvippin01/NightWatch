@@ -12,7 +12,9 @@ import {
   getOrCreateMetric,
   getOrCreateFeature,
   getOrCreateMultivariateOption,
+  getOrCreateFeatureHealthProvider,
 } from "./flagsmith.js";
+import { maskWebhookUrl } from "./health.js";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 
@@ -73,10 +75,25 @@ export function mergeEnvContent(
   return outputLines.filter((l, idx) => !(idx === outputLines.length - 1 && l === "")).join("\n") + "\n";
 }
 
-function writeMergedEnvFile(filePath: string, updates: Record<string, string>): void {
+export function writeMergedEnvFile(filePath: string, updates: Record<string, string>): void {
   const existing = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
   const merged = mergeEnvContent(existing, updates);
   fs.writeFileSync(filePath, merged, "utf8");
+}
+
+export function persistEnvUpdatesToRepoRoot(updates: Record<string, string>, cwd = process.cwd()): void {
+  let rootDir = cwd;
+  while (!fs.existsSync(path.join(rootDir, "pnpm-workspace.yaml")) && path.dirname(rootDir) !== rootDir) {
+    rootDir = path.dirname(rootDir);
+  }
+  const rootEnvPath = path.join(rootDir, ".env");
+  const localEnvPath = path.resolve(cwd, ".env");
+  if (fs.existsSync(rootEnvPath)) {
+    writeMergedEnvFile(rootEnvPath, updates);
+  }
+  if (localEnvPath !== rootEnvPath && fs.existsSync(localEnvPath)) {
+    writeMergedEnvFile(localEnvPath, updates);
+  }
 }
 
 async function waitForFlagsmithReady(apiUrl: string, timeoutMs = 60_000): Promise<void> {
@@ -185,6 +202,9 @@ async function main() {
   );
   console.log(`  -> Multivariate option id: ${mvOptionId} (key='treatment')`);
 
+  const healthProvider = await getOrCreateFeatureHealthProvider(projectId, cliOpts);
+  console.log(`  -> Feature health provider (${healthProvider.name}): ${maskWebhookUrl(healthProvider.webhookUrl)}`);
+
   const envUpdates: Record<string, string> = {
     FLAGSMITH_API_URL: API_BASE,
     FLAGSMITH_CLIENT_KEY: env.apiKey,
@@ -197,6 +217,7 @@ async function main() {
     FLAGSMITH_MV_OPTION_ID: String(mvOptionId),
     FLAGSMITH_METRIC_ERROR_ID: String(errorMetricId),
     FLAGSMITH_METRIC_CHECKOUT_ID: String(checkoutMetricId),
+    FLAGSMITH_HEALTH_WEBHOOK_URL: healthProvider.webhookUrl,
     FLAGSMITH_ADMIN_EMAIL: ADMIN_EMAIL,
     FLAGSMITH_ADMIN_PASSWORD: ADMIN_PASSWORD,
     POSTGRES_HOST: process.env.POSTGRES_HOST || "localhost",

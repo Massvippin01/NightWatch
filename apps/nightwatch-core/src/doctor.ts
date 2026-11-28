@@ -7,8 +7,12 @@ import { getEventsDbPool, closeEventsDbPool } from "./events.js";
 import {
   flagsmithCliApi,
   getFlagsmithCliPath,
+  getOrCreateFeatureHealthProvider,
+  postFeatureHealthWebhook,
   resolveFeatureAndTreatmentOption,
 } from "./flagsmith.js";
+import { maskWebhookUrl } from "./health.js";
+import { persistEnvUpdatesToRepoRoot } from "./setup.js";
 import { parseGithubRepo } from "./github.js";
 
 export type DoctorStatus = "pass" | "warn" | "fail";
@@ -40,6 +44,18 @@ export interface DoctorDeps {
   checkRecentEvents?: () => Promise<number>;
   getGithubAuth?: (token: string) => Promise<string>;
   getRepoPushAccess?: (token: string, owner: string, repo: string) => Promise<{ push: boolean; detail: string }>;
+  ensureFeatureHealthProvider?: (
+    projectId: number,
+    apiUrl: string,
+    masterApiKey?: string
+  ) => Promise<{ name: string; webhookUrl: string }>;
+  reportPreflightHealth?: (params: {
+    webhookUrl: string;
+    featureName: string;
+    status: "healthy" | "unhealthy";
+    reasonText?: string;
+    apiUrl?: string;
+  }) => Promise<boolean>;
   closeDb?: () => Promise<void>;
   env?: NodeJS.ProcessEnv;
 }
@@ -97,6 +113,16 @@ function makeDefaultDeps(): Required<DoctorDeps> {
       const role = perms.admin ? "admin" : perms.maintain ? "maintain" : perms.push ? "write" : "read";
       return { push, detail: role };
     },
+    ensureFeatureHealthProvider: async (projectId, apiUrl, masterApiKey) => {
+      const info = await getOrCreateFeatureHealthProvider(projectId, {
+        apiUrl,
+        ...(masterApiKey ? { masterApiKey } : {}),
+      });
+      process.env.FLAGSMITH_HEALTH_WEBHOOK_URL = info.webhookUrl;
+      persistEnvUpdatesToRepoRoot({ FLAGSMITH_HEALTH_WEBHOOK_URL: info.webhookUrl });
+      return { name: info.name, webhookUrl: info.webhookUrl };
+    },
+    reportPreflightHealth: async (p) => postFeatureHealthWebhook(p),
     closeDb: () => closeEventsDbPool(),
     env: process.env,
   };
@@ -380,7 +406,55 @@ export async function runDoctorChecks(overrides: DoctorDeps = {}): Promise<Docto
     }
   }
 
+  // Check 10: Ensure Flagsmith "Webhook" feature-health provider exists & store URL
+  let resolvedWebhookUrl = (env.FLAGSMITH_HEALTH_WEBHOOK_URL || "").trim();
+  const masterKey = (env.FLAGSMITH_MASTER_API_KEY || "").trim();
+  if (!masterKey && !resolvedWebhookUrl && !overrides.ensureFeatureHealthProvider) {
+    checks.push({
+      id: "feature_health_provider",
+      label: "Feature-health webhook provider",
+      status: "fail",
+      detail: "FLAGSMITH_MASTER_API_KEY is missing; cannot ensure Webhook feature-health provider.",
+      fix: "Run 'pnpm run setup' or provide FLAGSMITH_MASTER_API_KEY in .env.",
+    });
+  } else {
+    try {
+      const prov = await deps.ensureFeatureHealthProvider(projectId, apiUrl, masterKey || undefined);
+      resolvedWebhookUrl = prov.webhookUrl;
+      checks.push({
+        id: "feature_health_provider",
+        label: "Feature-health webhook provider",
+        status: "pass",
+        detail: `${prov.name} (${maskWebhookUrl(prov.webhookUrl)})`,
+      });
+    } catch (err: any) {
+      checks.push({
+        id: "feature_health_provider",
+        label: "Feature-health webhook provider",
+        status: "fail",
+        detail: err?.message || "Failed provisioning Webhook feature-health provider",
+        fix: "Run 'pnpm run setup' to register Flagsmith Webhook feature-health provider and store FLAGSMITH_HEALTH_WEBHOOK_URL.",
+      });
+    }
+  }
+
   const ok = checks.every((c) => c.status !== "fail");
+  if (!ok && resolvedWebhookUrl && (!overrides.env || overrides.reportPreflightHealth)) {
+    const failedLabels = checks
+      .filter((c) => c.status === "fail")
+      .map((c) => `${c.label}: ${c.detail}`)
+      .slice(0, 2)
+      .join(" · ");
+    await deps
+      .reportPreflightHealth({
+        webhookUrl: resolvedWebhookUrl,
+        featureName: flagName,
+        status: "unhealthy",
+        reasonText: `Preflight blocked: ${failedLabels}`,
+        apiUrl,
+      })
+      .catch(() => false);
+  }
   return { ok, checks };
 }
 

@@ -122,6 +122,8 @@ export interface RolloutState {
     p95Ratio: number;
   };
   pauseReason?: string;
+  lastHealthStatus?: "healthy" | "unhealthy";
+  lastHealthReason?: string;
   lastBrakeCheck?: string;
   lastBrakeAction?: string;
   lastAcceleratorCheck?: string;

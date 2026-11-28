@@ -2,6 +2,11 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
+import {
+  buildFeatureHealthWebhookPayload,
+  FeatureHealthStatus,
+  resolveFeatureHealthWebhookUrl,
+} from "./health.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1041,4 +1046,127 @@ export async function cleanupNightwatchTargeting(
   }
 
   return { deletedIdentityOverrides, deletedOverrides, deletedSegments, errors };
+}
+
+export interface FeatureHealthProviderInfo {
+  name: string;
+  webhookUrl: string;
+  project: number;
+}
+
+/**
+ * Get or create the Flagsmith OSS "Webhook" Feature Health provider for a project via the Flagsmith CLI.
+ */
+export async function getOrCreateFeatureHealthProvider(
+  projectId: number,
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<FeatureHealthProviderInfo> {
+  const basePath = `/api/v1/projects/${projectId}/feature-health/providers/`;
+  const listRaw = flagsmithCliApi<unknown>(basePath, cliOpts);
+  const existing = unwrapResults<{
+    name?: string;
+    webhook_url?: string;
+    project?: number;
+  }>(listRaw).find((p) => (p.name || "").toLowerCase() === "webhook" && Boolean(p.webhook_url));
+
+  if (existing?.webhook_url) {
+    return {
+      name: existing.name || "Webhook",
+      webhookUrl: existing.webhook_url,
+      project: existing.project ?? projectId,
+    };
+  }
+
+  const created = flagsmithCliApi<{
+    name?: string;
+    webhook_url?: string;
+    project?: number;
+  }>(basePath, {
+    ...cliOpts,
+    method: "POST",
+    body: { name: "Webhook" },
+  });
+
+  if (!created?.webhook_url) {
+    throw new Error(`Flagsmith Webhook feature-health provider created without webhook_url for project ${projectId}.`);
+  }
+
+  return {
+    name: created.name || "Webhook",
+    webhookUrl: created.webhook_url,
+    project: created.project ?? projectId,
+  };
+}
+
+/**
+ * POST a feature health event ("healthy" | "unhealthy") to Flagsmith's Webhook provider URL.
+ * Feature health webhooks authenticate via Django-signed URL token rather than admin credentials.
+ */
+export async function postFeatureHealthWebhook(params: {
+  webhookUrl: string;
+  featureName: string;
+  status: FeatureHealthStatus;
+  reasonText?: string;
+  title?: string;
+  issueUrl?: string;
+  environment?: string;
+  apiUrl?: string;
+  timeoutMs?: number;
+}): Promise<boolean> {
+  const targetUrl = resolveFeatureHealthWebhookUrl(
+    params.webhookUrl,
+    params.apiUrl ?? process.env.FLAGSMITH_API_URL
+  );
+  if (!targetUrl) return false;
+
+  const payload = buildFeatureHealthWebhookPayload({
+    feature: params.featureName,
+    environment: params.environment,
+    status: params.status,
+    reasonText: params.reasonText,
+    title: params.title,
+    issueUrl: params.issueUrl,
+  });
+
+  const res = await fetch(targetUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(params.timeoutMs ?? 5000),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`Feature health webhook POST returned HTTP ${res.status}: ${body.slice(0, 160)}`);
+  }
+  return true;
+}
+
+/**
+ * Best-effort health webhook helper using FLAGSMITH_HEALTH_WEBHOOK_URL from env.
+ * Never throws so webhook connectivity never blocks safety kills or rollout recovery.
+ */
+export async function reportFeatureHealthFromEnv(params: {
+  featureName: string;
+  status: FeatureHealthStatus;
+  reasonText?: string;
+  title?: string;
+  issueUrl?: string;
+  environment?: string;
+}): Promise<boolean> {
+  const webhookUrl = (process.env.FLAGSMITH_HEALTH_WEBHOOK_URL || "").trim();
+  if (!webhookUrl) return false;
+  try {
+    return await postFeatureHealthWebhook({
+      webhookUrl,
+      featureName: params.featureName,
+      status: params.status,
+      reasonText: params.reasonText,
+      title: params.title,
+      issueUrl: params.issueUrl,
+      environment: params.environment,
+    });
+  } catch (err: any) {
+    console.warn(`[FLAGSMITH HEALTH] Non-blocking webhook error: ${err?.message || err}`);
+    return false;
+  }
 }

@@ -531,6 +531,23 @@ Verified live against self-hosted Flagsmith (`http://localhost:8000`) + `flagsmi
 
 ---
 
+## Phase 11A Health Evidence (Flagsmith OSS Feature-Health Webhook Integration)
+- **Webhook Provider Provisioning (`apps/nightwatch-core/src/flagsmith.ts`, `setup.ts`, `doctor.ts`, `wizard.ts`, `.env.example`, `docker-compose.yml`)**:
+  - Added `getOrCreateFeatureHealthProvider` using Flagsmith CLI (`GET`/`POST /api/v1/projects/<id>/feature-health/providers/` with `{"name": "Webhook"}`) across `setup`, `doctor` (10th pre-flight check), and the onboarding `wizard`, storing `FLAGSMITH_HEALTH_WEBHOOK_URL`.
+- **Payload Mapping & Plain Reason Formatting (`apps/nightwatch-core/src/health.ts`, `health.test.ts`)**:
+  - `buildFeatureHealthWebhookPayload` maps `{ feature, environment, status: "healthy"|"unhealthy", reason }` to Flagsmith OSS's `WebhookEvent` schema (`reason.text_blocks` + `reason.url_blocks`), with origin resolution (`resolveFeatureHealthWebhookUrl` for Docker `flagsmith:8000` vs host `localhost:8000`) and log masking (`maskWebhookUrl`).
+  - `formatBrakeHealthReason` generates crisp human-readable reasons (e.g. `iOS only: 31% errors vs 0.4% · route.ts:56`).
+- **Lifecycle Wiring & Description Preservation (`loop.ts`, `cli.ts`, `doctor.ts`, `state.ts`)**:
+  - Posts `"unhealthy"` on early check 1/2 brake breaches, full stops (`auto_kill`, human `/kill`, CLI `kill`), partial stops (`executePartialRollback` auto & human `👍`), guardrail/SRM/drop pauses, and preflight blocks (`doctor` failure / `start` preflight error).
+  - Posts `"healthy"` on brake recovery (`consecutiveKillBreaches === 0` clearing previous `"unhealthy"` state), `/resume`, and rollout ship (`finalizeRolloutRelease(..., "shipped")`), while preserving the `🌙 Guarded by Nightwatch` description lifecycle.
+- **Verification**:
+  - `pnpm build`, `pnpm test` (`81/81` in `@nightwatch/core` including `health.test.ts` & `doctor.test.ts`, `3/3` `@nightwatch/ai`, `2/2` `@nightwatch/stats`), and `pnpm nightwatch verify-safety` passed.
+  - Live Flagsmith verification: `pnpm run setup` registered `"Webhook"` provider (`FLAGSMITH_HEALTH_WEBHOOK_URL`); `pnpm nightwatch doctor` passed all 10 checks; Flagsmith API & UI confirmed `new_checkout` transitioned **Unhealthy** (`docs/flagsmith-health-unhealthy.png`, showing `Unhealthy` badge, `Incident Insights -> Nightwatch Brake: iOS only: 31% errors vs 0.4% · route.ts:56`, `Release Issue` link, and `🌙 Guarded by Nightwatch` description) → **Healthy** (`docs/flagsmith-health-healthy.png`, clearing the `Unhealthy` tag cleanly).
+
+**PHASE 11A HEALTH: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.
