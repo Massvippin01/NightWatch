@@ -1,3 +1,3 @@
-export * from "@nightwatch/shared";
-export * from "@nightwatch/stats";
-export * from "@nightwatch/flagsmith-client";
+export * from "@parachute-dev/shared";
+export * from "@parachute-dev/stats";
+export * from "@parachute-dev/flagsmith-client";

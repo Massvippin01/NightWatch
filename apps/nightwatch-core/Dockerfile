@@ -13,8 +13,8 @@ COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json ./
 COPY packages/ packages/
 COPY apps/nightwatch-core/ apps/nightwatch-core/
 
-RUN pnpm install --filter @nightwatch/core... --frozen-lockfile && \
-    pnpm --filter @nightwatch/core... run build
+RUN pnpm install --filter @parachute-dev/core... --frozen-lockfile && \
+    pnpm --filter @parachute-dev/core... run build
 
 ENV FLAGSMITH_CLI_PATH=/usr/local/bin/flagsmith
 ENV STATE_FILE_PATH=/data/state.json

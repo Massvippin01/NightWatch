@@ -1,5 +1,5 @@
 import { Octokit } from "@octokit/rest";
-import { ROLLOUT_STEPS } from "@nightwatch/shared";
+import { ROLLOUT_STEPS } from "@parachute-dev/shared";
 import { BrakeDecision, GateChecklist } from "./rules.js";
 import { BrakeEventData } from "./events.js";
 import { RolloutState } from "./state.js";
@@ -184,7 +184,7 @@ export function formatStatusComment(ctx: GithubStatusContext): string {
       : "";
 
   return [
-    `## 🌙 Nightwatch — \`${state.featureName}\``,
+    `## 🪂 Parachute — \`${state.featureName}\``,
     `**Step ${state.currentStep}/3** · ${pctUsersSeeingNew}% of users see the new version · status: ${statusLabel}${modeBadge}`,
     "",
     "| | Current version | New version |",
@@ -198,7 +198,7 @@ export function formatStatusComment(ctx: GithubStatusContext): string {
     `Accelerator: ${ctx.acceleratorSummary}`,
     `Users harmed: **${formatCount(usersHarmed)}** · Users protected so far: ${usersProtectedLine}`,
     "",
-    "<sub>🌙 Nightwatch · Self-driving releases for Flagsmith</sub>",
+    "<sub>🪂 Parachute · Every Flagsmith flag gets a parachute</sub>",
   ].join("\n");
 }
 
@@ -423,7 +423,7 @@ export class GithubRolloutClient {
   }
 
   async ensureNightwatchLabel(): Promise<void> {
-    await this.ensureLabel("nightwatch", "6366f1", "Nightwatch guarded rollout control plane");
+    await this.ensureLabel("nightwatch", "6366f1", "Parachute rollout control plane");
   }
 
   async createRolloutIssue(
@@ -434,7 +434,7 @@ export class GithubRolloutClient {
     const issue = await this.octokit.rest.issues.create({
       owner: this.owner,
       repo: this.repo,
-      title: `🌙 Nightwatch Rollout: ${featureName}`,
+      title: `🪂 Parachute Rollout: ${featureName}`,
       labels: ["nightwatch"],
       body: [
         `Guarded rollout initialized for feature flag \`${featureName}\`.`,
@@ -445,7 +445,7 @@ export class GithubRolloutClient {
         "",
         "_Safety rule: Agents can pull the brake, never the accelerator. Only repository collaborators with `admin`, `maintain`, or `write` access can `/approve`, `/resume`, `/ship`, or `/abandon` via this issue._",
         "",
-        "<sub>🌙 Nightwatch · Self-driving releases for Flagsmith</sub>",
+        "<sub>🪂 Parachute · Every Flagsmith flag gets a parachute</sub>",
       ].join("\n"),
     });
     return {
@@ -865,11 +865,11 @@ export class GithubRolloutClient {
         : "- None — all simple checks cleaned.";
 
     const body = [
-      `## 🧹 Nightwatch Post-Ship Cleanup Draft PR (\`${params.flagName}\`)`,
+      `## 🧹 Parachute Post-Ship Cleanup Draft PR (\`${params.flagName}\`)`,
       "",
       `\`${params.flagName}\` was shipped to 100% of users${params.issueUrl ? ` (${params.issueUrl})` : ""}.`,
       "This **draft PR** removes simple `if/else` and ternary checks for the old version while keeping the shipped new code.",
-      "**Nightwatch never merges PRs.** Review, run CI, and merge when ready — Nightwatch will archive the Flagsmith flag on its next poll.",
+      "**Parachute never merges PRs.** Review, run CI, and merge when ready — Parachute will archive the Flagsmith flag on its next poll.",
       "",
       "### Cleaned files",
       cleanedSection,
@@ -877,7 +877,7 @@ export class GithubRolloutClient {
       "### Files NOT cleaned automatically (review manually)",
       skippedSection,
       "",
-      "<sub>🌙 Nightwatch · Self-driving releases for Flagsmith</sub>",
+      "<sub>🪂 Parachute · Every Flagsmith flag gets a parachute</sub>",
     ].join("\n");
 
     const prRes = await this.octokit.rest.pulls.create({
@@ -950,16 +950,16 @@ export class GithubRolloutClient {
     });
 
     const body = [
-      `## 🩺 Nightwatch Proposed Minimal Fix (${params.label})`,
+      `## 🩺 Parachute Proposed Minimal Fix (${params.label})`,
       "",
       `- **Trigger:** \`${params.flagName}\`${params.issueUrl ? ` (${params.issueUrl})` : ""}`,
       `- **Evidence Location:** \`${params.errorLocation}\` (\`${params.filePath}\`)`,
       `- **Diagnosis:** ${params.explanation}`,
       `- **Checks Run:** ✅ \`${params.checkCommand}\` — ${params.checkOutput}`,
       "",
-      "**Safety Notice:** This is a **Draft PR** on an isolated branch. Nightwatch **never auto-merges** and **never pushes to `main`**.",
+      "**Safety Notice:** This is a **Draft PR** on an isolated branch. Parachute **never auto-merges** and **never pushes to `main`**.",
       "",
-      "<sub>🌙 Nightwatch · AI-assisted fix proposal</sub>",
+      "<sub>🪂 Parachute · AI-assisted fix proposal</sub>",
     ].join("\n");
 
     const prRes = await this.octokit.rest.pulls.create({

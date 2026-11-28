@@ -1,10 +1,10 @@
-# Contributing to Nightwatch
+# Contributing to Parachute
 
-Thank you for helping improve Nightwatch!
+Thank you for helping improve Parachute ("Every Flagsmith flag gets a parachute")!
 
 ## Core Safety Invariant
 
-Every pull request must preserve Nightwatch's asymmetric safety boundary:
+Every pull request must preserve Parachute's asymmetric safety boundary:
 
 > **Autonomous processes, coding agents, CLI commands, and CI workflows may start, inspect, pause, or pull the emergency brake on a rollout — they may never approve, advance traffic, or ship.**
 

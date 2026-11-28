@@ -12,7 +12,7 @@ export default function HomePage() {
             Tools built for zero-downtime builders
           </h1>
           <p style={{ color: "#cbd5e1", margin: 0, fontSize: "15px", lineHeight: 1.55 }}>
-            Add an item to your cart and step into Checkout to see live Flagsmith Control vs Treatment rendering guarded by Nightwatch.
+            Add an item to your cart and step into Checkout to see live Flagsmith Control vs Treatment rendering protected by Parachute.
           </p>
         </div>
 

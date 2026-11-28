@@ -34,7 +34,7 @@ const STEP_NAMES = [
   "Done",
 ];
 
-const GITHUB_ACTION_SNIPPET = `name: Nightwatch Auto-Start Rollout
+const GITHUB_ACTION_SNIPPET = `name: Parachute Auto-Start Rollout
 on:
   pull_request:
     types: [closed]
@@ -59,7 +59,7 @@ jobs:
             }
             for (const flag of flags) {
               await github.rest.issues.create({
-                owner, repo, title: \`[Nightwatch] Guarded Rollout: \${flag}\`,
+                owner, repo, title: \`[Parachute] Guarded Rollout: \${flag}\`,
                 body: \`<!-- nightwatch-flag:\${flag} -->\\nMerged PR #\${pr.number}\`,
                 labels: ["nightwatch-start", "nightwatch"],
               });
@@ -311,9 +311,9 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
             <div className="h-12 w-12 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center mx-auto">
               <ShieldCheck className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
             </div>
-            <h1 className="text-2xl font-bold text-zinc-950 dark:text-white">Nightwatch is configured</h1>
+            <h1 className="text-2xl font-bold text-zinc-950 dark:text-white">Parachute is configured</h1>
             <p className="text-sm sm:text-base text-zinc-600 dark:text-slate-400">
-              Setup is complete and locked. Credentials are stored safely in the Nightwatch data volume and are never shown again.
+              Setup is complete and locked. Credentials are stored safely in the Parachute data volume and are never shown again.
             </p>
             <div className="pt-2">
               <Link
@@ -362,7 +362,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 1. Connect Flagsmith
               </h1>
               <p className="text-sm sm:text-base text-zinc-600 dark:text-slate-400">
-                Enter the one-time setup code from your Nightwatch Core logs, then connect Flagsmith.
+                Enter the one-time setup code from your Parachute Core logs, then connect Flagsmith.
               </p>
             </div>
 
@@ -478,7 +478,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 2. Connect GitHub
               </h1>
               <p className="text-sm sm:text-base text-zinc-600 dark:text-slate-400">
-                Nightwatch uses a separate GitHub bot account so you — the human collaborator — remain the only one who can approve your own releases.
+                Parachute uses a separate GitHub bot account so you — the human collaborator — remain the only one who can approve your own releases.
               </p>
             </div>
 
@@ -680,7 +680,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 4. Choose how it runs
               </h1>
               <p className="text-sm sm:text-base text-zinc-600 dark:text-slate-400">
-                Pick how Nightwatch advances healthy steps after your approval.
+                Pick how Parachute advances healthy steps after your approval.
               </p>
             </div>
 
@@ -709,7 +709,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
               >
                 <div className="text-base font-semibold text-zinc-950 dark:text-white">Autopilot</div>
                 <p className="mt-1 text-sm text-zinc-600 dark:text-slate-300">
-                  Approve the plan once with 👍; Nightwatch advances healthy steps and stops automatically on errors.
+                  Approve the plan once with 👍; Parachute advances healthy steps and stops automatically on errors.
                 </p>
               </button>
             </div>
@@ -787,7 +787,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 You’re ready!
               </h1>
               <p className="text-sm sm:text-base text-zinc-600 dark:text-slate-400">
-                Your configuration is saved in Nightwatch’s data volume. Every new release starts at 0% until you approve it in GitHub.
+                Your configuration is saved in Parachute’s data volume. Every new release starts at 0% until you approve it in GitHub.
               </p>
             </div>
 

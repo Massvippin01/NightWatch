@@ -2,8 +2,8 @@ import React from "react";
 import "./shop.css";
 
 export const metadata = {
-  title: "Nightwatch Gear — Guarded Checkout Store",
-  description: "Hardware storefront protected by Nightwatch Guarded Rollouts & self-hosted Flagsmith.",
+  title: "Parachute Gear — Protected Checkout Store",
+  description: "Hardware storefront protected by Parachute & self-hosted Flagsmith.",
 };
 
 export default function RootLayout({
@@ -31,7 +31,7 @@ export default function RootLayout({
                 <rect x="3" y="7" width="18" height="13" rx="2" />
                 <path d="M8 7V5a4 4 0 0 1 8 0v2" />
               </svg>
-              <span>Nightwatch Gear</span>
+              <span>Parachute Gear</span>
               <span
                 style={{
                   fontSize: "11px",
@@ -59,7 +59,7 @@ export default function RootLayout({
         <main className="nw-main">{children}</main>
 
         <footer className="nw-footer">
-          Target App for Nightwatch Guarded Rollouts · Flag:{" "}
+          Target App for Parachute · Flag:{" "}
           <code style={{ backgroundColor: "#f1f5f9", padding: "2px 6px", borderRadius: "4px" }}>
             new_checkout
           </code>

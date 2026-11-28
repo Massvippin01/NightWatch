@@ -1,11 +1,12 @@
 {
-  "name": "nightwatch",
+  "name": "parachute",
   "version": "1.1.0",
   "private": true,
   "scripts": {
-    "setup": "pnpm --filter @nightwatch/core run setup",
+    "setup": "pnpm --filter @parachute-dev/core run setup",
+    "parachute": "node apps/nightwatch-core/dist/cli.js",
     "nightwatch": "node apps/nightwatch-core/dist/cli.js",
-    "sim": "pnpm --filter simulator run sim",
+    "sim": "pnpm --filter @parachute-dev/simulator run sim",
     "demo": "node --experimental-strip-types scripts/demo.ts",
     "e2e": "node --experimental-strip-types scripts/e2e.ts",
     "benchmark": "node --experimental-strip-types scripts/benchmark.ts",

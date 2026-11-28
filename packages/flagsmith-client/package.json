@@ -1,5 +1,5 @@
 {
-  "name": "@nightwatch/flagsmith-client",
+  "name": "@parachute-dev/flagsmith-client",
   "version": "1.0.0",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -8,7 +8,7 @@
     "build": "tsc"
   },
   "dependencies": {
-    "@nightwatch/shared": "workspace:*"
+    "@parachute-dev/shared": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.7.3"

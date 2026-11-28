@@ -159,7 +159,7 @@ export function formatPreflightSummaryComment(result: PreflightResultState): str
     lines.push(result.evidenceMarkdown);
   }
   lines.push("");
-  lines.push("<sub>🌙 Nightwatch Preflight · Synthetic identities (`nightwatch_synthetic=true`) deleted & excluded from stats</sub>");
+  lines.push("<sub>🪂 Parachute Preflight · Synthetic identities (`nightwatch_synthetic=true`) deleted & excluded from stats</sub>");
   return lines.join("\n");
 }
 

@@ -1,9 +1,10 @@
 {
-  "name": "@nightwatch/core",
+  "name": "@parachute-dev/core",
   "version": "1.0.0",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
+    "parachute": "./dist/cli.js",
     "nightwatch": "./dist/cli.js"
   },
   "type": "module",
@@ -14,10 +15,10 @@
     "dev": "node --experimental-strip-types src/index.ts"
   },
   "dependencies": {
-    "@nightwatch/ai": "workspace:*",
-    "@nightwatch/flagsmith-client": "workspace:*",
-    "@nightwatch/shared": "workspace:*",
-    "@nightwatch/stats": "workspace:*",
+    "@parachute-dev/ai": "workspace:*",
+    "@parachute-dev/flagsmith-client": "workspace:*",
+    "@parachute-dev/shared": "workspace:*",
+    "@parachute-dev/stats": "workspace:*",
     "@octokit/rest": "^22.0.1",
     "dotenv": "^16.4.7",
     "pg": "^8.13.1"

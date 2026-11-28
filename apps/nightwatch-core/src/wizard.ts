@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
 import type * as http from "node:http";
-import { EXPERIMENT_NAME, FEATURE_NAME } from "@nightwatch/shared";
+import { EXPERIMENT_NAME, FEATURE_NAME } from "@parachute-dev/shared";
 import { getStateFilePath, archiveAndStartNewRollout, RolloutState } from "./state.js";
 import { runDoctorChecks, DoctorCheckResult } from "./doctor.js";
 import { buildStepConfig, loadNightwatchConfig } from "./config.js";
@@ -18,7 +18,7 @@ import {
   getOrCreateFeatureHealthProvider,
   flagsmithCliApi,
 } from "./flagsmith.js";
-import { FlagsmithApiClient } from "@nightwatch/flagsmith-client";
+import { FlagsmithApiClient } from "@parachute-dev/flagsmith-client";
 import { provisionFlagsmithForRollout } from "./autostart.js";
 import { createGithubClientFromEnv, formatDecisionComment, formatStatusComment } from "./github.js";
 import { syncFlagsmithDescription } from "./report.js";

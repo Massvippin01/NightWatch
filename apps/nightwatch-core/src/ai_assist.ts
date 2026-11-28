@@ -11,7 +11,7 @@ import {
   draftIncidentSummaryText,
   draftMinimalEvidenceFix,
   draftPreflightFlows,
-} from "@nightwatch/ai";
+} from "@parachute-dev/ai";
 import { PreflightCohortSpec } from "./config.js";
 import {
   deleteIdentity,

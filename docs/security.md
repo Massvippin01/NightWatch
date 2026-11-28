@@ -34,4 +34,4 @@ Nightwatch is built around one asymmetric safety invariant: **autonomous process
 
 ## 7. No LLM in the Product (Deterministic Forensics)
 - Nightwatch makes **zero LLM or external inference API calls**.
-- Failure attribution (`🔎 Evidence` in `apps/nightwatch-core/src/evidence.ts`) and release reports (`apps/nightwatch-core/src/report.ts`) compute everything deterministically from Flagsmith's data, parameterized SQL event counts, trait cohort breakdown, stack-trace regex grouping, and local Bayesian statistics (`@nightwatch/stats`), verified by `pnpm nightwatch verify-safety`.
+- Failure attribution (`🔎 Evidence` in `apps/nightwatch-core/src/evidence.ts`) and release reports (`apps/nightwatch-core/src/report.ts`) compute everything deterministically from Flagsmith's data, parameterized SQL event counts, trait cohort breakdown, stack-trace regex grouping, and local Bayesian statistics (`@parachute-dev/stats`), verified by `pnpm nightwatch verify-safety`.

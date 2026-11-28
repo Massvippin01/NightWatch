@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as dotenv from "dotenv";
-import { FlagsmithApiClient } from "@nightwatch/flagsmith-client";
+import { FlagsmithApiClient } from "@parachute-dev/flagsmith-client";
 import { loadNightwatchConfig } from "./config.js";
 import {
   bootstrapMasterApiKey,

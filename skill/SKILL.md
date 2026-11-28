@@ -1,9 +1,9 @@
 ---
-name: nightwatch-guarded-rollout
-description: Ship features safely behind self-hosted Flagsmith experiments guarded by Nightwatch. Coding agents can create keyed multivariate flags, wire Flagsmith Node SDK tracking, and start/inspect/pause/kill rollouts, while humans with repository write access handle all approvals and shipping via GitHub.
+name: parachute-rollout
+description: Ship features safely with Parachute ("Every Flagsmith flag gets a parachute") behind self-hosted Flagsmith experiments. Coding agents can create keyed multivariate flags, wire Flagsmith Node SDK tracking, and start/inspect/pause/kill rollouts, while humans with repository write access handle all approvals and shipping via GitHub.
 ---
 
-# Nightwatch Guarded Rollout Skill
+# Parachute Guarded Rollout Skill
 
 Ship every new feature behind an experiment so bad releases brake automatically in ~30 seconds while only humans move traffic forward.
 

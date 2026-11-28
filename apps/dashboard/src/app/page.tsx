@@ -64,7 +64,7 @@ export default function ReleasesPage() {
 
         {offline && (
           <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/30">
-            Waiting for Nightwatch service...
+            Waiting for Parachute service...
           </span>
         )}
       </div>
@@ -102,7 +102,7 @@ export default function ReleasesPage() {
                 No guarded releases yet
               </h2>
               <p className="text-sm sm:text-base text-zinc-600 dark:text-slate-400">
-                Start your first guarded release so Nightwatch can roll changes out safely and stop bugs before users feel them.
+                Start your first guarded release so Parachute can roll changes out safely and stop bugs before users feel them.
               </p>
             </div>
             <div>

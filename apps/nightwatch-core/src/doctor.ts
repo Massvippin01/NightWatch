@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { Octokit } from "@octokit/rest";
-import { FlagsmithApiClient } from "@nightwatch/flagsmith-client";
+import { FlagsmithApiClient } from "@parachute-dev/flagsmith-client";
 import { loadNightwatchConfig, NightwatchConfig } from "./config.js";
 import { getEventsDbPool, closeEventsDbPool } from "./events.js";
 import {
@@ -14,7 +14,7 @@ import {
 import { maskWebhookUrl } from "./health.js";
 import { persistEnvUpdatesToRepoRoot } from "./setup.js";
 import { parseGithubRepo } from "./github.js";
-import { getAiStatusReport } from "@nightwatch/ai";
+import { getAiStatusReport } from "@parachute-dev/ai";
 
 export type DoctorStatus = "pass" | "warn" | "fail";
 
@@ -484,7 +484,7 @@ export async function runDoctorChecks(overrides: DoctorDeps = {}): Promise<Docto
 }
 
 export function formatDoctorReport(summary: DoctorSummary): string {
-  const lines = ["=== NIGHTWATCH DOCTOR ==="];
+  const lines = ["=== PARACHUTE DOCTOR ==="];
   for (const c of summary.checks) {
     const icon = c.status === "pass" ? "✅" : c.status === "warn" ? "⚠️" : "❌";
     lines.push(`${icon} ${c.label}: ${c.detail}`);

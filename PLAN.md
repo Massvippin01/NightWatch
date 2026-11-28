@@ -637,41 +637,15 @@ Verified live against self-hosted Flagsmith (`http://localhost:8000`) + `flagsmi
 
 ---
 
-## Phase 12D Benchmark (Live 70-Run Matrix, AI_ENABLED=false)
-- **Harness & Outputs**: Added [scripts/benchmark.ts](file:///C:/Users/massv/Desktop/NightWatch/scripts/benchmark.ts) (`pnpm benchmark`), [docs/benchmark.md](file:///C:/Users/massv/Desktop/NightWatch/docs/benchmark.md), and [docs/benchmark-chart.png](file:///C:/Users/massv/Desktop/NightWatch/docs/benchmark-chart.png), run live from clean state in autopilot mode with `HUMAN_TEST_TOKEN`, `AI_ENABLED=false`, `HOLD_MINUTES=0.35`, `BRAKE_INTERVAL_SECONDS=5`, `ACCELERATOR_INTERVAL_SECONDS=12`.
-- **Headline Summary**: **40/50 (80.0%)** bug catch rate across 5 fault classes (honestly recording misses on 2 `ios-only` runs and 8 `wrong-price` runs under fast 21s hold acceleration), **0/20 (0.0%)** false alarms on healthy rollouts, and **3/50 (6.0%)** partial-rollback share overall (**3/10 (30.0%)** on `ios-only`).
-  - `Guest crash`: Preflight ON caught **5/5** before Step 1 (`17.8s` median / `19.0s` worst, **0 median / 0 max harmed**) vs Preflight OFF **5/5** via live brake (`78.8s` median / `81.3s` worst, **8 median / 12 max harmed**).
-  - `Rare new error`: **5/5** ON (`14.9s` / `19.1s`, `4` harmed) & **5/5** OFF (`16.3s` / `18.2s`, `4` harmed).
-  - `iOS-only bug`: **3/5** ON (`21.7s` / `21.8s`, `13` / `24` harmed, `1/5` partial rollback) & **5/5** OFF (`21.7s` / `27.2s`, `13` / `19` harmed, `2/5` partial rollback).
-  - `Latency regression (slow)`: **5/5** ON (`26.0s` / `26.6s`, `0` harmed) & **5/5** OFF (`23.4s` / `26.9s`, `0` harmed).
-  - `Conversion drop (wrong-price)`: **1/5** ON (`21.2s`, `0` harmed) & **1/5** OFF (`20.0s`, `0` harmed).
-  - `Healthy (normal)`: **0/20** false alarms (`20/20` shipped cleanly).
+## Phase P0 Spec & Parachute Rebrand (Implemented & Verified)
+- **Single Source of Truth Specification ([docs/SPEC.md](file:///C:/Users/massv/Desktop/NightWatch/docs/SPEC.md))**:
+  - Locked exact Parachute specification: `release(flag, { current, next, validate?, compare?, sideEffects }, { identity, traits })`, honest bug-type table, 7 core mechanisms (differential failure, commit points, noise-cancelled shadow diff, refactor vs behaviour-change shadow, learned contract, fail-safe, asymmetric control), guarantees **G1–G6**, modes (`off`, `shadow`, `live`, `released`), existing capabilities kept, and Phase 12D 70-run benchmark baseline (`guest-crash: 0` harmed with preflight vs `8` median / `12` max without; `rare-new-error`: `5/5` live catch / `4` harmed, `0/5` generic preflight).
+- **npm Scope & Workspace Rename (`@parachute-dev/*`)**:
+  - Verified on npm registry: `parachute` is taken (`1.0.0-beta.2`); `@parachute-dev/sdk` is available (`404 Not Found`). Renamed workspace packages to `@parachute-dev/shared`, `@parachute-dev/stats`, `@parachute-dev/ai`, `@parachute-dev/flagsmith-client`, `@parachute-dev/core`, `@parachute-dev/dashboard`, `@parachute-dev/demo-shop`, `@parachute-dev/simulator`, root `"parachute"` (`pnpm parachute`), and Dockerfile filter (`@parachute-dev/core...`).
+- **Product Rebrand ("Parachute — Every Flagsmith flag gets a parachute")**:
+  - Updated logos ([docs/logo.svg](file:///C:/Users/massv/Desktop/NightWatch/docs/logo.svg), [site/logo.svg](file:///C:/Users/massv/Desktop/NightWatch/site/logo.svg), [icon.svg](file:///C:/Users/massv/Desktop/NightWatch/apps/dashboard/src/app/icon.svg), [NightwatchLogo.tsx](file:///C:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/NightwatchLogo.tsx)), Dashboard UI (`layout.tsx`, `page.tsx`, `setup/page.tsx`, `AudiencePlanCard.tsx`), Demo Shop (`apps/demo-shop`), GitHub issue/comment/PR headers (`github.ts`, `autostart.ts`, `loop.ts`), release reports & Flagsmith status description (`report.ts`), landing page ([site/index.html](file:///C:/Users/massv/Desktop/NightWatch/site/index.html)), [README.md](file:///C:/Users/massv/Desktop/NightWatch/README.md), [CONTRIBUTING.md](file:///C:/Users/massv/Desktop/NightWatch/CONTRIBUTING.md), [docs/security.md](file:///C:/Users/massv/Desktop/NightWatch/docs/security.md), and [skill/SKILL.md](file:///C:/Users/massv/Desktop/NightWatch/skill/SKILL.md). Keep full git history intact; `loop.ts` untouched except label rebrand strings.
 
-**PHASE 12D BENCHMARK: PASSED**
-
----
-
-## Phase 12D Live Benchmark Evidence (`scripts/benchmark.ts`, `docs/benchmark.md`, `docs/benchmark-chart.png`)
-- **Methodology**: Clean-state live Docker runs (`AI_ENABLED=false`, `ROLLOUT_MODE=autopilot`, `AUTOPILOT_SHIP=auto`, `HOLD_MINUTES=0.35`, `BRAKE_INTERVAL_SECONDS=5`, `ACCELERATOR_INTERVAL_SECONDS=12`) using `HUMAN_TEST_TOKEN` for plan approvals across **70 total runs**: 5 bug scenarios × 5 runs each × 2 (Preflight ON & Preflight OFF) + 20 healthy baseline runs.
-- **Results Table** (100% real measured numbers from [docs/benchmark.md](file:///C:/Users/massv/Desktop/NightWatch/docs/benchmark.md) & [docs/benchmark-chart.png](file:///C:/Users/massv/Desktop/NightWatch/docs/benchmark-chart.png)):
-
-| Scenario | Mode | Caught | Preflight / Live | Median Detect | Worst Detect | Median Harmed | Max Harmed | Partial Rollback |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Guest crash** | Preflight ON | `5/5` | `5 pre / 0 live` | `17.8s` | `19.0s` | **`0`** | **`0`** | `0/5` |
-| Guest crash | Preflight OFF | `5/5` | `0 pre / 5 live` | `78.8s` | `81.3s` | `8` | `12` | `0/5` |
-| **Rare new error** | Preflight ON | `5/5` | `0 pre / 5 live` | `14.9s` | `19.1s` | `4` | `4` | `0/5` |
-| Rare new error | Preflight OFF | `5/5` | `0 pre / 5 live` | `16.3s` | `18.2s` | `4` | `4` | `0/5` |
-| **iOS-only bug** | Preflight ON | `3/5` | `0 pre / 3 live` | `21.7s` | `21.8s` | `13` | `24` | `1/5` |
-| iOS-only bug | Preflight OFF | `5/5` | `0 pre / 5 live` | `21.7s` | `27.2s` | `13` | `19` | `2/5` |
-| **Latency regression (slow)** | Preflight ON | `5/5` | `0 pre / 5 live` | `26.0s` | `26.6s` | `0` | `0` | `0/5` |
-| Latency regression (slow) | Preflight OFF | `5/5` | `0 pre / 5 live` | `23.4s` | `26.9s` | `0` | `0` | `0/5` |
-| **Conversion drop (wrong-price)** | Preflight ON | `1/5` | `0 pre / 1 live` | `21.2s` | `21.2s` | `0` | `0` | `0/5` |
-| Conversion drop (wrong-price) | Preflight OFF | `1/5` | `0 pre / 1 live` | `20.0s` | `20.0s` | `0` | `0` | `0/5` |
-| **Healthy (normal)** | Preflight ON | `—` | `—` | `—` | `—` | `0` | `0` | False alarms: **`0/20`** |
-
-- **Honest Summary**: `40/50` (`80.0%`) total bug catch rate (`5/5` deterministic `guest-crash` caught pre-release with `0` real users harmed under Preflight ON; `0/20` healthy false alarms; `3/10` `ios-only` runs triggered partial rollback while shipping Web/Android, `5/10` full stopped, `2/10` missed at `0.35m` hold; `wrong-price` caught `2/10` with `0.35m` holds due to prior Step 1 healthy conversions diluting the Step 2 cumulative drop-off ratio).
-
-**PHASE 12D BENCHMARK: PASSED**
+**PHASE P0 SPEC: PASSED**
 
 ---
 

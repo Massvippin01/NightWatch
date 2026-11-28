@@ -65,19 +65,19 @@ describe("Flagsmith Guarded Description & Release Report", () => {
     const url = "https://github.com/Massvippin01/Test/issues/37";
     expect(
       formatFlagsmithGuardedDescription({ currentStep: 1, health: "healthy", issueUrl: url })
-    ).toBe(`🌙 Guarded by Nightwatch · step 1/3 · healthy · ${url}`);
+    ).toBe(`🪂 Protected by Parachute · step 1/3 · healthy · ${url}`);
 
     expect(
       formatFlagsmithGuardedDescription({ currentStep: 2, health: "paused", issueUrl: url })
-    ).toBe(`🌙 Guarded by Nightwatch · step 2/3 · paused · ${url}`);
+    ).toBe(`🪂 Protected by Parachute · step 2/3 · paused · ${url}`);
 
     expect(
       formatFlagsmithGuardedDescription({ currentStep: 2, health: "killed", issueUrl: url })
-    ).toBe(`🌙 Guarded by Nightwatch · step 2/3 · killed · ${url}`);
+    ).toBe(`🪂 Protected by Parachute · step 2/3 · killed · ${url}`);
 
     expect(
       formatFlagsmithGuardedDescription({ currentStep: 3, health: "shipped", issueUrl: url })
-    ).toBe(`🌙 Guarded by Nightwatch · step 3/3 · shipped · ${url}`);
+    ).toBe(`🪂 Protected by Parachute · step 3/3 · shipped · ${url}`);
   });
 
   it("renders shipped, killed (with Evidence + Flagsmith results), and abandoned reports and saves reports/<flag>-<YYYY-MM-DD-HHMM>-issue<N>.md", () => {
@@ -97,7 +97,7 @@ describe("Flagsmith Guarded Description & Release Report", () => {
       generatedAt: new Date("2026-11-27T10:03:05.000Z"),
     });
 
-    expect(shippedMd).toContain("Nightwatch Release Report — `new_checkout` (SHIPPED)");
+    expect(shippedMd).toContain("Parachute Release Report — `new_checkout` (SHIPPED)");
     expect(shippedMd).toContain("**approve_plan:step1** by `@Massvippin01`");
     expect(shippedMd).toContain("**auto_ship** by `@nightwatch-autopilot`");
     expect(shippedMd).toContain("140");
@@ -158,7 +158,7 @@ describe("Flagsmith Guarded Description & Release Report", () => {
       issueNumber: 37,
     });
     expect(path.basename(saved)).toBe("new_checkout-2026-11-27-1001-issue37.md");
-    expect(fs.readFileSync(saved, "utf8")).toContain("Nightwatch Release Report");
+    expect(fs.readFileSync(saved, "utf8")).toContain("Parachute Release Report");
 
     const savedSecond = saveReleaseReportFile("new_checkout", shippedMd, {
       reportsDir: tmpDir,
@@ -186,7 +186,7 @@ describe("Flagsmith Guarded Description & Release Report", () => {
     expect(await syncFlagsmithDescription(st, "healthy", setter)).toBe(true);
     expect(calls).toHaveLength(1);
     expect(calls[0].desc).toBe(
-      "🌙 Guarded by Nightwatch · step 1/3 · healthy · https://github.com/Massvippin01/Test/issues/37"
+      "🪂 Protected by Parachute · step 1/3 · healthy · https://github.com/Massvippin01/Test/issues/37"
     );
 
     // 2. Repeated sync with identical state is skipped (no redundant CLI call)

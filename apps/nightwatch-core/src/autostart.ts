@@ -1,4 +1,4 @@
-import { EXPERIMENT_NAME, FEATURE_NAME } from "@nightwatch/shared";
+import { EXPERIMENT_NAME, FEATURE_NAME } from "@parachute-dev/shared";
 import { buildStepConfig, loadNightwatchConfig, NightwatchConfig } from "./config.js";
 import {
   ensureFeatureReady,
@@ -365,10 +365,10 @@ export async function pollAndHandleAutoStartIssues(
         await githubClient.postComment(
           issue.issueNumber,
           [
-            `⏳ **Queued by Nightwatch** (position #${updatedQueue.length})`,
+            `⏳ **Queued by Parachute** (position #${updatedQueue.length})`,
             "",
             `Rollout for \`${featureName}\` is queued because \`${currentState.featureName}\` (#${currentState.issueNumber}, status: \`${currentState.status}\`) is currently active.`,
-            "Nightwatch will post the autopilot rollout plan here automatically as soon as the active rollout finishes.",
+            "Parachute will post the autopilot rollout plan here automatically as soon as the active rollout finishes.",
           ].join("\n")
         );
       }

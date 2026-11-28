@@ -150,7 +150,7 @@ describe("PR Auto-Start & Queueing (Phase 5B)", () => {
     expect(createdComments.some((c) => c.body.includes("👍 to approve"))).toBe(true);
     expect(addedLabels).toContainEqual({ issue_number: 61, labels: ["nightwatch"] });
     expect(removedLabels).toContainEqual({ issue_number: 61, name: "nightwatch-start" });
-    expect(prov.descriptions[0]).toContain("🌙 Guarded by Nightwatch · step 0/3 · healthy");
+    expect(prov.descriptions[0]).toContain("🪂 Protected by Parachute · step 0/3 · healthy");
   });
 
   it("queues a second nightwatch-start issue when a rollout is active and starts it on drain", async () => {
@@ -188,7 +188,7 @@ describe("PR Auto-Start & Queueing (Phase 5B)", () => {
     expect(duringActive?.featureName).toBe("existing_flag");
     expect(duringActive?.queuedStarts).toHaveLength(1);
     expect(duringActive?.queuedStarts?.[0].featureName).toBe("checkout_v2");
-    expect(createdComments.some((c) => c.issue_number === 62 && c.body.includes("Queued by Nightwatch"))).toBe(true);
+    expect(createdComments.some((c) => c.issue_number === 62 && c.body.includes("Queued by Parachute"))).toBe(true);
     expect(addedLabels).toContainEqual({ issue_number: 62, labels: ["nightwatch", "nightwatch-queued"] });
     expect(removedLabels).toContainEqual({ issue_number: 62, name: "nightwatch-start" });
 

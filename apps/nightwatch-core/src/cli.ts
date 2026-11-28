@@ -7,7 +7,7 @@ import {
   METRIC_NAMES,
   FEATURE_NAME,
   EXPERIMENT_NAME,
-} from "@nightwatch/shared";
+} from "@parachute-dev/shared";
 import {
   loadState,
   updateState,
@@ -18,7 +18,7 @@ import {
   FlagsmithApiClient,
   findTreatmentProbeIdentities,
   probeTreatmentStopped,
-} from "@nightwatch/flagsmith-client";
+} from "@parachute-dev/flagsmith-client";
 import { getEventsDbPool, closeEventsDbPool } from "./events.js";
 import {
   pauseExperiment,
@@ -55,7 +55,7 @@ import {
 import { applyWizardConfigToEnv } from "./wizard.js";
 import { buildAudiencePlanDecisionFields, provisionInitialTargeting } from "./targeting.js";
 import { assessAndApplyPrRisk, assessMemoryRiskForPlan, formatRiskSummaryLine } from "./policy.js";
-import { draftFlowStepsText } from "@nightwatch/ai";
+import { draftFlowStepsText } from "@parachute-dev/ai";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 applyWizardConfigToEnv();
@@ -165,7 +165,7 @@ async function cmdStart(
       featureName,
       status: "unhealthy",
       reasonText: `Preflight blocked starting '${featureName}': ${err?.message || err}`,
-      title: "Nightwatch Preflight",
+      title: "Parachute Preflight",
     }).catch(() => false);
     throw err;
   }
@@ -341,7 +341,7 @@ async function cmdKill(featureName?: string) {
   await reportFeatureHealthFromEnv({
     featureName: state.featureName,
     status: "unhealthy",
-    reasonText: "Stopped manually via Nightwatch CLI",
+    reasonText: "Stopped manually via Parachute CLI",
     issueUrl: state.issueUrl,
   }).catch(() => false);
 
@@ -349,10 +349,10 @@ async function cmdKill(featureName?: string) {
   if (gh && state.issueNumber) {
     await gh.postComment(
       state.issueNumber,
-      `🛑 Killed via Nightwatch CLI. Treatment set to 0% (control gets 100%). Reply \`/abandon\` to complete on control.`
+      `🛑 Stopped manually via Parachute CLI. Treatment set to 0% (control gets 100%). Reply \`/abandon\` to complete on control.`
     );
   }
-  console.log(`[nightwatch] Killed rollout '${state.featureName}': treatment weight set to 0% via Flagsmith CLI.`);
+  console.log(`[parachute] Killed rollout '${state.featureName}': treatment weight set to 0% via Flagsmith CLI.`);
 
   if (shopBase && preKillIds.length > 0) {
     const probe = await probeTreatmentStopped(`${shopBase}/checkout`, {
@@ -393,7 +393,7 @@ async function cmdDoctor(jsonFlag = false): Promise<boolean> {
 }
 
 async function cmdInit() {
-  console.log("=== NIGHTWATCH PRE-FLIGHT INIT ===");
+  console.log("=== PARACHUTE PRE-FLIGHT INIT ===");
   const cfg = loadNightwatchConfig();
   const apiUrl = process.env.FLAGSMITH_API_URL || "http://localhost:8000/api/v1/";
   const urlObj = new URL(apiUrl);
@@ -488,7 +488,7 @@ async function cmdVerifySafety(jsonFlag: boolean) {
   if (jsonFlag) {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    console.log("Nightwatch Safety Boundary Verification:");
+    console.log("Parachute Safety Boundary Verification:");
     console.log(`  ${humanOnlyOk ? "✅" : "❌"} Human-only CLI guard rejects non-human promotion commands`);
     console.log(`  ${readOnlyApiOk ? "✅" : "❌"} Dashboard HTTP API returns 405 for ${rejectedMethods.join(", ")}`);
     console.log(`  ${noLlmOk ? "✅" : "❌"} No LLM in product (pure deterministic statistics & forensics)`);
@@ -680,7 +680,7 @@ async function main() {
     case undefined:
     case "--help":
     case "-h":
-      console.log(`Nightwatch Guarded Rollouts CLI
+      console.log(`Parachute CLI — Every Flagsmith flag gets a parachute
 Commands:
   init                                  Create metrics, print SDK snippet, and run doctor
   doctor [--json]                       Run 9-point pre-flight check (exit 1 on any ❌)

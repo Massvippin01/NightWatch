@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Nightwatch — Self-driving releases for Flagsmith</title>
-  <meta name="description" content="Merge your PR. Nightwatch rolls it out step by step and pulls it back the moment it breaks. You approve once." />
+  <title>Parachute — Every Flagsmith flag gets a parachute</title>
+  <meta name="description" content="Every Flagsmith flag gets a parachute. Wrap risky code once; Parachute protects users on failure and uses Flagsmith for asymmetric control." />
   <link rel="icon" type="image/svg+xml" href="./logo.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -199,10 +199,10 @@
   <header>
     <div class="container nav">
       <a href="#top" class="brand">
-        <img src="./logo.svg" alt="Nightwatch moon and shield logo" />
+        <img src="./logo.svg" alt="Parachute logo" />
         <div>
-          <span class="brand-title">Nightwatch</span>
-          <span class="brand-tag">Self-driving releases for Flagsmith</span>
+          <span class="brand-title">Parachute</span>
+          <span class="brand-tag">Every Flagsmith flag gets a parachute</span>
         </div>
       </a>
       <nav class="nav-actions">
@@ -217,10 +217,10 @@
 
   <main id="top" class="container">
     <section class="hero">
-      <div class="pill">Self-driving releases for Flagsmith</div>
-      <h1>Merge your PR. Nightwatch rolls it out step by step and pulls it back the moment it breaks. You approve once.</h1>
+      <div class="pill">Every Flagsmith flag gets a parachute</div>
+      <h1>Wrap risky code once. Parachute shields users on failure and rolls Flagsmith releases safely.</h1>
       <p class="hero-sub">
-        Deterministic read-only SQL checks watch live user errors every 30 seconds while Flagsmith holds forward promotions until your release proves healthy.
+        Deterministic in-request fallbacks, shadow diffs, and read-only SQL checks protect users on the first occurrence while Flagsmith holds forward promotions until healthy.
       </p>
       <div class="hero-ctas">
         <a class="btn btn-primary btn-lg" href="https://github.com/Massvippin01/NightWatch#quick-start">Get started in 5 minutes</a>
@@ -266,7 +266,7 @@
         <div class="card step-card">
           <div class="step-num">2</div>
           <h3>Approve once with 👍</h3>
-          <p>A human collaborator gives one 👍 on the rollout plan. Nightwatch drives progressive steps (5% → 25% → 50%) gated by hold timers and Flagsmith results.</p>
+          <p>A human collaborator gives one 👍 on the rollout plan. Parachute drives progressive steps (5% → 25% → 50%) gated by hold timers and Flagsmith results.</p>
         </div>
         <div class="card step-card">
           <div class="step-num">3</div>
@@ -280,7 +280,7 @@
       <div class="card promise-box">
         <p class="promise-quote">"Agents can pull the brake, never the accelerator."</p>
         <p style="color: var(--text-muted); margin: 0 0 22px;">
-          Nightwatch enforces a strict asymmetric safety boundary across CLI, GitHub Actions, HTTP API, and live rollouts.
+          Parachute enforces a strict asymmetric safety boundary across CLI, GitHub Actions, HTTP API, and live rollouts.
         </p>
         <div class="grid-3">
           <div class="actor-box">
@@ -292,7 +292,7 @@
             <p>Only repository collaborators with write, maintain, or admin access can approve a plan or ship step via GitHub reactions or commands.</p>
           </div>
           <div class="actor-box">
-            <h4>Nightwatch Core</h4>
+            <h4>Parachute Core</h4>
             <p>Executes live Flagsmith changes strictly via the official Flagsmith CLI, keeps telemetry APIs 405 read-only, and uses zero LLMs in runtime forensics.</p>
           </div>
         </div>
@@ -359,7 +359,7 @@
     <section id="sdks">
       <div class="section-head">
         <h2>Works with any Flagsmith SDK</h2>
-        <p>Keep using Flagsmith in your application — Nightwatch reads Flagsmith's event stream and manages rollouts externally.</p>
+        <p>Keep using Flagsmith in your application — Parachute reads Flagsmith's event stream and manages rollouts externally.</p>
       </div>
       <div class="card" style="padding: 20px;">
         <div class="tabs" role="tablist">
@@ -384,8 +384,8 @@
 
   <footer class="container">
     <div style="display: flex; align-items: center; gap: 10px;">
-      <img src="./logo.svg" alt="Nightwatch logo" width="22" height="22" />
-      <span><strong>Nightwatch</strong> — Self-driving releases for Flagsmith · MIT License</span>
+      <img src="./logo.svg" alt="Parachute logo" width="22" height="22" />
+      <span><strong>Parachute</strong> — Every Flagsmith flag gets a parachute · MIT License</span>
     </div>
     <div style="display: flex; gap: 16px;">
       <a href="https://github.com/Massvippin01/NightWatch">GitHub</a>
@@ -411,7 +411,7 @@
       var snippets = {
         node: 'const fs = new Flagsmith({\n  environmentKey: process.env.FLAGSMITH_SERVER_KEY,\n  apiUrl: "http://localhost:8000/api/v1/",\n  eventProcessorConfig: { eventsApiUrl: "http://localhost:8000/api" }\n});\nconst flag = await fs.getExperimentFlag("new_checkout", userId);\nawait fs.trackEvent("checkout", { identifier: userId }); // or "error" on failure',
         python: 'fs = Flagsmith(\n  environment_key=os.environ["FLAGSMITH_SERVER_KEY"],\n  api_url="http://localhost:8000/api/v1/",\n  events_api_url="http://localhost:8000/api",\n)\nvariant = fs.get_experiment_flag("new_checkout", user_id).value or "control"\nfs.track_event("checkout", identifier=user_id)  # or "error" on failure',
-        rest: '# Evaluate feature & track events from any language using Flagsmith SDKs or REST:\nPOST /api/v1/events/\n{ "event": "checkout", "feature_name": "new_checkout", "identifier": "user-123" }\n# Or emit "error" on failure — Nightwatch automatically monitors error vs control rate.'
+        rest: '# Evaluate feature & track events from any language using Flagsmith SDKs or REST:\nPOST /api/v1/events/\n{ "event": "checkout", "feature_name": "new_checkout", "identifier": "user-123" }\n# Or emit "error" on failure — Parachute automatically monitors error vs control rate.'
       };
       var pre = document.getElementById("sdk-code");
       pre.textContent = snippets.node;

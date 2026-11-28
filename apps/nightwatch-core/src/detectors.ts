@@ -1,4 +1,4 @@
-import { compare_to_control, VariantStats } from "@nightwatch/stats";
+import { compare_to_control, VariantStats } from "@parachute-dev/stats";
 
 export interface ErrorFingerprintStat {
   fingerprint: string;

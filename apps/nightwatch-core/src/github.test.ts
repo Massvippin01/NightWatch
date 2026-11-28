@@ -114,7 +114,7 @@ describe("GitHub Bot Formatting & Parsing (Section 6.6 & 6.7)", () => {
       errorHistoryTreatment: [0.3, 0.4, 0.5, 0.5],
     });
 
-    expect(body).toContain("## 🌙 Nightwatch — `new_checkout`");
+    expect(body).toContain("## 🪂 Parachute — `new_checkout`");
     expect(body).toContain("**Step 2/3** · 25% of users see the new version · status: HOLDING (healthy)");
     expect(body).toContain("| users | 1,204 | 1,187 |");
     expect(body).toContain("errors  current ");

@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { FEATURE_NAME, METRIC_NAMES } from "@nightwatch/shared";
+import { FEATURE_NAME, METRIC_NAMES } from "@parachute-dev/shared";
 import { DetectorThresholds, getDefaultDetectorThresholds } from "./detectors.js";
 import {
   BlockedWindowRule,

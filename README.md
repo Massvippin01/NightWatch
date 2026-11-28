@@ -1,15 +1,16 @@
 <p align="center">
-  <img src="docs/logo.svg" alt="Nightwatch logo" width="68" />
+  <img src="docs/logo.svg" alt="Parachute logo" width="68" />
 </p>
 
-<h1 align="center">Nightwatch</h1>
+<h1 align="center">Parachute</h1>
 
-<p align="center"><strong>Self-driving releases for Flagsmith</strong></p>
+<p align="center"><strong>Every Flagsmith flag gets a parachute</strong></p>
 
-<p align="center">Merge your PR. Nightwatch rolls it out step by step and pulls it back the moment it breaks. You approve once.</p>
+<p align="center">Wrap risky code once with <code>@parachute-dev/sdk</code>. Parachute protects users in-request on failures, compares refactors in shadow mode, and uses Flagsmith for asymmetric rollout control.</p>
 
 <p align="center">
-  <a href="https://massvippin01.github.io/NightWatch/"><strong>Live Landing Page</strong></a> ·
+  <a href="docs/SPEC.md"><strong>Specification (docs/SPEC.md)</strong></a> ·
+  <a href="https://massvippin01.github.io/NightWatch/">Live Landing Page</a> ·
   <a href="#quick-start">Quick Start (1 file)</a> ·
   <a href="https://github.com/Massvippin01/NightWatch/releases">Releases (v1.1.0)</a>
 </p>
@@ -28,11 +29,11 @@
 
 ## Judges: 3-Minute Tour
 
-Nightwatch turns every Flagsmith feature rollout into an asymmetric guarded state machine controlled from GitHub: it detects regressions in seconds via direct read-only SQL, stops broken variants automatically, and explains why with zero AI calls. Coding agents and CI can start rollouts and pull the emergency brake, while only human collaborators approve rollout plans.
+Parachute ("Every Flagsmith flag gets a parachute") turns every Flagsmith feature rollout into an asymmetric guarded state machine and runtime safety harness: it runs `release(flag, { current, next, ... })` in-request, detects statistical regressions via read-only Postgres telemetry, stops broken variants automatically, and explains why deterministically. Coding agents and CI can start rollouts and lower risk (`pause` / `kill` / `shadow`), while only human collaborators raise risk. See [docs/SPEC.md](docs/SPEC.md) for the single-source specification and Guarantees G1–G6.
 
 | Actor | Start / Status | Brake (`pause` / `kill`) | Approve Plan / Step / Ship |
 |---|---|---|---|
-| **AI agent / `nightwatch` CLI** | Yes | Yes | **No — rejected (`exit 1`)** |
+| **AI agent / `parachute` CLI** | Yes | Yes | **No — rejected (`exit 1`)** |
 | **GitHub Action (on PR merge)** | Yes (`nightwatch-start` issue only) | No | **No — never** |
 | **Repo collaborator (`admin` / `maintain` / `write`)** | Yes | Yes (`👎` / `/pause` / `/kill`) | **Yes (`👍` on GitHub issue)** |
 
@@ -41,9 +42,9 @@ Run the full E2E suite from a clone in 4 steps:
 ```bash
 cp .env.example .env && docker compose up -d postgres flagsmith flagsmith-task-processor
 pnpm install && pnpm build && pnpm run setup && docker compose up -d
-pnpm sim -- --users 25 --rate 2 && pnpm nightwatch init   # sends events, sets up metrics & runs 9-point doctor
-pnpm e2e                                                   # runs guarded, autopilot, bug, outage & Python scenarios
-# Open http://localhost:3001 (Nightwatch Dashboard) and http://localhost:8000 (Flagsmith UI)
+pnpm sim -- --users 25 --rate 2 && pnpm parachute init   # sends events, sets up metrics & runs 9-point doctor
+pnpm e2e                                                  # runs guarded, autopilot, bug, outage & Python scenarios
+# Open http://localhost:3001 (Parachute Dashboard) and http://localhost:8000 (Flagsmith UI)
 ```
 
 > **3-minute demo video:** [Watch the 3-minute walkthrough (video link placeholder)](#judges-3-minute-tour)
@@ -61,18 +62,18 @@ pnpm e2e                                                   # runs guarded, autop
 
 ## The Flow
 
-1. **PR merged** → GitHub Action detects `getExperimentFlag("<flag>")` (or `get_experiment_flag("<flag>")` / label `nightwatch:<flag>`) and opens a `nightwatch-start` issue (no public webhook URL needed).
-2. **Issue picked up** → Nightwatch Core resolves or creates the Flagsmith flag, sets `🌙 Guarded by Nightwatch · step 0/3 · healthy`, and posts the Autopilot plan.
+1. **PR merged** → GitHub Action detects Flagsmith/Parachute flags (`getExperimentFlag` / `release`) and opens a `nightwatch-start` issue (no public webhook URL needed).
+2. **Issue picked up** → Parachute Core resolves or creates the Flagsmith flag, sets `🪂 Protected by Parachute · step 0/3 · healthy`, and posts the Autopilot plan.
 3. **One `👍` from a human collaborator** → Rollout begins on autopilot (`5% → 25% → 50%` seeing the new version; `10% → 50% → 100%` rollout).
-4. **Fast brake vs careful accelerator** → By default every `30s`, Nightwatch checks raw Flagsmith Postgres events for regressions or platform outages; every `5m` (configurable hold & accelerator interval), Flagsmith official results gate forward promotion.
-5. **Auto-stop or ship** → If errors in the new version breach 5 safety checks on 2 consecutive runs, Nightwatch stops the new version back to `0%` (`18.2s–18.5s` detect and `0.85s–1.71s` live user cutoff verified at `15s` brake interval / `0.5m` hold time), probes `/checkout` every `100ms`, and posts a deterministic **`🔎 Evidence`** card. Otherwise it ships cleanly to `100%` of users.
-6. **Release report closes the issue** → Nightwatch posts the closing report on GitHub, archives `reports/<flag>-<YYYY-MM-DD-HHMM>-issue<N>.md`, restores the original Flagsmith flag description, and closes the issue.
+4. **Fast brake vs careful accelerator** → By default every `30s`, Parachute checks raw Flagsmith Postgres events for regressions or platform outages; every `5m` (configurable hold & accelerator interval), Flagsmith official results gate forward promotion.
+5. **Auto-stop or ship** → If errors in the new version breach 5 safety checks on 2 consecutive runs, Parachute stops the new version back to `0%` (`18.2s–18.5s` detect and `0.85s–1.71s` live user cutoff verified at `15s` brake interval / `0.5m` hold time), probes `/checkout` every `100ms`, and posts a deterministic **`🔎 Evidence`** card. Otherwise it ships cleanly to `100%` of users.
+6. **Release report closes the issue** → Parachute posts the closing report on GitHub, archives `reports/<flag>-<YYYY-MM-DD-HHMM>-issue<N>.md`, restores the original Flagsmith flag description, and closes the issue.
 
 ---
 
 ## Quick Start
 
-Install Nightwatch in an empty folder with **one file** (`docker-compose.quickstart.yml`) — zero repo clone and zero `.env` editing:
+Install Parachute in an empty folder with **one file** (`docker-compose.quickstart.yml`) — zero repo clone and zero `.env` editing:
 
 ```bash
 mkdir nightwatch && cd nightwatch
@@ -223,10 +224,10 @@ Measured live against self-hosted Flagsmith Docker containers (from [PLAN.md](PL
 
 ## Honest Limits
 
-- **Requires a separate GitHub bot account / token:** Because Nightwatch ignores `GITHUB_TOKEN`'s own login to prevent self-approval, the repository collaborator pressing `👍` / `/approve` must use a different GitHub user than `GITHUB_TOKEN`.
+- **Requires a separate GitHub bot account / token:** Because Parachute ignores `GITHUB_TOKEN`'s own login to prevent self-approval, the repository collaborator pressing `👍` / `/approve` must use a different GitHub user than `GITHUB_TOKEN`.
 - **Requires sufficient statistical sample size:** The 5-gate brake intentionally waits for `>= 50` exposed identities per variant and `>= 5` treatment errors across 2 consecutive checks to avoid false kills on tiny samples.
-- **One active rollout at a time:** Nightwatch manages one active experiment per runner (`state.json`); additional `nightwatch-start` issues queue automatically under `nightwatch-queued` and begin as soon as the active rollout ends.
-- **Demo traffic & bug generators:** `apps/demo-shop`, `examples/python-app`, and `pnpm sim` simulate realistic checkout traffic and injected guest bugs for local testing and E2E verification.
+- **One active rollout at a time:** Parachute manages one active experiment per runner (`state.json`); additional `nightwatch-start` issues queue automatically under `nightwatch-queued` and begin as soon as the active rollout ends.
+- **Honest bug boundaries:** See [docs/SPEC.md](docs/SPEC.md#1-what-parachute-catches-honest-bug-table) for exact fault boundaries (including what requires `validate()`, side-effect commit points, or cannot be caught without invariants).
 
 ---
 

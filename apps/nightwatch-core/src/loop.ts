@@ -1,4 +1,4 @@
-import { FlagsmithApiClient, findTreatmentProbeIdentities, probeTreatmentStopped } from "@nightwatch/flagsmith-client";
+import { FlagsmithApiClient, findTreatmentProbeIdentities, probeTreatmentStopped } from "@parachute-dev/flagsmith-client";
 import { loadState, updateState, saveState, RolloutState, CorruptStateError, TimelineEntry, PendingPartialTarget, PartialRollbackRecord } from "./state.js";
 import { buildStepConfig, loadNightwatchConfig } from "./config.js";
 import { getBrakeEventsData, getKillErrorRows, BrakeEventData } from "./events.js";
@@ -534,7 +534,7 @@ export async function finalizeRolloutRelease(
               ...(plan.skippedFiles.length > 0
                 ? [`- Needs manual cleanup: ${plan.skippedFiles.map((s) => `\`${s.path}\` (${s.reason})`).join(", ")}`]
                 : []),
-              "- **Never auto-merged.** Merge when ready and Nightwatch will archive the flag in Flagsmith on the next poll.",
+              "- **Never auto-merged.** Merge when ready and Parachute will archive the flag in Flagsmith on the next poll.",
             ].join("\n")
           );
         }
@@ -820,7 +820,7 @@ export async function applyGithubActionsCycle(
             });
             await githubClient.postComment(
               state.issueNumber!,
-              `🤖✅ Autopilot plan approved by @${action.username}. Starting **Step 1/3 (${step1.expectedTreatmentShare}% treatment)** · ship policy: \`${state.shipMode ?? "ask"}\`. Nightwatch will auto-advance on passing rules and auto-kill on brake breaches.`
+              `🤖✅ Autopilot plan approved by @${action.username}. Starting **Step 1/3 (${step1.expectedTreatmentShare}% treatment)** · ship policy: \`${state.shipMode ?? "ask"}\`. Parachute will auto-advance on passing rules and auto-kill on brake breaches.`
             );
           }
           if (handlers.setFeatureDescription) {
@@ -1553,7 +1553,7 @@ export async function executeBrakeCycle(
             `🛑 **Autopilot Auto-Stopped** (new version set to **0%**, current version gets 100%)`,
             `Evidence: New version errors ${(trtErrRate * 100).toFixed(1)}% (${data.treatment.errors}/${data.treatment.exposed}) vs Current version ${(ctrlErrRate * 100).toFixed(1)}% (${data.control.errors}/${data.control.exposed}) · ${confPct}% sure · 2/2 consecutive safety checks · Users protected: ${impact.usersProtected.toLocaleString("en-US")} (${impact.protectedPercentage.toFixed(1)}%).`,
           ].join("\n")
-          : `🛑 Auto-stopped by Nightwatch safety check (AUTO_KILL=true): new version set to 0%. Reply \`/abandon\` to complete on current version.`;
+          : `🛑 Auto-stopped by Parachute safety check (AUTO_KILL=true): new version set to 0%. Reply \`/abandon\` to complete on current version.`;
         await githubClient.postComment(latestState.issueNumber, msg);
       }
       await triggerPostKillEvidence(latestState, githubClient, data);
@@ -2238,7 +2238,7 @@ export async function runWatchLoop(options: WatchLoopOptions = {}): Promise<void
   let githubClient =
     options.githubClient !== undefined ? options.githubClient : createGithubClientFromEnv();
 
-  console.log(`=== NIGHTWATCH GUARD LOOP STARTED ===`);
+  console.log(`=== PARACHUTE GUARD LOOP STARTED ===`);
   console.log(
     `Brake interval: ${brakeIntervalMs / 1000}s | GitHub poll: ${githubPollIntervalMs / 1000}s | Accelerator interval: ${accelIntervalMs / 1000}s`
   );

@@ -4,7 +4,7 @@ import {
   lgamma,
   VariantStats,
   Inference,
-} from "@nightwatch/stats";
+} from "@parachute-dev/stats";
 import {
   ErrorFingerprintStat,
   SegmentVariantStats,

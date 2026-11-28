@@ -159,7 +159,7 @@ export function AudiencePlanCard({ rollout }: { rollout: PlainRolloutDetail }) {
                     Stopped for {pr.humanLabel} only ({pr.trait} = {pr.value})
                   </div>
                   <div className="text-xs text-amber-800 dark:text-amber-200 mt-0.5">
-                    {pr.auto ? "Stopped automatically by Nightwatch" : `Stopped by @${pr.actor}`} · Healthy users kept rolling out.
+                    {pr.auto ? "Stopped automatically by Parachute" : `Stopped by @${pr.actor}`} · Healthy users kept rolling out.
                   </div>
                 </div>
               </div>

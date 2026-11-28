@@ -1,5 +1,5 @@
 {
-  "name": "demo-shop",
+  "name": "@parachute-dev/demo-shop",
   "version": "1.0.0",
   "private": true,
   "scripts": {
@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@flagsmith/nodejs": "^9.5.0",
-    "@nightwatch/shared": "workspace:*",
+    "@parachute-dev/shared": "workspace:*",
     "next": "^14.2.23",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"

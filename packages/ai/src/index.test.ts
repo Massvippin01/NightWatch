@@ -18,7 +18,7 @@ import {
   saveAiQuotaStore,
 } from "./index.js";
 
-describe("@nightwatch/ai Provider Chain, Budget, Cache & Redaction (Mocked Only)", () => {
+describe("@parachute-dev/ai Provider Chain, Budget, Cache & Redaction (Mocked Only)", () => {
   let tmpDir = "";
 
   beforeEach(() => {

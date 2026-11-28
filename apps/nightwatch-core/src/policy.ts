@@ -1,5 +1,5 @@
 import type { NightwatchConfig, RolloutStageConfig } from "./config.js";
-import { AI_DRAFT_LABEL, AiRiskHintItem, draftPrRiskHints, draftRiskHintText } from "@nightwatch/ai";
+import { AI_DRAFT_LABEL, AiRiskHintItem, draftPrRiskHints, draftRiskHintText } from "@parachute-dev/ai";
 import { applyReleaseMemoryToPlan } from "./memory.js";
 
 export interface BlockedWindowRule {

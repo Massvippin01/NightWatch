@@ -16,7 +16,7 @@ export function formatFlagsmithGuardedDescription(params: {
 }): string {
   const total = params.totalSteps ?? 3;
   const issuePart = params.issueUrl || "local";
-  return `🌙 Guarded by Nightwatch · step ${params.currentStep}/${total} · ${params.health} · ${issuePart}`;
+  return `🪂 Protected by Parachute · step ${params.currentStep}/${total} · ${params.health} · ${issuePart}`;
 }
 
 export function resolveHealthLabelForState(
@@ -133,7 +133,7 @@ export function renderReleaseReport(params: {
       : ["- No timeline events recorded."];
 
   const sections: string[] = [
-    `## 📋 Nightwatch Release Report — \`${state.featureName}\` (${outcomeLabel})`,
+    `## 📋 Parachute Release Report — \`${state.featureName}\` (${outcomeLabel})`,
     "",
     summaryLine,
     "",
@@ -264,7 +264,7 @@ export function renderReleaseReport(params: {
     "### Final Flagsmith Results",
     ...formatFlagsmithResultsSection(officialResults),
     "",
-    "<sub>🌙 Nightwatch · Self-driving releases for Flagsmith</sub>"
+    "<sub>🪂 Parachute · Every Flagsmith flag gets a parachute</sub>"
   );
 
   return sections.join("\n");
