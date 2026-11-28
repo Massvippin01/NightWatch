@@ -59,6 +59,9 @@ import { draftFlowStepsText } from "@parachute-dev/ai";
 import { loadParachuteDb, saveParachuteDb } from "./parachute/store.js";
 import { buildReleaseApiView } from "./parachute/brain.js";
 import { createCliFlagsmithSyncAdapter } from "./parachute/flagsmith_sync.js";
+import { exportRegressionTests } from "./parachute/export_tests.js";
+import { formatReplayReport, runReplay } from "./parachute/replay.js";
+import { formatSynthReport, runSynthesize } from "./parachute/synth.js";
 import {
   agentLowerRisk,
   agentProposeRaiseRiskInstead,
@@ -842,14 +845,104 @@ async function main() {
     case "mcp":
       startParachuteMcpServer();
       break;
+    case "replay": {
+      const jsonOut = args.includes("--json");
+      const sub = args[1];
+      if (sub === "export") {
+        const flag = args[2] || parseFlagArg(args, "--flag");
+        const format = (parseFlagArg(args, "--format") || "vitest") as "vitest" | "pytest";
+        if (!flag || !["vitest", "pytest"].includes(format)) {
+          console.error("Usage: parachute replay export <flag> --format vitest|pytest [--out <path>] [--json]");
+          process.exit(1);
+        }
+        const db = loadParachuteDb();
+        const res = exportRegressionTests({
+          flag,
+          format,
+          db,
+          outPath: parseFlagArg(args, "--out"),
+          fixturesOutPath: parseFlagArg(args, "--fixtures"),
+          functionMapPath: parseFlagArg(args, "--map"),
+        });
+        if (jsonOut) {
+          console.log(JSON.stringify(res));
+        } else {
+          console.log(`Exported ${res.casesCount} case(s) to ${res.testFilePath} (+ fixtures ${res.fixturesFilePath})`);
+        }
+        break;
+      }
+
+      const flag = args[1] || parseFlagArg(args, "--flag");
+      if (!flag || flag.startsWith("-")) {
+        console.error("Usage: parachute replay <flag> [--ref <git ref>] [--mock <module>] [--timeout-ms <n>] [--memory-mb <n>] [--json]");
+        process.exit(1);
+      }
+      const db = loadParachuteDb();
+      const timeoutStr = parseFlagArg(args, "--timeout-ms");
+      const memStr = parseFlagArg(args, "--memory-mb");
+      const out = await runReplay({
+        flag,
+        db,
+        ref: parseFlagArg(args, "--ref"),
+        mockModule: parseFlagArg(args, "--mock"),
+        functionMapPath: parseFlagArg(args, "--map"),
+        commitSha: parseFlagArg(args, "--commit"),
+        branch: parseFlagArg(args, "--branch"),
+        timeoutMs: timeoutStr ? Number(timeoutStr) : undefined,
+        memoryMb: memStr ? Number(memStr) : undefined,
+      });
+      saveParachuteDb(db);
+      if (jsonOut) {
+        console.log(JSON.stringify(out));
+      } else {
+        console.log(formatReplayReport(out));
+      }
+      if (!out.passed) process.exit(1);
+      break;
+    }
+    case "synth": {
+      const jsonOut = args.includes("--json");
+      const flag = args[1] || parseFlagArg(args, "--flag");
+      if (!flag || flag.startsWith("-")) {
+        console.error("Usage: parachute synth <flag> [--n 500] [--seed <num>] [--mock <module>] [--no-ai] [--json]");
+        process.exit(1);
+      }
+      const db = loadParachuteDb();
+      const nStr = parseFlagArg(args, "--n");
+      const seedStr = parseFlagArg(args, "--seed");
+      const out = await runSynthesize({
+        flag,
+        db,
+        count: nStr ? Number(nStr) : 500,
+        seed: seedStr ? Number(seedStr) : 42,
+        mockModule: parseFlagArg(args, "--mock"),
+        functionMapPath: parseFlagArg(args, "--map"),
+        commitSha: parseFlagArg(args, "--commit"),
+        skipAi: args.includes("--no-ai"),
+      });
+      saveParachuteDb(db);
+      if (jsonOut) {
+        console.log(JSON.stringify(out));
+      } else {
+        console.log(formatSynthReport(out));
+      }
+      if (!out.passed) process.exit(1);
+      break;
+    }
     case undefined:
     case "--help":
     case "-h":
       console.log(`Parachute CLI — Every Flagsmith flag gets a parachute
 Commands:
   init                                  Create metrics, print SDK snippet, and run doctor
-  doctor [--json]                       Run 9-point pre-flight check (exit 1 on any ❌)
+  doctor [--json]                       Run pre-flight checks including parachute.functions.json
   preflight [flag] [--json]             Run synthetic Preflight cohort checks before Step 1
+  replay <flag> [--ref <git ref>] [--mock <module>] [--json]
+                                        Replay captured failing/mismatch cases in isolated subprocesses
+  replay export <flag> --format vitest|pytest [--out <path>]
+                                        Export standalone regression test suite + fixtures JSON
+  synth <flag> [--n 500] [--seed <num>] [--mock <module>] [--json]
+                                        Synthesize deterministic boundary & type-driven inputs (fast-check/hypothesis)
   start [flag] [--mode guarded|autopilot] [--ship auto|ask] [--steps 10,50,100] [--hold-minutes 3] [--hypothesis "..."]
                                         Initialize guarded rollout and open GitHub issue
   agent plan [--flag <name>] [--file <path>] [--diff <patch>] [--pr <n>] [--json]

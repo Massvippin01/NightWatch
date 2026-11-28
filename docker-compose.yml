@@ -147,6 +147,7 @@ services:
       - NIGHTWATCH_PORT=4000
       - NIGHTWATCH_ALLOW_DOCKER_PROXY=true
       - STATE_FILE_PATH=/data/state.json
+      - PARACHUTE_CASE_ENCRYPTION_KEY=${PARACHUTE_CASE_ENCRYPTION_KEY:-dev-local-parachute-case-key}
       - REPORTS_DIR=/app/reports
       - APP_SOURCE_DIR=/app/demo-shop-src
       - POSTGRES_HOST=postgres

@@ -8,8 +8,17 @@ import {
   redactSecretsAndPii,
 } from "@parachute-dev/ai";
 import { planFlagCleanupChanges, type CleanupInputFile } from "../../cleanup.js";
-import { enforceAsymmetricRiskControl, lowerModeOneLevel, ParachuteAuthError } from "../auth.js";
-import { performRiskAction, updateReleaseSettings } from "../brain.js";
+import {
+  ParachuteAuthError,
+  enforceAsymmetricRiskControl,
+  lowerModeOneLevel,
+} from "../auth.js";
+import {
+  assertProofGateAllowsExposureIncrease,
+  performRiskAction,
+  updateReleaseSettings,
+} from "../brain.js";
+import { getFunctionMapPath, upsertFunctionMapEntry } from "../function_map.js";
 import type { FlagsmithSyncAdapter } from "../flagsmith_sync.js";
 import {
   computeReleaseMetrics,
@@ -61,6 +70,7 @@ export interface AgentRuntimeOptions {
   dashboardBaseUrl?: string;
   draftPrHook?: AgentDraftPrHook;
   verifyFixHook?: AgentVerifyFixHook;
+  functionMapPath?: string | false;
   nowFn?: () => Date;
 }
 
@@ -214,6 +224,20 @@ export async function runAgentIntake(
     : "none";
   const shadowKind = primary?.shadowKind ?? "refactor";
   const codemodFiles = buildReleaseWrapperCodemod(flag, functions);
+  const inferredLang = primary?.filePath?.endsWith(".py")
+    ? ("python" as const)
+    : primary?.filePath?.endsWith(".js") || primary?.filePath?.endsWith(".jsx")
+      ? ("js" as const)
+      : ("ts" as const);
+  const functionMapping = primary
+    ? {
+        module: primary.filePath,
+        current: `${primary.functionName}Legacy`,
+        next: primary.functionName,
+        language: inferredLang,
+        sideEffects,
+      }
+    : undefined;
   const reasons =
     functions.length > 0
       ? functions.map((f) => `${f.filePath}::${f.functionName} -> ${f.reason}`)
@@ -243,6 +267,7 @@ export async function runAgentIntake(
     shadowKind,
     sideEffects,
     codemodFiles,
+    ...(functionMapping ? { functionMapping } : {}),
     reasons,
     ...(llm.text ? { aiSummary: llm.text, aiLabel: llm.label, model: llm.model } : {}),
     tokensEstimate: llm.tokensEstimate,
@@ -297,6 +322,7 @@ export async function applyApprovedShadowSetup(
     keyRecord: ParachuteApiKeyRecord | null;
     sessionUser?: UserAccountRecord | null;
     passkeyAssertion?: { challengeId?: string; response?: any };
+    overrideReason?: string;
   },
   opts: AgentRuntimeOptions = {}
 ): Promise<{
@@ -316,6 +342,7 @@ export async function applyApprovedShadowSetup(
     actionType: "setup_shadow",
     fromMode: rel.settings.mode,
     toMode: "shadow",
+    overrideReason: params.overrideReason,
   });
   enforceAsymmetricRiskControl({
     db,
@@ -326,6 +353,13 @@ export async function applyApprovedShadowSetup(
     actionType: "settings_patch",
     currentSettings: rel.settings,
     nextSettingsPatch: { mode: "shadow" },
+  });
+  assertProofGateAllowsExposureIncrease({
+    db,
+    flag: params.flag,
+    sessionUser: params.sessionUser,
+    verifiedPasskeyUser: ver.verifiedBy,
+    overrideReason: params.overrideReason,
   });
 
   const actor = ver.verifiedBy.username;
@@ -352,6 +386,20 @@ export async function applyApprovedShadowSetup(
     actor
   );
   await sync.pushFlagConfig(params.flag, rel.featureId, serializeSettingsForFlagsmith(nextSettings));
+
+  if (plan?.functionMapping && opts.functionMapPath !== false) {
+    const shouldWriteMap =
+      typeof opts.functionMapPath === "string" ||
+      Boolean(process.env.PARACHUTE_FUNCTIONS_PATH) ||
+      !process.env.VITEST;
+    if (shouldWriteMap) {
+      const targetPath = getFunctionMapPath(
+        process.cwd(),
+        typeof opts.functionMapPath === "string" ? opts.functionMapPath : undefined
+      );
+      upsertFunctionMapEntry(params.flag, plan.functionMapping, targetPath);
+    }
+  }
 
   const cliCommands = [
     `flagsmith api /api/v1/projects/${rel.projectId}/features/ -X POST (ensure '${params.flag}')`,
@@ -662,6 +710,7 @@ export async function approveAgentProposal(
     keyRecord: ParachuteApiKeyRecord | null;
     sessionUser?: UserAccountRecord | null;
     passkeyAssertion?: { challengeId?: string; response?: any };
+    overrideReason?: string;
   },
   opts: AgentRuntimeOptions = {}
 ): Promise<AgentProposal> {
@@ -680,6 +729,7 @@ export async function approveAgentProposal(
         keyRecord: params.keyRecord,
         sessionUser: params.sessionUser,
         passkeyAssertion: params.passkeyAssertion,
+        overrideReason: params.overrideReason,
       },
       opts
     );
@@ -696,6 +746,7 @@ export async function approveAgentProposal(
       keyRecord: params.keyRecord,
       sessionUser: params.sessionUser,
       passkeyAssertion: params.passkeyAssertion,
+      overrideReason: params.overrideReason,
     });
     if (targetMode === "released") {
       st.releasedAtByFlag[params.flag] = (opts.nowFn?.() ?? new Date()).toISOString();

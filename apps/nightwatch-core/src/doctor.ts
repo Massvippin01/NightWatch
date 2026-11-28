@@ -13,6 +13,7 @@ import {
   resolveFeatureAndTreatmentOption,
 } from "./flagsmith.js";
 import { countActiveQuarantinesByFlag } from "./parachute/store.js";
+import { validateFunctionMap } from "./parachute/function_map.js";
 import { maskWebhookUrl } from "./health.js";
 import { persistEnvUpdatesToRepoRoot } from "./setup.js";
 import { parseGithubRepo } from "./github.js";
@@ -518,6 +519,27 @@ export async function runDoctorChecks(overrides: DoctorDeps = {}): Promise<Docto
   }
 
   const ok = checks.every((c) => c.status !== "fail");
+
+  // Optional Check 12: Function map validation (if parachute.functions.json exists)
+  try {
+    const fm = validateFunctionMap();
+    if (fm.exists) {
+      checks.push({
+        id: "function_map",
+        label: "Function map (parachute.functions.json)",
+        status: fm.issues.length === 0 ? "pass" : "warn",
+        detail:
+          fm.issues.length === 0
+            ? `${fm.entriesCount} flag mapping(s) verified`
+            : `${fm.issues.length} issue(s): ${fm.issues.map((i) => `${i.flag}: ${i.message}`).slice(0, 2).join("; ")}`,
+        ...(fm.issues.length > 0
+          ? { fix: "Fix paths/exports in parachute.functions.json so 'parachute replay' and CI Proof Gate can load your functions." }
+          : {}),
+      });
+    }
+  } catch {
+    // Non-blocking optional check
+  }
 
   // Optional Check 11: AI provider chain status & daily call counter (never blocks)
   try {

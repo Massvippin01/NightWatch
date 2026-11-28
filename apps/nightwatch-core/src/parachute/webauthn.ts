@@ -157,6 +157,7 @@ export function computeChangeBindingHash(params: {
   toMode?: ParachuteMode;
   settingsPatch?: Record<string, unknown>;
   identity?: string;
+  overrideReason?: string;
 }): string {
   const normalized = canonicalSort({
     flag: params.flag,
@@ -165,6 +166,7 @@ export function computeChangeBindingHash(params: {
     toMode: params.toMode ?? params.fromMode,
     settingsPatch: params.settingsPatch ?? {},
     identity: params.identity ?? "",
+    ...(params.overrideReason?.trim() ? { overrideReason: params.overrideReason.trim() } : {}),
   });
   return crypto.createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
 }
@@ -419,6 +421,7 @@ export async function beginPasskeyStepUp(
     toMode?: ParachuteMode;
     settingsPatch?: Record<string, unknown>;
     identity?: string;
+    overrideReason?: string;
     summary: string;
   },
   req: Pick<http.IncomingMessage, "headers">
@@ -444,6 +447,7 @@ export async function beginPasskeyStepUp(
     toMode: params.toMode,
     settingsPatch: params.settingsPatch,
     identity: params.identity,
+    overrideReason: params.overrideReason,
   });
 
   const options = await generateAuthenticationOptions({
@@ -490,6 +494,7 @@ export async function verifyPasskeyStepUpAssertion(
     toMode?: ParachuteMode;
     settingsPatch?: Record<string, unknown>;
     identity?: string;
+    overrideReason?: string;
   }
 ): Promise<{ verifiedBy: UserAccountRecord; bindingHash: string }> {
   if (user.role !== "owner" && user.role !== "approver") {

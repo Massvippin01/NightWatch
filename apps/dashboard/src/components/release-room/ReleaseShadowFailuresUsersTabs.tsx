@@ -251,6 +251,7 @@ export function ReleaseShadowTab({
 
 export function ReleaseFailuresTab({
   fingerprints,
+  capturedCases = [],
   metrics,
 }: {
   fingerprints: Array<{
@@ -259,6 +260,17 @@ export function ReleaseFailuresTab({
     topFrame: string;
     distinctUsers: string[];
     count: number;
+  }>;
+  capturedCases?: Array<{
+    id: string;
+    kind: string;
+    fingerprint: string;
+    timestamp: string;
+    expiresAt: string;
+    input: unknown;
+    nextError?: string;
+    currentResult?: unknown;
+    nextResult?: unknown;
   }>;
   metrics: {
     postCommitCount: number;
@@ -333,6 +345,43 @@ export function ReleaseFailuresTab({
                   <div className="text-xs font-mono text-zinc-500 dark:text-slate-400">
                     Frame: {fp.topFrame}
                   </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Encrypted Rehearsal Case Store ({capturedCases.length})</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {capturedCases.length === 0 ? (
+            <div className="py-6 text-center space-y-1.5">
+              <p className="text-sm font-medium text-zinc-900 dark:text-white">No captured cases stored yet</p>
+              <p className="text-xs text-zinc-600 dark:text-slate-400">
+                Enable <code className="font-mono">capture.enabled</code> in Settings or run <code className="font-mono">parachute synth</code> to store redacted failure &amp; mismatch cases encrypted with AES-256-GCM.
+              </p>
+            </div>
+          ) : (
+            <div data-testid="captured-cases-list" className="divide-y divide-zinc-100 dark:divide-slate-800/80">
+              {capturedCases.slice(0, 20).map((c) => (
+                <div key={c.id} className="py-3 space-y-1.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono font-semibold px-2 py-0.5 rounded bg-zinc-100 dark:bg-slate-800 text-zinc-800 dark:text-slate-200">
+                      {c.kind}
+                    </span>
+                    <span className="text-zinc-500 dark:text-slate-400 font-mono">
+                      {new Date(c.timestamp).toLocaleString()}
+                    </span>
+                  </div>
+                  {c.nextError && (
+                    <div className="font-mono text-red-700 dark:text-red-300">{c.nextError}</div>
+                  )}
+                  <pre className="rounded-lg bg-zinc-50 dark:bg-slate-900/70 p-2 font-mono text-[11px] overflow-x-auto text-zinc-800 dark:text-slate-200">
+                    {JSON.stringify({ input: c.input, currentResult: c.currentResult, nextResult: c.nextResult })}
+                  </pre>
                 </div>
               ))}
             </div>

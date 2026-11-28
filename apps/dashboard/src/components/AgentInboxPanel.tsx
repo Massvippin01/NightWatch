@@ -341,13 +341,16 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
           request={stepUpState?.request ?? null}
           user={sessionUser}
           onClose={() => setStepUpState(null)}
-          onVerified={async (passkeyAssertion) => {
+          onVerified={async ({ challengeId, response, overrideReason }) => {
             if (!stepUpState) return;
             const res = await parachuteFetch(
               `/api/parachute/agent/releases/${encodeURIComponent(stepUpState.proposal.flag)}/proposals/${encodeURIComponent(stepUpState.proposal.id)}/approve`,
               {
                 method: "POST",
-                body: JSON.stringify({ passkeyAssertion }),
+                body: JSON.stringify({
+                  passkeyAssertion: { challengeId, response },
+                  ...(overrideReason ? { overrideReason } : {}),
+                }),
               }
             );
             const json = await res.json();

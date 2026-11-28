@@ -257,14 +257,15 @@ export function ReleaseLiveTab({
             request={stepUpRequest}
             user={sessionUser}
             onClose={() => setStepUpRequest(null)}
-            onVerified={async (passkeyAssertion) => {
+            onVerified={async ({ challengeId, response, overrideReason }) => {
               if (!stepUpRequest) return;
               const res = await parachuteFetch(`/api/parachute/releases/${encodeURIComponent(flag)}/actions`, {
                 method: "POST",
                 body: JSON.stringify({
                   action: "promote",
                   targetMode: stepUpRequest.targetMode,
-                  passkeyAssertion,
+                  passkeyAssertion: { challengeId, response },
+                  ...(overrideReason ? { overrideReason } : {}),
                 }),
               });
               const json = await res.json();

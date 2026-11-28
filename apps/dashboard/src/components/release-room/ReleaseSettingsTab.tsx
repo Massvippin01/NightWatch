@@ -36,6 +36,13 @@ export interface FullParachuteSettings {
   enforceContractInBehaviourChange?: boolean;
   learnedContractMinSamples?: number;
   learnedContractNullMinSamples?: number;
+  capture?: {
+    enabled: boolean;
+    fieldAllowlist?: string[] | "all-with-redaction";
+    maxBytes?: number;
+    ttlSeconds?: number;
+    allowWithSideEffects?: boolean;
+  };
   autoActions: {
     confirmedUsers: number;
     regressionRatePct: number;
@@ -118,6 +125,16 @@ export function ReleaseSettingsTab({
   const [notifSlack, setNotifSlack] = useState(Boolean(settings.notifications?.slack));
   const [notifEmail, setNotifEmail] = useState(Boolean(settings.notifications?.email));
   const [notifGithub, setNotifGithub] = useState(settings.notifications?.github !== false);
+  const [captureEnabled, setCaptureEnabled] = useState(Boolean(settings.capture?.enabled));
+  const [captureAllowlist, setCaptureAllowlist] = useState(
+    Array.isArray(settings.capture?.fieldAllowlist)
+      ? settings.capture!.fieldAllowlist.join(", ")
+      : "all-with-redaction"
+  );
+  const [captureMaxBytes, setCaptureMaxBytes] = useState(String(settings.capture?.maxBytes ?? 8192));
+  const [captureAllowSideEffects, setCaptureAllowSideEffects] = useState(
+    Boolean(settings.capture?.allowWithSideEffects)
+  );
 
   const [sessionUser, setSessionUser] = useState<ParachuteSessionUser | null>(null);
   const [stepUpRequest, setStepUpRequest] = useState<StepUpRequest | null>(null);
@@ -140,6 +157,14 @@ export function ReleaseSettingsTab({
     setEnforceContract(Boolean(settings.enforceContractInBehaviourChange));
     setContractMinSamples(String(settings.learnedContractMinSamples ?? 25));
     setContractNullMinSamples(String(settings.learnedContractNullMinSamples ?? 25));
+    setCaptureEnabled(Boolean(settings.capture?.enabled));
+    setCaptureAllowlist(
+      Array.isArray(settings.capture?.fieldAllowlist)
+        ? settings.capture!.fieldAllowlist.join(", ")
+        : "all-with-redaction"
+    );
+    setCaptureMaxBytes(String(settings.capture?.maxBytes ?? 8192));
+    setCaptureAllowSideEffects(Boolean(settings.capture?.allowWithSideEffects));
     setConfirmedUsers(String(settings.autoActions.confirmedUsers));
     setRegressionRatePct(String(settings.autoActions.regressionRatePct));
     setMinRateSamples(String(settings.autoActions.minRateSamples));
@@ -239,6 +264,19 @@ export function ReleaseSettingsTab({
     enforceContractInBehaviourChange: enforceContract,
     learnedContractMinSamples: Number(contractMinSamples) || 25,
     learnedContractNullMinSamples: Number(contractNullMinSamples) || 25,
+    capture: {
+      enabled: captureEnabled,
+      fieldAllowlist:
+        captureAllowlist.trim() === "" || captureAllowlist.trim() === "all-with-redaction"
+          ? "all-with-redaction"
+          : captureAllowlist
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean),
+      maxBytes: Math.max(512, Number(captureMaxBytes) || 8192),
+      ttlSeconds: settings.capture?.ttlSeconds ?? 604800,
+      allowWithSideEffects: captureAllowSideEffects,
+    },
     autoActions: {
       confirmedUsers: Math.max(1, numConfirmed || 3),
       regressionRatePct: Math.max(0.1, numRatePct || 5),
@@ -417,14 +455,18 @@ export function ReleaseSettingsTab({
             request={stepUpRequest}
             user={sessionUser}
             onClose={() => setStepUpRequest(null)}
-            onVerified={async (passkeyAssertion) => {
+            onVerified={async ({ challengeId, response, overrideReason }) => {
               if (!stepUpRequest) return;
+              const passkeyAssertion = { challengeId, response };
               if (stepUpRequest.action === "settings_undo") {
                 const res = await parachuteFetch(
                   `/api/parachute/releases/${encodeURIComponent(flag)}/settings/undo`,
                   {
                     method: "POST",
-                    body: JSON.stringify({ passkeyAssertion }),
+                    body: JSON.stringify({
+                      passkeyAssertion,
+                      ...(overrideReason ? { overrideReason } : {}),
+                    }),
                   }
                 );
                 const json = await res.json();
@@ -437,7 +479,11 @@ export function ReleaseSettingsTab({
                   `/api/parachute/releases/${encodeURIComponent(flag)}/settings`,
                   {
                     method: "POST",
-                    body: JSON.stringify({ settings: stepUpRequest.settings, passkeyAssertion }),
+                    body: JSON.stringify({
+                      settings: stepUpRequest.settings,
+                      passkeyAssertion,
+                      ...(overrideReason ? { overrideReason } : {}),
+                    }),
                   }
                 );
                 const json = await res.json();
@@ -735,6 +781,48 @@ export function ReleaseSettingsTab({
                 onChange={(e) => setWatchedSegmentsCsv(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-zinc-900 dark:text-white"
               />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="font-semibold text-zinc-800 dark:text-slate-200">
+                Failure Input Capture (Proof Engine Rehearsal)
+              </div>
+              <div className="flex flex-wrap items-center gap-4 pt-1">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    data-testid="capture-enabled-toggle"
+                    checked={captureEnabled}
+                    onChange={(e) => setCaptureEnabled(e.target.checked)}
+                  />
+                  Capture failing inputs (default off, redacted, encrypted)
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={captureAllowSideEffects}
+                    onChange={(e) => setCaptureAllowSideEffects(e.target.checked)}
+                  />
+                  Allow capture with sideEffects=&quot;yes&quot;
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <input
+                  type="text"
+                  aria-label="Capture field allowlist or all-with-redaction"
+                  value={captureAllowlist}
+                  onChange={(e) => setCaptureAllowlist(e.target.value)}
+                  placeholder="all-with-redaction or cart.subtotal, coupon"
+                  className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-zinc-900 dark:text-white"
+                />
+                <input
+                  type="number"
+                  aria-label="Capture max bytes"
+                  value={captureMaxBytes}
+                  onChange={(e) => setCaptureMaxBytes(e.target.value)}
+                  className="w-28 px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-zinc-900 dark:text-white"
+                />
+              </div>
             </div>
 
             <div className="space-y-1.5">

@@ -32,6 +32,16 @@ export interface AutoActionThresholds {
   quarantineCap?: number;
 }
 
+export interface CapturePolicyConfig {
+  enabled?: boolean;
+  sampleRate?: number;
+  maxCases?: number;
+  fieldAllowlist?: string[] | "all-with-redaction";
+  maxBytes?: number;
+  ttlSeconds?: number;
+  allowWithSideEffects?: boolean;
+}
+
 export interface ParachuteFlagConfig {
   mode: ParachuteMode;
   shadowSample?: number;
@@ -46,6 +56,7 @@ export interface ParachuteFlagConfig {
   learnedContractNullMinSamples?: number;
   maxConcurrentShadow?: number;
   autoActions?: AutoActionThresholds;
+  capture?: CapturePolicyConfig;
   version?: number;
 }
 
@@ -55,13 +66,25 @@ export interface ReleaseContext {
   isCommitted: () => boolean;
 }
 
-export interface ReleaseSpec<T> {
-  current: () => T | Promise<T>;
-  next: (ctx: ReleaseContext) => T | Promise<T>;
+export interface ReleaseSpecBase<T> {
   validate?: (value: T) => boolean | Promise<boolean>;
   compare?: (currentValue: T, nextValue: T) => boolean;
   sideEffects: SideEffectsMode;
 }
+
+export interface ReleaseSpecNoInput<T> extends ReleaseSpecBase<T> {
+  input?: never;
+  current: () => T | Promise<T>;
+  next: (ctx: ReleaseContext) => T | Promise<T>;
+}
+
+export interface ReleaseSpecWithInput<T, I = unknown> extends ReleaseSpecBase<T> {
+  input: I;
+  current: (input: I) => T | Promise<T>;
+  next: (input: I, ctx: ReleaseContext) => T | Promise<T>;
+}
+
+export type ReleaseSpec<T, I = any> = ReleaseSpecNoInput<T> | ReleaseSpecWithInput<T, I>;
 
 export interface ReleaseCaller {
   identity: string;
@@ -90,6 +113,25 @@ export interface ShadowDiffItem {
   next: unknown;
 }
 
+export interface CapturedCasePayload {
+  flag: string;
+  kind:
+    | "regression_recovered"
+    | "shadow_mismatch"
+    | "shadow_error"
+    | "timeout"
+    | "invalid"
+    | "contract_violation"
+    | "synthetic";
+  input: unknown;
+  currentResult?: unknown;
+  nextResult?: unknown;
+  nextError?: string;
+  fingerprint?: string;
+  traits: Record<string, string | number | boolean>;
+  timestamp: string;
+}
+
 export interface ParachuteEvent {
   flag: string;
   kind: ParachuteEventKind;
@@ -104,6 +146,7 @@ export interface ParachuteEvent {
   diffs?: ShadowDiffItem[];
   noisyPaths?: string[];
   learnedContract?: LearnedContract;
+  capturedCase?: CapturedCasePayload;
   timestamp: string;
 }
 

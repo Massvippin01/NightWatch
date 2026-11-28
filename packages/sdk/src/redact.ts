@@ -91,3 +91,93 @@ export function extractErrorLocation(err: unknown): string | undefined {
     return undefined;
   }
 }
+
+function getAtPath(obj: unknown, dotPath: string): { found: boolean; value: unknown } {
+  const parts = dotPath.replace(/^\$\.?/, "").split(".").filter(Boolean);
+  let cur: any = obj;
+  for (const part of parts) {
+    if (cur === null || cur === undefined || typeof cur !== "object" || !(part in cur)) {
+      return { found: false, value: undefined };
+    }
+    cur = cur[part];
+  }
+  return { found: true, value: cur };
+}
+
+function setAtPath(target: Record<string, unknown>, dotPath: string, value: unknown): void {
+  const parts = dotPath.replace(/^\$\.?/, "").split(".").filter(Boolean);
+  if (parts.length === 0) return;
+  let cur: Record<string, unknown> = target;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const k = parts[i];
+    if (!cur[k] || typeof cur[k] !== "object" || Array.isArray(cur[k])) {
+      cur[k] = {};
+    }
+    cur = cur[k] as Record<string, unknown>;
+  }
+  cur[parts[parts.length - 1]] = value;
+}
+
+export function applyFieldAllowlist(
+  value: unknown,
+  allowlist?: string[] | "all-with-redaction"
+): unknown {
+  if (!allowlist || allowlist === "all-with-redaction") return value;
+  if (value === null || value === undefined || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    return value.slice(0, 25).map((item) => applyFieldAllowlist(item, allowlist));
+  }
+  const out: Record<string, unknown> = {};
+  for (const p of allowlist) {
+    const clean = p.replace(/^\$\.?/, "").trim();
+    if (!clean) continue;
+    const hit = getAtPath(value, clean);
+    if (hit.found) setAtPath(out, clean, hit.value);
+  }
+  return out;
+}
+
+export function truncateToMaxBytes(value: unknown, maxBytes = 8192): unknown {
+  try {
+    const raw = JSON.stringify(value);
+    if (raw === undefined || Buffer.byteLength(raw, "utf8") <= maxBytes) {
+      return value;
+    }
+    if (typeof value === "string") {
+      const budget = Math.max(16, maxBytes - 32);
+      return `${value.slice(0, budget)}...[TRUNCATED]`;
+    }
+    if (Array.isArray(value)) {
+      const acc: unknown[] = [];
+      for (const item of value) {
+        acc.push(item);
+        if (Buffer.byteLength(JSON.stringify(acc), "utf8") > maxBytes - 64) {
+          acc.pop();
+          acc.push("[TRUNCATED_ITEMS]");
+          break;
+        }
+      }
+      return acc;
+    }
+    if (value && typeof value === "object") {
+      const entries = Object.entries(value as Record<string, unknown>);
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of entries) {
+        out[k] = v;
+        if (Buffer.byteLength(JSON.stringify(out), "utf8") > maxBytes - 64) {
+          delete out[k];
+          out[k] = truncateToMaxBytes(v, Math.max(64, Math.floor(maxBytes / 4)));
+          if (Buffer.byteLength(JSON.stringify(out), "utf8") > maxBytes) {
+            delete out[k];
+            out.__truncated = true;
+            break;
+          }
+        }
+      }
+      return out;
+    }
+    return "[TRUNCATED_SIZE]";
+  } catch {
+    return "[TRUNCATED_UNSERIALIZABLE]";
+  }
+}

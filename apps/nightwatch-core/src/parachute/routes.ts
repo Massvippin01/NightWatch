@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type * as http from "node:http";
 import {
   IngestRateLimiter,
@@ -15,6 +16,13 @@ import {
   updateReleaseSettings,
   undoReleaseSettings,
 } from "./brain.js";
+import {
+  getLatestProofForFlag,
+  listDecryptedCases,
+  purgeExpiredCasesSync,
+  recordProofRun,
+} from "./case_store.js";
+import { loadFunctionMap } from "./function_map.js";
 import {
   createCliFlagsmithSyncAdapter,
   type FlagsmithSyncAdapter,
@@ -165,7 +173,7 @@ export async function handleParachuteRoutes(
     }
 
     if (method === "GET" && urlPath === "/api/parachute/releases") {
-      const releases = Object.values(db.releases).map(buildReleaseApiView);
+      const releases = Object.values(db.releases).map((r) => buildReleaseApiView(r, db));
       const totalDroppedEvents = releases.reduce((s, r) => s + r.metrics.droppedEvents, 0);
       sendJson(res, 200, { releases, totalDroppedEvents });
       return true;
@@ -181,7 +189,7 @@ export async function handleParachuteRoutes(
     if (method === "GET" && urlPath.startsWith("/api/parachute/agent/releases/")) {
       const flag = decodeURIComponent(urlPath.slice("/api/parachute/agent/releases/".length));
       const inbox = buildAgentInboxView(db, flag);
-      const release = db.releases[flag] ? buildReleaseApiView(db.releases[flag]) : null;
+      const release = db.releases[flag] ? buildReleaseApiView(db.releases[flag], db) : null;
       sendJson(res, 200, { flag, release, ...inbox });
       return true;
     }
@@ -218,6 +226,34 @@ export async function handleParachuteRoutes(
       return true;
     }
 
+    if (method === "GET" && urlPath.startsWith("/api/parachute/releases/") && urlPath.endsWith("/cases")) {
+      const flag = decodeURIComponent(
+        urlPath.slice("/api/parachute/releases/".length, -"/cases".length)
+      );
+      const cases = listDecryptedCases(db, flag);
+      const fnMap = loadFunctionMap();
+      sendJson(res, 200, {
+        flag,
+        total: cases.length,
+        cases: cases.slice().reverse(),
+        functionMapping: fnMap[flag] ?? null,
+      });
+      return true;
+    }
+
+    if (method === "GET" && urlPath.startsWith("/api/parachute/releases/") && urlPath.endsWith("/proofs")) {
+      const flag = decodeURIComponent(
+        urlPath.slice("/api/parachute/releases/".length, -"/proofs".length)
+      );
+      const proofs = (db.proofs?.[flag] ?? []).slice().reverse();
+      sendJson(res, 200, {
+        flag,
+        latestProof: proofs[0] ?? null,
+        proofs,
+      });
+      return true;
+    }
+
     if (method === "GET" && urlPath.startsWith("/api/parachute/releases/")) {
       const flag = decodeURIComponent(urlPath.slice("/api/parachute/releases/".length));
       const rel = db.releases[flag];
@@ -225,7 +261,7 @@ export async function handleParachuteRoutes(
         sendJson(res, 404, { error: `Parachute release '${flag}' not found` });
         return true;
       }
-      sendJson(res, 200, { release: buildReleaseApiView(rel) });
+      sendJson(res, 200, { release: buildReleaseApiView(rel, db) });
       return true;
     }
 
@@ -558,6 +594,12 @@ export async function handleParachuteRoutes(
           typeof settingsPatch?.shadowSample === "number" ? settingsPatch.shadowSample : undefined,
       });
 
+      const overrideReason =
+        typeof body?.overrideReason === "string" && body.overrideReason.trim()
+          ? body.overrideReason.trim()
+          : undefined;
+      const latestProof = getLatestProofForFlag(db, flag);
+
       const stepUp = await beginPasskeyStepUp(
         db,
         sess.user,
@@ -568,6 +610,7 @@ export async function handleParachuteRoutes(
           toMode,
           ...(settingsPatch ? { settingsPatch } : {}),
           ...(identity ? { identity } : {}),
+          ...(overrideReason ? { overrideReason } : {}),
           summary: preview.summary,
         },
         req
@@ -576,6 +619,7 @@ export async function handleParachuteRoutes(
       sendJson(res, 201, {
         ...stepUp,
         ...preview,
+        latestProof,
         approver: sess.user.username,
         approverRole: sess.user.role,
       });
@@ -916,6 +960,20 @@ export async function handleParachuteRoutes(
         return true;
       }
 
+      if (rest.endsWith("/cases/purge")) {
+        const flag = decodeURIComponent(rest.slice(0, -"/cases/purge".length));
+        const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["agent", "admin"]) : null;
+        const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: true }) : null;
+        if (!keyRecord && !sess) {
+          sendJson(res, 401, { error: "Human login session or agent/admin API key required." });
+          return true;
+        }
+        const purged = purgeExpiredCasesSync(db, flag);
+        saveParachuteDb(db);
+        sendJson(res, 200, { ok: true, purged });
+        return true;
+      }
+
       if (rest.endsWith("/settings/undo")) {
         const flag = decodeURIComponent(rest.slice(0, -"/settings/undo".length));
         const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["admin"]) : null;
@@ -931,6 +989,7 @@ export async function handleParachuteRoutes(
           keyRecord,
           sessionUser: sess?.user ?? null,
           passkeyAssertion: body?.passkeyAssertion,
+          overrideReason: typeof body?.overrideReason === "string" ? body.overrideReason : undefined,
         });
         saveParachuteDb(db);
         if (!reverted) {
@@ -960,6 +1019,7 @@ export async function handleParachuteRoutes(
           keyRecord,
           sessionUser: sess?.user ?? null,
           passkeyAssertion: body?.passkeyAssertion,
+          overrideReason: typeof body?.overrideReason === "string" ? body.overrideReason : undefined,
         });
         saveParachuteDb(db);
         sendJson(res, 200, { ok: true, settings });
@@ -998,6 +1058,7 @@ export async function handleParachuteRoutes(
           keyRecord,
           sessionUser: sess?.user ?? null,
           passkeyAssertion: body?.passkeyAssertion,
+          overrideReason: typeof body?.overrideReason === "string" ? body.overrideReason : undefined,
           reason: typeof body?.reason === "string" ? body.reason : undefined,
           identity: typeof body?.identity === "string" ? body.identity : undefined,
           trait: typeof body?.trait === "string" ? body.trait : undefined,
@@ -1005,9 +1066,54 @@ export async function handleParachuteRoutes(
           targetMode: body?.targetMode,
         });
         saveParachuteDb(db);
-        sendJson(res, 200, { ok: true, release: buildReleaseApiView(rel) });
+        sendJson(res, 200, { ok: true, release: buildReleaseApiView(rel, db) });
         return true;
       }
+    }
+
+    if (urlPath === "/api/parachute/proofs") {
+      const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["agent", "admin"]) : null;
+      const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: true }) : null;
+      if (!keyRecord && !sess) {
+        sendJson(res, 401, { error: "Human login session or agent/admin API key required." });
+        return true;
+      }
+      const flag = String(body?.flag || "").trim();
+      if (!flag) {
+        sendJson(res, 400, { error: "flag is required." });
+        return true;
+      }
+      ensureReleaseRecord(db, flag, keyRecord?.projectId ?? 1);
+      const totalReal = Number(body?.totalReal ?? 0);
+      const realPassed = Number(body?.realPassed ?? 0);
+      const totalSynthetic = Number(body?.totalSynthetic ?? 0);
+      const syntheticMismatches = Number(body?.syntheticMismatches ?? 0);
+      const passed =
+        typeof body?.passed === "boolean"
+          ? body.passed
+          : realPassed >= totalReal && syntheticMismatches === 0;
+      const proof = recordProofRun(db, {
+        id: String(body?.id || crypto.randomUUID()),
+        flag,
+        ...(body?.commitSha ? { commitSha: String(body.commitSha) } : {}),
+        ...(body?.branch ? { branch: String(body.branch) } : {}),
+        ...(body?.ref ? { ref: String(body.ref) } : {}),
+        totalReal,
+        realPassed,
+        totalSynthetic,
+        syntheticMismatches,
+        passed,
+        summaryText:
+          typeof body?.summaryText === "string" && body.summaryText.trim()
+            ? body.summaryText.trim()
+            : `Proof: ${realPassed}/${totalReal} real cases · ${totalSynthetic} synthetic · ${Math.max(0, totalReal - realPassed) + syntheticMismatches} mismatches`,
+        runnerDurationMs: Number(body?.runnerDurationMs ?? 0),
+        createdAt: new Date().toISOString(),
+        ...(Array.isArray(body?.caseResults) ? { caseResults: body.caseResults.slice(0, 50) } : {}),
+      });
+      saveParachuteDb(db);
+      sendJson(res, 201, { ok: true, proof });
+      return true;
     }
 
     if (urlPath === "/api/parachute/agent/plan") {
@@ -1115,6 +1221,7 @@ export async function handleParachuteRoutes(
             keyRecord,
             sessionUser: sess?.user ?? null,
             passkeyAssertion: body?.passkeyAssertion,
+            overrideReason: typeof body?.overrideReason === "string" ? body.overrideReason : undefined,
           },
           agentOpts
         );
@@ -1122,7 +1229,7 @@ export async function handleParachuteRoutes(
         sendJson(res, 200, {
           ok: true,
           proposal,
-          release: db.releases[flag] ? buildReleaseApiView(db.releases[flag]) : null,
+          release: db.releases[flag] ? buildReleaseApiView(db.releases[flag], db) : null,
         });
         return true;
       }

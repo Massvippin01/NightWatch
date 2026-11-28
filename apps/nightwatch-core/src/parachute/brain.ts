@@ -6,8 +6,18 @@ import {
   type SegmentVariantStats,
 } from "../detectors.js";
 import { betaZeroControlBeatsTreatment } from "../rules.js";
-import { enforceAsymmetricRiskControl, isRiskRaisingPatch, lowerModeOneLevel } from "./auth.js";
+import {
+  ParachuteAuthError,
+  enforceAsymmetricRiskControl,
+  isRiskRaisingPatch,
+  lowerModeOneLevel,
+} from "./auth.js";
 import { verifyPasskeyStepUpAssertion } from "./webauthn.js";
+import {
+  getLatestProofForFlag,
+  learnInputShapeFromValue,
+  upsertEncryptedCaseSync,
+} from "./case_store.js";
 import type { FlagsmithSyncAdapter } from "./flagsmith_sync.js";
 import {
   appendAuditLog,
@@ -563,6 +573,19 @@ export async function processIngestEvents(
         if (ev.kind === "shadow_mismatch") rel.metrics.shadowMismatches += 1;
         else rel.metrics.shadowErrors += 1;
         recordShadowGroupDiff(rel, ev);
+        if (ev.capturedCase && ev.capturedCase.input !== undefined) {
+          const fp = fingerprintError(ev.errorMessage || ev.reason || ev.kind, ev.location);
+          upsertEncryptedCaseSync(db, {
+            flag: rel.flag,
+            kind: ev.kind,
+            fingerprint: fp.fingerprint,
+            traits: ev.traits,
+            payload: ev.capturedCase,
+            ttlSeconds: rel.settings.capture?.ttlSeconds,
+            timestamp: ev.timestamp || nowIso,
+          });
+          learnInputShapeFromValue(rel, ev.capturedCase.input);
+        }
       }
       publishReleaseStreamEvent(rel, {
         flag: rel.flag,
@@ -581,12 +604,30 @@ export async function processIngestEvents(
     }
 
     const isConfirmedInRequest =
-      ev.kind === "regression_recovered" || ev.kind === "ui_crash_recovered";
+      ev.kind === "regression_recovered" ||
+      ev.kind === "ui_crash_recovered" ||
+      ev.kind === "invalid" ||
+      ev.kind === "timeout" ||
+      ev.kind === "contract_violation";
     const isPostCommit = ev.kind === "post_commit_failure";
     const isAsyncPostReturn = ev.kind === "async_post_return_error";
 
     if (!isConfirmedInRequest && !isPostCommit && !isAsyncPostReturn) {
       continue;
+    }
+
+    if (ev.capturedCase && ev.capturedCase.input !== undefined && isConfirmedInRequest) {
+      const fp = fingerprintError(ev.errorMessage || ev.reason || ev.kind, ev.location);
+      upsertEncryptedCaseSync(db, {
+        flag: rel.flag,
+        kind: ev.kind,
+        fingerprint: fp.fingerprint,
+        traits: ev.traits,
+        payload: ev.capturedCase,
+        ttlSeconds: rel.settings.capture?.ttlSeconds,
+        timestamp: ev.timestamp || nowIso,
+      });
+      learnInputShapeFromValue(rel, ev.capturedCase.input);
     }
 
     const reason = ev.reason || ev.errorMessage || ev.kind;
@@ -666,6 +707,32 @@ export async function processIngestEvents(
   return { processed: events.length, escalatedFlags: Array.from(escalatedFlags) };
 }
 
+export function assertProofGateAllowsExposureIncrease(params: {
+  db: ParachuteDbState;
+  flag: string;
+  sessionUser?: UserAccountRecord | null;
+  verifiedPasskeyUser?: UserAccountRecord | null;
+  overrideReason?: string;
+}): { overridden: boolean; overrideReason?: string } {
+  const latestProof = getLatestProofForFlag(params.db, params.flag);
+  if (!latestProof || latestProof.passed) {
+    return { overridden: false };
+  }
+  const cleanReason = params.overrideReason?.trim();
+  if (
+    params.sessionUser?.role === "owner" &&
+    params.verifiedPasskeyUser?.id === params.sessionUser.id &&
+    cleanReason &&
+    cleanReason.length > 0
+  ) {
+    return { overridden: true, overrideReason: cleanReason };
+  }
+  throw new ParachuteAuthError(
+    403,
+    `Proof gate failed for '${params.flag}' (${latestProof.summaryText}). Fix the failing cases and re-run replay/synth, or an 'owner' must provide a written override reason with their passkey.`
+  );
+}
+
 export async function updateReleaseSettings(params: {
   db: ParachuteDbState;
   sync: FlagsmithSyncAdapter;
@@ -674,6 +741,7 @@ export async function updateReleaseSettings(params: {
   keyRecord: ParachuteApiKeyRecord | null;
   sessionUser?: UserAccountRecord | null;
   passkeyAssertion?: { challengeId?: string; response?: any };
+  overrideReason?: string;
 }): Promise<ParachuteSettings> {
   const rel = ensureReleaseRecord(params.db, params.flag, params.keyRecord?.projectId ?? 1);
   const check = isRiskRaisingPatch(rel.settings, params.patch);
@@ -685,6 +753,7 @@ export async function updateReleaseSettings(params: {
       fromMode: rel.settings.mode,
       toMode: params.patch.mode ?? rel.settings.mode,
       settingsPatch: params.patch as Record<string, unknown>,
+      overrideReason: params.overrideReason,
     });
     verifiedPasskeyUser = ver.verifiedBy;
   }
@@ -699,6 +768,17 @@ export async function updateReleaseSettings(params: {
     currentSettings: rel.settings,
     nextSettingsPatch: params.patch,
   });
+
+  let proofOverride: { overridden: boolean; overrideReason?: string } = { overridden: false };
+  if (check.raising) {
+    proofOverride = assertProofGateAllowsExposureIncrease({
+      db: params.db,
+      flag: params.flag,
+      sessionUser: params.sessionUser,
+      verifiedPasskeyUser,
+      overrideReason: params.overrideReason,
+    });
+  }
 
   if (!rel.featureId) {
     const prov = await params.sync.ensureReleaseProvisioned(params.flag);
@@ -727,10 +807,12 @@ export async function updateReleaseSettings(params: {
   appendAuditLog(params.db, {
     flag: params.flag,
     category: "settings",
-    action: "settings_update",
+    action: proofOverride.overridden ? "proof_gate_override" : "settings_update",
     actor,
     actorRole: verifiedPasskeyUser ? `${verifiedPasskeyUser.role}+passkey` : params.sessionUser?.role || params.keyRecord?.scope || "system",
-    detail: `Updated settings to v${updated.version} (mode=${updated.mode}, timeout=${updated.timeoutMs}ms)`,
+    detail: proofOverride.overridden
+      ? `Owner overrode failed Proof Gate with reason "${proofOverride.overrideReason}" -> v${updated.version} (mode=${updated.mode})`
+      : `Updated settings to v${updated.version} (mode=${updated.mode}, timeout=${updated.timeoutMs}ms)`,
   });
 
   if (updated.mode === "released" && prevMode !== "released") {
@@ -772,6 +854,7 @@ export async function undoReleaseSettings(params: {
   keyRecord: ParachuteApiKeyRecord | null;
   sessionUser?: UserAccountRecord | null;
   passkeyAssertion?: { challengeId?: string; response?: any };
+  overrideReason?: string;
 }): Promise<ParachuteSettings | null> {
   const rel = ensureReleaseRecord(params.db, params.flag, params.keyRecord?.projectId ?? 1);
   const peekPrev = rel.settingsHistory[rel.settingsHistory.length - 1];
@@ -783,6 +866,7 @@ export async function undoReleaseSettings(params: {
       actionType: "settings_undo",
       fromMode: rel.settings.mode,
       toMode: peekPrev?.mode ?? rel.settings.mode,
+      overrideReason: params.overrideReason,
     });
     verifiedPasskeyUser = ver.verifiedBy;
   }
@@ -797,6 +881,16 @@ export async function undoReleaseSettings(params: {
     currentSettings: rel.settings,
     nextSettingsPatch: peekPrev,
   });
+  let proofOverride: { overridden: boolean; overrideReason?: string } = { overridden: false };
+  if (check.raising) {
+    proofOverride = assertProofGateAllowsExposureIncrease({
+      db: params.db,
+      flag: params.flag,
+      sessionUser: params.sessionUser,
+      verifiedPasskeyUser,
+      overrideReason: params.overrideReason,
+    });
+  }
   const actor = verifiedPasskeyUser?.username || params.sessionUser?.username || params.keyRecord?.name || "system";
   const reverted = undoSettingsVersion(rel, actor);
   if (!reverted) return null;
@@ -809,10 +903,12 @@ export async function undoReleaseSettings(params: {
   appendAuditLog(params.db, {
     flag: params.flag,
     category: "settings",
-    action: "settings_undo",
+    action: proofOverride.overridden ? "proof_gate_override" : "settings_undo",
     actor,
     actorRole: verifiedPasskeyUser ? `${verifiedPasskeyUser.role}+passkey` : params.sessionUser?.role || params.keyRecord?.scope || "system",
-    detail: `Reverted settings to v${reverted.version} (mode=${reverted.mode})`,
+    detail: proofOverride.overridden
+      ? `Owner overrode failed Proof Gate on undo with reason "${proofOverride.overrideReason}" -> v${reverted.version}`
+      : `Reverted settings to v${reverted.version} (mode=${reverted.mode})`,
   });
   return reverted;
 }
@@ -825,6 +921,7 @@ export async function performRiskAction(params: {
   keyRecord: ParachuteApiKeyRecord | null;
   sessionUser?: UserAccountRecord | null;
   passkeyAssertion?: { challengeId?: string; response?: any };
+  overrideReason?: string;
   reason?: string;
   identity?: string;
   trait?: string;
@@ -849,6 +946,7 @@ export async function performRiskAction(params: {
       fromMode: rel.settings.mode,
       toMode: params.targetMode ?? rel.settings.mode,
       identity: params.identity,
+      overrideReason: params.overrideReason,
     });
     verifiedPasskeyUser = ver.verifiedBy;
   }
@@ -863,6 +961,16 @@ export async function performRiskAction(params: {
     currentSettings: rel.settings,
     nextSettingsPatch: params.targetMode ? { mode: params.targetMode } : undefined,
   });
+  let proofOverride: { overridden: boolean; overrideReason?: string } = { overridden: false };
+  if (isRaising && (params.action === "promote" || params.action === "raise_risk" || patchCheck.raising)) {
+    proofOverride = assertProofGateAllowsExposureIncrease({
+      db: params.db,
+      flag: params.flag,
+      sessionUser: params.sessionUser,
+      verifiedPasskeyUser,
+      overrideReason: params.overrideReason,
+    });
+  }
   const actor = verifiedPasskeyUser?.username || params.sessionUser?.username || params.keyRecord?.name || "system";
 
   if (params.action === "lower_mode") {
@@ -944,10 +1052,12 @@ export async function performRiskAction(params: {
     appendAuditLog(params.db, {
       flag: params.flag,
       category: "settings",
-      action: params.action,
+      action: proofOverride.overridden ? "proof_gate_override" : params.action,
       actor,
       actorRole: verifiedPasskeyUser ? `${verifiedPasskeyUser.role}+passkey` : params.sessionUser?.role || "system",
-      detail: `Passkey-verified promotion to ${nextMode} (v${updated.version})`,
+      detail: proofOverride.overridden
+        ? `Owner overrode failed Proof Gate with reason "${proofOverride.overrideReason}" -> promoted to ${nextMode} (v${updated.version})`
+        : `Passkey-verified promotion to ${nextMode} (v${updated.version})`,
     });
   } else if (params.action === "unquarantine" && params.identity) {
     const remaining: QuarantineRecord[] = [];
@@ -976,7 +1086,10 @@ export async function performRiskAction(params: {
   return rel;
 }
 
-export function buildReleaseApiView(rel: ReleaseRecord) {
+export function buildReleaseApiView(rel: ReleaseRecord, db?: ParachuteDbState) {
+  const casesList = db?.cases?.[rel.flag] ?? [];
+  const proofsList = db?.proofs?.[rel.flag] ?? [];
+  const latestProof = proofsList.length > 0 ? proofsList[proofsList.length - 1] : null;
   return {
     flag: rel.flag,
     projectId: rel.projectId,
@@ -994,6 +1107,9 @@ export function buildReleaseApiView(rel: ReleaseRecord) {
     escalations: rel.escalations,
     recentStreamEvents: (rel.recentStreamEvents ?? []).slice(-40),
     learnedContract: rel.settings.learnedContract ?? null,
+    casesCount: casesList.length,
+    latestProof,
+    proofHistory: proofsList.slice(-10).reverse(),
     flagsmithSyncStatus: {
       pushedAt: rel.lastFlagsmithPushAt ?? rel.settings.updatedAt,
       sdkPickedUpAt: rel.sdkPickedUpAt ?? null,

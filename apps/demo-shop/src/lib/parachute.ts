@@ -71,6 +71,11 @@ export async function quoteDemoCheckoutPrice(params: {
       shadowKind: "refactor",
       timeoutMs: params.timeoutMs ?? 250,
       validators: { requiredFields: ["total"], nonNegativeFields: ["total"] },
+      capture: {
+        enabled: true,
+        fieldAllowlist: ["isGuest", "coupon", "subtotal", "scenario"],
+        maxBytes: 8192,
+      },
     });
   } else {
     // Ensure no lingering static override blocks live Flagsmith local-eval overrides
@@ -80,27 +85,42 @@ export async function quoteDemoCheckoutPrice(params: {
   const basePrice = 129.99;
   const hasCoupon = params.coupon === "LOYALTY10";
   const isBothFailed = params.scenario === "both-failed";
-  const quote = await client.release<PricingQuote>(
+  const quote = await client.release<PricingQuote, {
+    userId: string;
+    isGuest: boolean;
+    coupon: string | null;
+    subtotal: number;
+    scenario: string;
+  }>(
     flag,
     {
+      input: {
+        userId: params.userId,
+        isGuest: params.isGuest,
+        coupon: params.coupon || null,
+        subtotal: basePrice,
+        scenario: params.scenario,
+      },
       sideEffects: "none",
-      current: () => {
+      current: (inp) => {
+        const couponApplied = inp.coupon === "LOYALTY10";
         if (isBothFailed) {
           throw new Error("Invalid cart payload (both_failed)");
         }
         return {
-          total: hasCoupon ? 116.99 : basePrice,
-          discount: hasCoupon ? 13.0 : 0,
-          couponCode: hasCoupon ? "LOYALTY10" : null,
+          total: couponApplied ? 116.99 : inp.subtotal,
+          discount: couponApplied ? 13.0 : 0,
+          couponCode: couponApplied ? "LOYALTY10" : null,
           source: "current",
         };
       },
-      next: async (ctx) => {
+      next: async (inp, ctx) => {
+        const couponApplied = inp.coupon === "LOYALTY10";
         if (isBothFailed) {
           throw new Error("Invalid cart payload in next (both_failed)");
         }
         // Planted bug 1: Guest-only crash
-        if ((params.scenario === "guest-crash" || process.env.PLANTED_BUG === "true") && params.isGuest) {
+        if ((params.scenario === "guest-crash" || process.env.PLANTED_BUG === "true") && inp.isGuest) {
           const discountCfg: any = undefined;
           return {
             total: 116.99,
@@ -124,8 +144,8 @@ export async function quoteDemoCheckoutPrice(params: {
         // Planted bug 2: Wrong-price logic bug on coupon + guest
         if (
           (params.scenario === "wrong-price" || process.env.WRONG_PRICE_MODE === "true") &&
-          params.isGuest &&
-          hasCoupon
+          inp.isGuest &&
+          couponApplied
         ) {
           return {
             total: 999.99,
@@ -136,9 +156,9 @@ export async function quoteDemoCheckoutPrice(params: {
         }
 
         return {
-          total: hasCoupon ? 116.99 : basePrice,
-          discount: hasCoupon ? 13.0 : 0,
-          couponCode: hasCoupon ? "LOYALTY10" : null,
+          total: couponApplied ? 116.99 : inp.subtotal,
+          discount: couponApplied ? 13.0 : 0,
+          couponCode: couponApplied ? "LOYALTY10" : null,
           source: "next",
         };
       },

@@ -1,0 +1,58 @@
+name: Parachute Proof Gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_call:
+    inputs:
+      flags:
+        required: false
+        type: string
+        default: ""
+      synth-count:
+        required: false
+        type: string
+        default: "500"
+      seed:
+        required: false
+        type: string
+        default: "42"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  proof-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies & build Core
+        run: |
+          pnpm install --frozen-lockfile || pnpm install
+          pnpm --filter @parachute-dev/shared --filter @parachute-dev/flagsmith-client --filter @parachute-dev/ai --filter @parachute-dev/sdk build
+          pnpm --filter @nightwatch/core build
+
+      - name: Run Parachute Proof Gate
+        uses: ./.github/actions/parachute-proof
+        with:
+          flags: ${{ inputs.flags }}
+          synth-count: ${{ inputs.synth-count }}
+          seed: ${{ inputs.seed }}
+          core-url: ${{ vars.PARACHUTE_CORE_URL }}
+          core-api-key: ${{ secrets.PARACHUTE_CORE_API_KEY }}

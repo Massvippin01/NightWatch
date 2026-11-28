@@ -14,9 +14,10 @@ from datetime import datetime, timezone
 from typing import Any, Callable, TypeVar
 
 from .compare import SchemaContractLearner, diff_values, verify_learned_contract
-from .redact import redact_string, redact_value
+from .redact import apply_field_allowlist, redact_string, redact_value, truncate_to_max_bytes
 
 T = TypeVar("T")
+_UNSET = object()
 
 _ACTIVE_FLAG_CTX: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "parachute_active_flag", default=None
@@ -109,6 +110,7 @@ class ParachuteClient:
         self._queue: list[dict[str, Any]] = []
         self._dropped_count: int = 0
         self._reported_dropped_count: int = 0
+        self._captured_count_by_flag: dict[str, int] = {}
         self._lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=8)
         self._config_executor = ThreadPoolExecutor(max_workers=4)
@@ -270,12 +272,59 @@ class ParachuteClient:
         except Exception:
             pass
 
+    def _maybe_build_captured_case(
+        self,
+        *,
+        flag: str,
+        cfg: dict[str, Any],
+        side_effects: str,
+        kind: str,
+        has_input: bool,
+        raw_input: Any,
+        current_result: Any = _UNSET,
+        next_result: Any = _UNSET,
+        next_error: str | None = None,
+        traits: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        policy = cfg.get("capture") if isinstance(cfg, dict) else None
+        if not isinstance(policy, dict) or not policy.get("enabled"):
+            return None
+        if side_effects != "none" and not policy.get("allowWithSideEffects"):
+            return None
+        sample_rate = float(policy.get("sampleRate", 1.0))
+        if sample_rate <= 0 or (sample_rate < 1.0 and self.rng() >= sample_rate):
+            return None
+        max_cases = int(policy.get("maxCases", 500))
+        with self._lock:
+            seen = self._captured_count_by_flag.get(flag, 0)
+            if seen >= max_cases:
+                return None
+            self._captured_count_by_flag[flag] = seen + 1
+        max_bytes = max(128, int(policy.get("maxBytes", 8192)))
+        allow_in = apply_field_allowlist(raw_input, policy.get("fieldAllowlist")) if has_input else None
+        safe_input = truncate_to_max_bytes(redact_value(allow_in), max_bytes)
+        payload: dict[str, Any] = {
+            "flag": flag,
+            "kind": kind,
+            "input": safe_input,
+            "traits": redact_value(traits) or {},
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        if current_result is not _UNSET:
+            payload["currentResult"] = truncate_to_max_bytes(redact_value(current_result), max(512, max_bytes // 2))
+        if next_result is not _UNSET:
+            payload["nextResult"] = truncate_to_max_bytes(redact_value(next_result), max(512, max_bytes // 2))
+        if next_error:
+            payload["nextError"] = redact_string(next_error)
+        return payload
+
     def release(
         self,
         flag: str,
         *,
-        current: Callable[[], T],
-        next: Callable[[ReleaseContext], T],
+        input: Any = _UNSET,
+        current: Callable[..., T],
+        next: Callable[..., T],
         side_effects: str,
         validate: Callable[[T], bool] | None = None,
         compare: Callable[[T, T], bool] | None = None,
@@ -283,6 +332,10 @@ class ParachuteClient:
         traits: dict[str, Any] | None = None,
     ) -> T:
         tr = traits or {}
+        has_input = input is not _UNSET
+        invoke_current = (lambda: current(input)) if has_input else (lambda: current())
+        invoke_next = (lambda c: next(input, c)) if has_input else (lambda c: next(c))
+
         try:
             cfg = self._resolve_config(flag, identity, tr)
         except Exception:
@@ -290,7 +343,7 @@ class ParachuteClient:
 
         mode = cfg.get("mode", "off")
         if mode == "off":
-            return current()
+            return invoke_current()
 
         if mode == "shadow" and side_effects != "none":
             self._emit({
@@ -301,10 +354,10 @@ class ParachuteClient:
                 "traits": tr,
                 "reason": f"Shadow mode refused because side_effects must be explicitly 'none' (got {side_effects!r})",
             })
-            return current()
+            return invoke_current()
 
         if mode == "shadow":
-            current_val = current()
+            current_val = invoke_current()
             contract = self._contract_learner.observe(flag, current_val)
             cal_sample = float(cfg.get("calibrationSample", 0.1))
             sh_sample = float(cfg.get("shadowSample", 1.0))
@@ -315,7 +368,7 @@ class ParachuteClient:
                     try:
                         if do_cal:
                             try:
-                                second = current()
+                                second = invoke_current()
                                 cal_diffs = diff_values(current_val, second)
                                 if cal_diffs:
                                     s = self._noisy_by_flag.setdefault(flag, set())
@@ -328,26 +381,42 @@ class ParachuteClient:
                         ctx = ReleaseContext()
                         t0 = time.monotonic()
                         try:
-                            nv = next(ctx)
+                            nv = invoke_next(ctx)
                         except Exception as ex:
-                            self._emit({
+                            cap = self._maybe_build_captured_case(
+                                flag=flag, cfg=cfg, side_effects=side_effects, kind="shadow_error",
+                                has_input=has_input, raw_input=input, current_result=current_val,
+                                next_error=str(ex), traits=tr,
+                            )
+                            ev: dict[str, Any] = {
                                 "flag": flag,
                                 "kind": "shadow_error",
                                 "mode": "shadow",
                                 "identity": identity,
                                 "traits": tr,
                                 "error_message": str(ex),
-                            })
+                            }
+                            if cap:
+                                ev["capturedCase"] = cap
+                            self._emit(ev)
                             return
                         if validate is not None and not validate(nv):
-                            self._emit({
+                            cap = self._maybe_build_captured_case(
+                                flag=flag, cfg=cfg, side_effects=side_effects, kind="invalid",
+                                has_input=has_input, raw_input=input, current_result=current_val,
+                                next_result=nv, next_error="Shadow validate() returned False", traits=tr,
+                            )
+                            ev = {
                                 "flag": flag,
                                 "kind": "shadow_error",
                                 "mode": "shadow",
                                 "identity": identity,
                                 "traits": tr,
                                 "reason": "Shadow validate() returned False",
-                            })
+                            }
+                            if cap:
+                                ev["capturedCase"] = cap
+                            self._emit(ev)
                             return
                         if cfg.get("shadowKind", "refactor") == "behaviour_change":
                             self._emit({
@@ -361,13 +430,21 @@ class ParachuteClient:
                             return
                         if compare is not None:
                             eq = bool(compare(current_val, nv))
-                            self._emit({
+                            cap = None if eq else self._maybe_build_captured_case(
+                                flag=flag, cfg=cfg, side_effects=side_effects, kind="shadow_mismatch",
+                                has_input=has_input, raw_input=input, current_result=current_val,
+                                next_result=nv, next_error="Custom compare() returned False", traits=tr,
+                            )
+                            ev = {
                                 "flag": flag,
                                 "kind": "shadow_match" if eq else "shadow_mismatch",
                                 "mode": "shadow",
                                 "identity": identity,
                                 "traits": tr,
-                            })
+                            }
+                            if cap:
+                                ev["capturedCase"] = cap
+                            self._emit(ev)
                             return
                         cmp_cfg = cfg.get("compare") or {}
                         diffs = diff_values(
@@ -378,7 +455,12 @@ class ParachuteClient:
                             numeric_tolerance=float(cmp_cfg.get("numericTolerance", 0.0)),
                             unordered_arrays=cmp_cfg.get("unorderedArrays"),
                         )
-                        self._emit({
+                        cap = self._maybe_build_captured_case(
+                            flag=flag, cfg=cfg, side_effects=side_effects, kind="shadow_mismatch",
+                            has_input=has_input, raw_input=input, current_result=current_val,
+                            next_result=nv, next_error=f"Shadow mismatch at {diffs[0]['path']}", traits=tr,
+                        ) if diffs else None
+                        ev = {
                             "flag": flag,
                             "kind": "shadow_mismatch" if diffs else "shadow_match",
                             "mode": "shadow",
@@ -386,7 +468,10 @@ class ParachuteClient:
                             "traits": tr,
                             "diffs": diffs or None,
                             "learned_contract": contract,
-                        })
+                        }
+                        if cap:
+                            ev["capturedCase"] = cap
+                        self._emit(ev)
                     except Exception:
                         pass
 
@@ -410,8 +495,9 @@ class ParachuteClient:
         t0 = time.monotonic()
         next_val: Any = None
         validation_err: ValueError | None = None
+        failure_cat = "invalid"
         try:
-            next_val = next(ctx)
+            next_val = invoke_next(ctx)
         except Exception as next_err:
             ctx._fallback_chosen = True
             if ctx.is_committed():
@@ -426,8 +512,13 @@ class ParachuteClient:
                 })
                 raise
             try:
-                fallback = current()
-                self._emit({
+                fallback = invoke_current()
+                cap = self._maybe_build_captured_case(
+                    flag=flag, cfg=cfg, side_effects=side_effects, kind="regression_recovered",
+                    has_input=has_input, raw_input=input, current_result=fallback,
+                    next_error=str(next_err), traits=tr,
+                )
+                ev = {
                     "flag": flag,
                     "kind": "regression_recovered",
                     "mode": mode,
@@ -435,7 +526,10 @@ class ParachuteClient:
                     "traits": tr,
                     "error_message": str(next_err),
                     "reason": str(next_err),
-                })
+                }
+                if cap:
+                    ev["capturedCase"] = cap
+                self._emit(ev)
                 return fallback
             except Exception as cur_err:
                 self._emit({
@@ -466,6 +560,7 @@ class ParachuteClient:
                     enforce_in_behaviour_change=bool(cfg.get("enforceContractInBehaviourChange", False)),
                 )
                 if not ok:
+                    failure_cat = "contract_violation"
                     validation_err = ValueError(reason or "Learned contract failed")
         except Exception as internal_err:
             if ctx.is_committed():
@@ -479,7 +574,7 @@ class ParachuteClient:
                 "error_message": str(internal_err),
                 "reason": "Internal exception in validator/contract; fallback without regression",
             })
-            return current()
+            return invoke_current()
 
         if validation_err is not None:
             ctx._fallback_chosen = True
@@ -494,15 +589,23 @@ class ParachuteClient:
                 })
                 raise validation_err
             try:
-                fallback = current()
-                self._emit({
+                fallback = invoke_current()
+                cap = self._maybe_build_captured_case(
+                    flag=flag, cfg=cfg, side_effects=side_effects, kind=failure_cat,
+                    has_input=has_input, raw_input=input, current_result=fallback,
+                    next_result=next_val, next_error=str(validation_err), traits=tr,
+                )
+                ev = {
                     "flag": flag,
                     "kind": "regression_recovered",
                     "mode": mode,
                     "identity": identity,
                     "traits": tr,
                     "error_message": str(validation_err),
-                })
+                }
+                if cap:
+                    ev["capturedCase"] = cap
+                self._emit(ev)
                 return fallback
             except Exception as cur_err:
                 self._emit({

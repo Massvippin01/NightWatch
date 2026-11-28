@@ -7,13 +7,24 @@ import {
   verifyLearnedContract,
 } from "./compare.js";
 import { FlagConfigStore, type ConfigStoreOptions } from "./config.js";
-import { extractErrorLocation, redactValue } from "./redact.js";
+import {
+  applyFieldAllowlist,
+  extractErrorLocation,
+  redactString,
+  redactValue,
+  truncateToMaxBytes,
+} from "./redact.js";
 import { ParachuteEventQueue, type TransportOptions } from "./transport.js";
 import type {
+  CapturedCasePayload,
+  CapturePolicyConfig,
   ParachuteFlagConfig,
   ReleaseCaller,
   ReleaseContext,
   ReleaseSpec,
+  ReleaseSpecNoInput,
+  ReleaseSpecWithInput,
+  SideEffectsMode,
 } from "./types.js";
 
 class ParachuteValidationFailure extends Error {
@@ -53,6 +64,7 @@ export class ParachuteClient {
   private readonly defaultMaxConcurrentShadow: number;
   private activeShadowCount = 0;
   private readonly pendingShadows = new Set<Promise<void>>();
+  private readonly capturedCountByFlag = new Map<string, number>();
 
   constructor(opts: ParachuteClientOptions = {}) {
     this.configStore = new FlagConfigStore({
@@ -112,13 +124,93 @@ export class ParachuteClient {
     }
   }
 
+  private maybeBuildCapturedCase(params: {
+    flag: string;
+    cfg: ParachuteFlagConfig;
+    sideEffects: SideEffectsMode;
+    kind: CapturedCasePayload["kind"];
+    hasInput: boolean;
+    input: unknown;
+    currentResult?: unknown;
+    nextResult?: unknown;
+    nextError?: string;
+    traits: Record<string, string | number | boolean>;
+  }): CapturedCasePayload | undefined {
+    const policy: CapturePolicyConfig | undefined = params.cfg.capture;
+    if (!policy?.enabled) return undefined;
+    if (params.sideEffects !== "none" && !policy.allowWithSideEffects) {
+      return undefined;
+    }
+    const sampleRate = typeof policy.sampleRate === "number" ? policy.sampleRate : 1.0;
+    if (sampleRate <= 0 || (sampleRate < 1 && this.rng() >= sampleRate)) {
+      return undefined;
+    }
+    const maxCases = typeof policy.maxCases === "number" && policy.maxCases > 0 ? policy.maxCases : 500;
+    const seenCount = this.capturedCountByFlag.get(params.flag) ?? 0;
+    if (seenCount >= maxCases) return undefined;
+
+    const maxBytes = typeof policy.maxBytes === "number" && policy.maxBytes > 128 ? policy.maxBytes : 8192;
+    const allowlistedInput = params.hasInput
+      ? applyFieldAllowlist(params.input, policy.fieldAllowlist)
+      : null;
+    const itemBudget = Math.max(128, Math.floor(maxBytes * 0.6));
+    let safeInput = truncateToMaxBytes(redactValue(allowlistedInput), itemBudget);
+    const safeCurrent =
+      params.currentResult !== undefined
+        ? truncateToMaxBytes(redactValue(params.currentResult), Math.max(128, Math.floor(maxBytes * 0.25)))
+        : undefined;
+    const safeNext =
+      params.nextResult !== undefined
+        ? truncateToMaxBytes(redactValue(params.nextResult), Math.max(128, Math.floor(maxBytes * 0.25)))
+        : undefined;
+    const safeErr = params.nextError ? redactString(params.nextError) : undefined;
+
+    const payload: CapturedCasePayload = {
+      flag: params.flag,
+      kind: params.kind,
+      input: safeInput,
+      ...(safeCurrent !== undefined ? { currentResult: safeCurrent } : {}),
+      ...(safeNext !== undefined ? { nextResult: safeNext } : {}),
+      ...(safeErr ? { nextError: safeErr } : {}),
+      traits: (redactValue(params.traits) as Record<string, string | number | boolean>) ?? {},
+      timestamp: new Date().toISOString(),
+    };
+    const totalBytes = Buffer.byteLength(JSON.stringify(payload), "utf8");
+    if (totalBytes > maxBytes) {
+      const overhead = totalBytes - Buffer.byteLength(JSON.stringify(safeInput) ?? "null", "utf8");
+      const remaining = Math.max(64, maxBytes - overhead - 16);
+      payload.input = truncateToMaxBytes(safeInput, remaining);
+      if (Buffer.byteLength(JSON.stringify(payload), "utf8") > maxBytes) {
+        payload.input = "[TRUNCATED_MAX_BYTES]";
+      }
+    }
+
+    this.capturedCountByFlag.set(params.flag, seenCount + 1);
+    return payload;
+  }
+
   async release<T>(
     flag: string,
-    spec: ReleaseSpec<T>,
+    spec: ReleaseSpecNoInput<T>,
+    caller: ReleaseCaller
+  ): Promise<T>;
+  async release<T, I>(
+    flag: string,
+    spec: ReleaseSpecWithInput<T, I>,
+    caller: ReleaseCaller
+  ): Promise<T>;
+  async release<T, I = any>(
+    flag: string,
+    spec: ReleaseSpec<T, I>,
     caller: ReleaseCaller
   ): Promise<T> {
     const identity = caller?.identity || "anonymous";
     const traits = caller?.traits ?? {};
+    const hasInput =
+      Object.prototype.hasOwnProperty.call(spec, "input") && (spec as any).input !== undefined;
+    const rawInput = hasInput ? (spec as any).input : undefined;
+    const invokeCurrent = () =>
+      hasInput ? (spec.current as (inp: I) => T | Promise<T>)(rawInput) : (spec.current as () => T | Promise<T>)();
 
     let cfg: ParachuteFlagConfig;
     try {
@@ -129,7 +221,7 @@ export class ParachuteClient {
 
     // G4 / off: unknown, disabled, or quarantined -> always run current()
     if (!cfg || cfg.mode === "off") {
-      return await spec.current();
+      return await invokeCurrent();
     }
 
     // SPEC Mechanism 2 / Hole 3: shadow runs ONLY when sideEffects === "none" explicitly
@@ -143,7 +235,7 @@ export class ParachuteClient {
         reason: `Shadow mode refused because sideEffects must be explicitly 'none' (got '${String((spec as any).sideEffects)}')`,
         timestamp: new Date().toISOString(),
       });
-      return await spec.current();
+      return await invokeCurrent();
     }
 
     if (cfg.mode === "shadow") {
@@ -154,13 +246,22 @@ export class ParachuteClient {
     return await this.runLiveWithParachute(flag, spec, cfg, identity, traits);
   }
 
-  private async runLiveWithParachute<T>(
+  private async runLiveWithParachute<T, I = any>(
     flag: string,
-    spec: ReleaseSpec<T>,
+    spec: ReleaseSpec<T, I>,
     cfg: ParachuteFlagConfig,
     identity: string,
     traits: Record<string, string | number | boolean>
   ): Promise<T> {
+    const hasInput =
+      Object.prototype.hasOwnProperty.call(spec, "input") && (spec as any).input !== undefined;
+    const rawInput = hasInput ? (spec as any).input : undefined;
+    const invokeCurrent = () =>
+      hasInput ? (spec.current as (inp: I) => T | Promise<T>)(rawInput) : (spec.current as () => T | Promise<T>)();
+    const invokeNext = (c: ReleaseContext) =>
+      hasInput
+        ? (spec.next as (inp: I, ctx: ReleaseContext) => T | Promise<T>)(rawInput, c)
+        : (spec.next as (ctx: ReleaseContext) => T | Promise<T>)(c);
     const timeoutMs = cfg.timeoutMs ?? this.defaultTimeoutMs;
     const scope: AsyncFlagScope = { flag, identity, traits, mode: cfg.mode === "released" ? "released" : "live" };
     let commitCount = 0;
@@ -203,7 +304,7 @@ export class ParachuteClient {
 
     try {
       nextVal = await this.als.run(scope, async () => {
-        const execPromise = Promise.resolve().then(() => spec.next(ctx));
+        const execPromise = Promise.resolve().then(() => invokeNext(ctx));
         // Hole 2: ensure late rejections after timeout are caught and recorded cleanly (never unhandledRejection)
         execPromise.catch((lateErr) => {
           if (raceSettled && (timedOut || fallbackChosen)) {
@@ -263,17 +364,31 @@ export class ParachuteClient {
 
       // Mechanism 1 Differential Failure: run current() on the exact same request
       try {
-        const currentVal = await spec.current();
+        const currentVal = await invokeCurrent();
+        const errMsg = nextErr instanceof Error ? nextErr.message : String(nextErr);
+        const capKind: CapturedCasePayload["kind"] = timedOut ? "timeout" : "regression_recovered";
+        const capturedCase = this.maybeBuildCapturedCase({
+          flag,
+          cfg,
+          sideEffects: spec.sideEffects,
+          kind: capKind,
+          hasInput,
+          input: rawInput,
+          currentResult: currentVal,
+          nextError: errMsg,
+          traits,
+        });
         this.eventQueue.enqueue({
           flag,
           kind: "regression_recovered",
           mode: cfg.mode,
           identity,
           traits,
-          reason: nextErr instanceof Error ? nextErr.message : String(nextErr),
-          errorMessage: nextErr instanceof Error ? nextErr.message : String(nextErr),
+          reason: errMsg,
+          errorMessage: errMsg,
           location: extractErrorLocation(nextErr),
           latencyMs,
+          ...(capturedCase ? { capturedCase } : {}),
           timestamp: new Date().toISOString(),
         });
         return currentVal;
@@ -297,6 +412,7 @@ export class ParachuteClient {
 
     // Hole 6: Isolate Parachute/validator/contract internal exceptions from release regressions
     let validationFailure: ParachuteValidationFailure | null = null;
+    let failureCategory: "invalid" | "contract_violation" = "invalid";
     try {
       if (spec.validate) {
         const valid = await spec.validate(nextVal);
@@ -319,6 +435,7 @@ export class ParachuteClient {
           enforceInBehaviourChange: cfg.enforceContractInBehaviourChange,
         });
         if (!contractCheck.valid) {
+          failureCategory = "contract_violation";
           validationFailure = new ParachuteValidationFailure(contractCheck.reason || "Parachute learned contract violated");
         }
       }
@@ -336,7 +453,7 @@ export class ParachuteClient {
         latencyMs: Date.now() - tStart,
         timestamp: new Date().toISOString(),
       });
-      return await spec.current();
+      return await invokeCurrent();
     }
 
     if (validationFailure) {
@@ -357,7 +474,19 @@ export class ParachuteClient {
         throw validationFailure;
       }
       try {
-        const currentVal = await spec.current();
+        const currentVal = await invokeCurrent();
+        const capturedCase = this.maybeBuildCapturedCase({
+          flag,
+          cfg,
+          sideEffects: spec.sideEffects,
+          kind: failureCategory,
+          hasInput,
+          input: rawInput,
+          currentResult: currentVal,
+          nextResult: nextVal,
+          nextError: validationFailure.message,
+          traits,
+        });
         this.eventQueue.enqueue({
           flag,
           kind: "regression_recovered",
@@ -367,6 +496,7 @@ export class ParachuteClient {
           reason: validationFailure.message,
           errorMessage: validationFailure.message,
           latencyMs,
+          ...(capturedCase ? { capturedCase } : {}),
           timestamp: new Date().toISOString(),
         });
         return currentVal;
@@ -398,16 +528,26 @@ export class ParachuteClient {
     return nextVal;
   }
 
-  private async runShadow<T>(
+  private async runShadow<T, I = any>(
     flag: string,
-    spec: ReleaseSpec<T>,
+    spec: ReleaseSpec<T, I>,
     cfg: ParachuteFlagConfig,
     identity: string,
     traits: Record<string, string | number | boolean>
   ): Promise<T> {
+    const hasInput =
+      Object.prototype.hasOwnProperty.call(spec, "input") && (spec as any).input !== undefined;
+    const rawInput = hasInput ? (spec as any).input : undefined;
+    const invokeCurrent = () =>
+      hasInput ? (spec.current as (inp: I) => T | Promise<T>)(rawInput) : (spec.current as () => T | Promise<T>)();
+    const invokeNext = (c: ReleaseContext) =>
+      hasInput
+        ? (spec.next as (inp: I, ctx: ReleaseContext) => T | Promise<T>)(rawInput, c)
+        : (spec.next as (ctx: ReleaseContext) => T | Promise<T>)(c);
+
     const tCurStart = Date.now();
     // G2: shadow mode ALWAYS returns current()'s exact value (or rethrows current's error)
-    const currentVal = await spec.current();
+    const currentVal = await invokeCurrent();
     const currentLatencyMs = Date.now() - tCurStart;
 
     let learnedContract = cfg.learnedContract;
@@ -430,7 +570,7 @@ export class ParachuteClient {
         try {
           if (shouldCalibrate) {
             try {
-              const secondCur = await spec.current();
+              const secondCur = await invokeCurrent();
               this.calibrator.recordCalibrationPair(flag, currentVal, secondCur, cfg.compare);
             } catch {
               // ignore calibration current() failure
@@ -457,7 +597,7 @@ export class ParachuteClient {
             nextVal = await this.als.run(
               { flag, identity, traits, mode: "shadow" },
               async () => {
-                const execPromise = Promise.resolve().then(() => spec.next(ctx));
+                const execPromise = Promise.resolve().then(() => invokeNext(ctx));
                 execPromise.catch((lateErr) => {
                   if (shadowRaceSettled && shadowTimedOut) {
                     this.eventQueue.enqueue({
@@ -491,18 +631,31 @@ export class ParachuteClient {
           } catch (shadowErr) {
             shadowRaceSettled = true;
             if (shadowTimer) clearTimeout(shadowTimer);
+            const errMsg = shadowErr instanceof Error ? shadowErr.message : String(shadowErr);
+            const capturedCase = this.maybeBuildCapturedCase({
+              flag,
+              cfg,
+              sideEffects: spec.sideEffects,
+              kind: shadowTimedOut ? "timeout" : "shadow_error",
+              hasInput,
+              input: rawInput,
+              currentResult: currentVal,
+              nextError: errMsg,
+              traits,
+            });
             this.eventQueue.enqueue({
               flag,
               kind: "shadow_error",
               mode: "shadow",
               identity,
               traits,
-              reason: shadowErr instanceof Error ? shadowErr.message : String(shadowErr),
-              errorMessage: shadowErr instanceof Error ? shadowErr.message : String(shadowErr),
+              reason: errMsg,
+              errorMessage: errMsg,
               location: extractErrorLocation(shadowErr),
               latencyMs: Date.now() - tNext,
               currentLatencyMs,
               learnedContract,
+              ...(capturedCase ? { capturedCase } : {}),
               timestamp: new Date().toISOString(),
             });
             return;
@@ -513,6 +666,18 @@ export class ParachuteClient {
             if (spec.validate) {
               const ok = await spec.validate(nextVal);
               if (!ok) {
+                const capturedCase = this.maybeBuildCapturedCase({
+                  flag,
+                  cfg,
+                  sideEffects: spec.sideEffects,
+                  kind: "invalid",
+                  hasInput,
+                  input: rawInput,
+                  currentResult: currentVal,
+                  nextResult: nextVal,
+                  nextError: "Shadow validate() returned false",
+                  traits,
+                });
                 this.eventQueue.enqueue({
                   flag,
                   kind: "shadow_error",
@@ -523,6 +688,7 @@ export class ParachuteClient {
                   latencyMs: nextLatencyMs,
                   currentLatencyMs,
                   learnedContract,
+                  ...(capturedCase ? { capturedCase } : {}),
                   timestamp: new Date().toISOString(),
                 });
                 return;
@@ -530,6 +696,18 @@ export class ParachuteClient {
             }
             const decl = runDeclarativeValidators(nextVal, cfg.validators);
             if (!decl.valid) {
+              const capturedCase = this.maybeBuildCapturedCase({
+                flag,
+                cfg,
+                sideEffects: spec.sideEffects,
+                kind: "invalid",
+                hasInput,
+                input: rawInput,
+                currentResult: currentVal,
+                nextResult: nextVal,
+                nextError: decl.reason,
+                traits,
+              });
               this.eventQueue.enqueue({
                 flag,
                 kind: "shadow_error",
@@ -540,6 +718,7 @@ export class ParachuteClient {
                 latencyMs: nextLatencyMs,
                 currentLatencyMs,
                 learnedContract,
+                ...(capturedCase ? { capturedCase } : {}),
                 timestamp: new Date().toISOString(),
               });
               return;
@@ -547,7 +726,6 @@ export class ParachuteClient {
 
             const shadowKind = cfg.shadowKind ?? "refactor";
             if (shadowKind === "behaviour_change") {
-              // Behaviour-change shadow judges failures, invariants (validate above), and latency only
               this.eventQueue.enqueue({
                 flag,
                 kind: "shadow_match",
@@ -566,6 +744,20 @@ export class ParachuteClient {
             // Refactor shadow: compare current vs next with noise cancellation
             if (spec.compare) {
               const equal = spec.compare(currentVal, nextVal);
+              const capturedCase = equal
+                ? undefined
+                : this.maybeBuildCapturedCase({
+                    flag,
+                    cfg,
+                    sideEffects: spec.sideEffects,
+                    kind: "shadow_mismatch",
+                    hasInput,
+                    input: rawInput,
+                    currentResult: currentVal,
+                    nextResult: nextVal,
+                    nextError: "Custom compare() returned false",
+                    traits,
+                  });
               this.eventQueue.enqueue({
                 flag,
                 kind: equal ? "shadow_match" : "shadow_mismatch",
@@ -587,6 +779,7 @@ export class ParachuteClient {
                 latencyMs: nextLatencyMs,
                 currentLatencyMs,
                 learnedContract,
+                ...(capturedCase ? { capturedCase } : {}),
                 timestamp: new Date().toISOString(),
               });
               return;
@@ -597,6 +790,21 @@ export class ParachuteClient {
               ...(cfg.compare ?? {}),
               noisyPaths,
             });
+            const capturedCase =
+              diffs.length === 0
+                ? undefined
+                : this.maybeBuildCapturedCase({
+                    flag,
+                    cfg,
+                    sideEffects: spec.sideEffects,
+                    kind: "shadow_mismatch",
+                    hasInput,
+                    input: rawInput,
+                    currentResult: currentVal,
+                    nextResult: nextVal,
+                    nextError: `Shadow mismatch at ${diffs[0].path}`,
+                    traits,
+                  });
             this.eventQueue.enqueue({
               flag,
               kind: diffs.length === 0 ? "shadow_match" : "shadow_mismatch",
@@ -609,6 +817,7 @@ export class ParachuteClient {
               latencyMs: nextLatencyMs,
               currentLatencyMs,
               learnedContract,
+              ...(capturedCase ? { capturedCase } : {}),
               timestamp: new Date().toISOString(),
             });
           } catch (internalErr) {
@@ -663,8 +872,18 @@ export function getDefaultParachuteClient(): ParachuteClient {
 
 export function release<T>(
   flag: string,
-  spec: ReleaseSpec<T>,
+  spec: ReleaseSpecNoInput<T>,
+  caller: ReleaseCaller
+): Promise<T>;
+export function release<T, I>(
+  flag: string,
+  spec: ReleaseSpecWithInput<T, I>,
+  caller: ReleaseCaller
+): Promise<T>;
+export function release<T, I = any>(
+  flag: string,
+  spec: ReleaseSpec<T, I>,
   caller: ReleaseCaller
 ): Promise<T> {
-  return defaultClient.release(flag, spec, caller);
+  return defaultClient.release(flag, spec as any, caller);
 }

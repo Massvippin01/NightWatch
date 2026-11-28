@@ -142,6 +142,14 @@ export interface AutoActionConfig {
   segmentTraits: string[];
 }
 
+export interface CapturePolicyConfig {
+  enabled: boolean;
+  fieldAllowlist?: string[] | "all-with-redaction";
+  maxBytes?: number;
+  ttlSeconds?: number;
+  allowWithSideEffects?: boolean;
+}
+
 export interface ParachuteSettings {
   mode: ParachuteMode;
   shadowSample: number;
@@ -165,6 +173,7 @@ export interface ParachuteSettings {
   enforceContractInBehaviourChange?: boolean;
   learnedContractMinSamples?: number;
   learnedContractNullMinSamples?: number;
+  capture?: CapturePolicyConfig;
   autoActions: AutoActionConfig;
   notifications?: {
     slack?: boolean;
@@ -282,16 +291,108 @@ export interface FailureFingerprintRecord {
   count: number;
 }
 
+export interface LearnedInputShapeField {
+  types: string[];
+  min?: number;
+  max?: number;
+  examples: unknown[];
+  optional?: boolean;
+}
+
+export interface LearnedInputShape {
+  sampleCount: number;
+  rootTypes: string[];
+  fields: Record<string, LearnedInputShapeField>;
+  updatedAt: string;
+}
+
+export interface CapturedCaseInput {
+  input: unknown;
+  currentResult?: unknown;
+  nextResult?: unknown;
+  nextError?: string;
+}
+
+export interface EncryptedCaseRecord {
+  id: string;
+  flag: string;
+  kind: string;
+  fingerprint: string;
+  inputHash: string;
+  traits: Record<string, string | number | boolean>;
+  timestamp: string;
+  expiresAt: string;
+  /** Base64 AES-256-GCM IV (12 bytes) */
+  iv: string;
+  /** Base64 AES-256-GCM Auth Tag (16 bytes) */
+  tag: string;
+  /** Base64 AES-256-GCM encrypted JSON of { input, currentResult, nextResult, nextError } */
+  ciphertext: string;
+}
+
+export interface ParachuteCase {
+  id: string;
+  flag: string;
+  kind: string;
+  fingerprint: string;
+  inputHash: string;
+  traits: Record<string, string | number | boolean>;
+  timestamp: string;
+  expiresAt: string;
+  input: unknown;
+  currentResult?: unknown;
+  nextResult?: unknown;
+  nextError?: string;
+}
+
+export interface FunctionMapEntry {
+  module: string;
+  current: string;
+  next: string;
+  language: "ts" | "js" | "python";
+  sideEffects?: "none" | "yes";
+  typesFile?: string;
+  mockModule?: string;
+}
+
+export type ParachuteFunctionMap = Record<string, FunctionMapEntry>;
+
+export interface ProofCaseResult {
+  caseId: string;
+  kind: string;
+  passed: boolean;
+  reason?: string;
+  diffs?: Array<{ path: string; current: unknown; next: unknown }>;
+  durationMs: number;
+}
+
+export interface ProofRunRecord {
+  id: string;
+  flag: string;
+  commitSha?: string;
+  branch?: string;
+  ref?: string;
+  totalReal: number;
+  realPassed: number;
+  totalSynthetic: number;
+  syntheticMismatches: number;
+  passed: boolean;
+  summaryText: string;
+  runnerDurationMs: number;
+  createdAt: string;
+  caseResults?: ProofCaseResult[];
+}
+
 export interface ReleaseRecord {
   flag: string;
   projectId: number;
   featureId?: number;
   mvOptionId?: number;
   experimentId?: number;
-  settings: ParachuteSettings;
-  settingsHistory: ParachuteSettings[];
   healthStatus: "healthy" | "unhealthy";
   healthReason?: string;
+  settings: ParachuteSettings;
+  settingsHistory: ParachuteSettings[];
   metrics: {
     usersSaved: number;
     usersHarmed: number;
@@ -301,12 +402,12 @@ export interface ReleaseRecord {
     bothFailedCount: number;
     postCommitCount: number;
     asyncPostReturnCount: number;
-    browserOnlyEvents: number;
+    browserOnlyEvents?: number;
     shadowMatches: number;
     shadowMismatches: number;
     shadowErrors: number;
     droppedEvents: number;
-    rateLimitedEvents: number;
+    rateLimitedEvents?: number;
   };
   confirmedUserIds: string[];
   harmedUserIds: string[];
@@ -322,6 +423,7 @@ export interface ReleaseRecord {
   failureFingerprints: Record<string, FailureFingerprintRecord>;
   escalations: EscalationActionRecord[];
   recentStreamEvents?: LiveStreamEventRecord[];
+  learnedInputShape?: LearnedInputShape;
   lastFlagsmithPushAt?: string;
   sdkPickedUpAt?: string;
   updatedAt: string;
@@ -337,6 +439,8 @@ export interface ParachuteDbState {
   sessions?: UserSessionRecord[];
   webauthnChallenges?: WebAuthnChallengeRecord[];
   auditLog?: AuditEntryRecord[];
+  cases?: Record<string, EncryptedCaseRecord[]>;
+  proofs?: Record<string, ProofRunRecord[]>;
   updatedAt: string;
 }
 
@@ -354,5 +458,6 @@ export interface IncomingParachuteEvent {
   diffs?: unknown[];
   noisyPaths?: string[];
   learnedContract?: ParachuteSettings["learnedContract"];
+  capturedCase?: CapturedCaseInput;
   timestamp?: string;
 }

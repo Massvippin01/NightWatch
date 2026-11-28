@@ -82,6 +82,10 @@ export function normalizeFlagConfig(raw: unknown): ParachuteFlagConfig | null {
         obj.autoActions && typeof obj.autoActions === "object"
           ? (obj.autoActions as ParachuteFlagConfig["autoActions"])
           : undefined,
+      capture:
+        obj.capture && typeof obj.capture === "object"
+          ? (obj.capture as ParachuteFlagConfig["capture"])
+          : undefined,
       version: typeof obj.version === "number" ? obj.version : undefined,
     };
   } catch {

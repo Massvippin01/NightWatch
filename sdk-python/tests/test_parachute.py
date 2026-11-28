@@ -1,4 +1,5 @@
 import asyncio
+import json
 import random
 import pytest
 
@@ -323,6 +324,82 @@ def test_companion_flag_pc_prefix_never_repurposes_app_flag():
     assert out == "old_val"  # shadow mode from pc_new_checkout returns current!
     assert seen_flags == ["pc_new_checkout"]
     assert "new_checkout" not in seen_flags
+
+
+def test_input_capture_only_failures_redacted_allowlist_and_side_effects_guard():
+    events_off: list[dict] = []
+    client_off = ParachuteClient(on_event=events_off.append)
+    client_off.set_static_config("py_cap_off", {"mode": "live"})
+    client_off.release(
+        "py_cap_off",
+        input={"subtotal": 100, "secret": "s3cr3t"},
+        current=lambda inp: {"total": inp["subtotal"]},
+        next=lambda _inp, _ctx: (_ for _ in ()).throw(RuntimeError("boom")),
+        side_effects="none",
+        identity="u-off",
+    )
+    reg_off = next(e for e in events_off if e["kind"] == "regression_recovered")
+    assert "capturedCase" not in reg_off
+
+    events_on: list[dict] = []
+    client = ParachuteClient(on_event=events_on.append)
+    client.set_static_config(
+        "py_cap_on",
+        {
+            "mode": "live",
+            "capture": {
+                "enabled": True,
+                "fieldAllowlist": ["subtotal", "email", "coupon"],
+                "maxBytes": 2048,
+            },
+        },
+    )
+
+    # Passing run never attaches capturedCase
+    res_ok = client.release(
+        "py_cap_on",
+        input={"subtotal": 50, "email": "pass@example.com"},
+        current=lambda inp: {"total": inp["subtotal"]},
+        next=lambda inp, _ctx: {"total": inp["subtotal"] * 2},
+        side_effects="none",
+        identity="u-ok",
+    )
+    assert res_ok == {"total": 100}
+    exec_ev = next(e for e in events_on if e["kind"] == "execution")
+    assert "capturedCase" not in exec_ev
+
+    # Failing run captures allowlisted + redacted fields
+    res_fail = client.release(
+        "py_cap_on",
+        input={"subtotal": 120, "coupon": "SAVE20", "email": "pii@company.com", "secret": "drop-me"},
+        current=lambda inp: {"total": inp["subtotal"]},
+        next=lambda _inp, _ctx: (_ for _ in ()).throw(RuntimeError("npe")),
+        side_effects="none",
+        identity="u-fail",
+    )
+    assert res_fail == {"total": 120}
+    reg_ev = next(e for e in events_on if e["kind"] == "regression_recovered")
+    cap = reg_ev["capturedCase"]
+    assert cap["input"]["subtotal"] == 120
+    assert cap["input"]["coupon"] == "SAVE20"
+    assert "secret" not in cap["input"]
+    assert "pii@company.com" not in json.dumps(cap)
+
+    # Refuses capture on side_effects='yes' unless allowWithSideEffects=True
+    events_se: list[dict] = []
+    client_se = ParachuteClient(on_event=events_se.append)
+    client_se.set_static_config("py_cap_se", {"mode": "live", "capture": {"enabled": True}})
+    client_se.release(
+        "py_cap_se",
+        input={"order": 1},
+        current=lambda inp: inp,
+        next=lambda _inp, _ctx: (_ for _ in ()).throw(RuntimeError("boom-se")),
+        side_effects="yes",
+        identity="u-se",
+    )
+    reg_se = next(e for e in events_se if e["kind"] == "regression_recovered")
+    assert "capturedCase" not in reg_se
+
 
 
 

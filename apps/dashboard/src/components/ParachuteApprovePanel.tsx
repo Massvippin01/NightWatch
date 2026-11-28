@@ -98,7 +98,7 @@ export function ParachuteApprovePanel() {
           request={stepUpRequest}
           user={sessionUser}
           onClose={() => setStepUpRequest(null)}
-          onVerified={async (passkeyAssertion) => {
+          onVerified={async ({ challengeId, response, overrideReason }) => {
             if (!stepUpRequest) return;
             const res = await parachuteFetch(
               `/api/parachute/releases/${encodeURIComponent(stepUpRequest.flag)}/actions`,
@@ -107,7 +107,8 @@ export function ParachuteApprovePanel() {
                 body: JSON.stringify({
                   action: "promote",
                   targetMode: stepUpRequest.targetMode,
-                  passkeyAssertion,
+                  passkeyAssertion: { challengeId, response },
+                  ...(overrideReason ? { overrideReason } : {}),
                 }),
               }
             );

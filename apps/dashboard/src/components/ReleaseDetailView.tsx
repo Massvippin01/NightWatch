@@ -52,6 +52,18 @@ interface ParachuteReleaseDetail {
   };
   shadowAnalytics?: any;
   learnedContract?: any;
+  casesCount?: number;
+  latestProof?: {
+    id: string;
+    flag: string;
+    totalReal: number;
+    realPassed: number;
+    totalSynthetic: number;
+    syntheticMismatches: number;
+    passed: boolean;
+    summaryText: string;
+    createdAt: string;
+  } | null;
   quarantines: Array<{
     identity: string;
     reason: string;
@@ -93,6 +105,7 @@ interface ParachuteReleaseDetail {
 export function ReleaseDetailView({ id }: { id: string }) {
   const [rollout, setRollout] = useState<PlainRolloutDetail | null>(null);
   const [parachuteRel, setParachuteRel] = useState<ParachuteReleaseDetail | null>(null);
+  const [capturedCases, setCapturedCases] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<ReleaseRoomTab>("live");
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,13 +114,16 @@ export function ReleaseDetailView({ id }: { id: string }) {
 
   const load = useCallback(async () => {
     try {
-      const [rRes, pRes] = await Promise.all([
+      const [rRes, pRes, cRes] = await Promise.all([
         fetch(`/api/rollouts/${encodeURIComponent(id)}`, { cache: "no-store" }),
         fetch(`/api/parachute/releases/${encodeURIComponent(id)}`, { cache: "no-store" }),
+        fetch(`/api/parachute/releases/${encodeURIComponent(id)}/cases`, { cache: "no-store" }),
       ]);
       const data = rRes.ok ? await rRes.json() : {};
       const pData = pRes.ok ? await pRes.json() : {};
+      const cData = cRes.ok ? await cRes.json() : {};
       if (data.rollout) setRollout(data.rollout);
+      if (Array.isArray(cData.cases)) setCapturedCases(cData.cases);
       if (pData.release) {
         setParachuteRel(pData.release);
         setError(null);
@@ -248,6 +264,18 @@ export function ReleaseDetailView({ id }: { id: string }) {
                 Live in Flagsmith ✓
               </span>
             )}
+            {rel?.latestProof && (
+              <span
+                data-testid="release-proof-badge"
+                className={`text-xs px-2.5 py-1 rounded-full font-mono font-semibold ${
+                  rel.latestProof.passed
+                    ? "bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/35"
+                    : "bg-red-50 text-red-800 border border-red-200 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/35"
+                }`}
+              >
+                {rel.latestProof.summaryText}
+              </span>
+            )}
           </div>
           <p className="text-sm text-zinc-600 dark:text-slate-400">
             {rel?.healthReason || `${formatFeatureTitle(flagName)} protected by Parachute`}
@@ -323,6 +351,7 @@ export function ReleaseDetailView({ id }: { id: string }) {
       {activeTab === "failures" && (
         <ReleaseFailuresTab
           fingerprints={rel?.failureFingerprints ?? []}
+          capturedCases={capturedCases}
           metrics={{
             postCommitCount: rel?.metrics.postCommitCount ?? 0,
             asyncPostReturnCount: rel?.metrics.asyncPostReturnCount ?? 0,
@@ -418,7 +447,7 @@ export function ReleaseDetailView({ id }: { id: string }) {
         request={stepUpRequest}
         user={sessionUser}
         onClose={() => setStepUpRequest(null)}
-        onVerified={async (passkeyAssertion) => {
+        onVerified={async ({ challengeId, response, overrideReason }) => {
           if (!stepUpRequest) return;
           const res = await parachuteFetch(
             `/api/parachute/releases/${encodeURIComponent(stepUpRequest.flag)}/actions`,
@@ -427,7 +456,8 @@ export function ReleaseDetailView({ id }: { id: string }) {
               body: JSON.stringify({
                 action: "unquarantine",
                 identity: stepUpRequest.identity,
-                passkeyAssertion,
+                passkeyAssertion: { challengeId, response },
+                ...(overrideReason ? { overrideReason } : {}),
               }),
             }
           );

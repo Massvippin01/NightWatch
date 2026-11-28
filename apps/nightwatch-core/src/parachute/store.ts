@@ -41,6 +41,13 @@ export function createDefaultSettings(mode: ParachuteMode = "off"): ParachuteSet
     compare: {},
     timeoutMs: 5000,
     validators: {},
+    capture: {
+      enabled: false,
+      fieldAllowlist: "all-with-redaction",
+      maxBytes: 8192,
+      ttlSeconds: 604_800,
+      allowWithSideEffects: false,
+    },
     autoActions: {
       confirmedUsers: 3,
       regressionRatePct: 5,
@@ -144,6 +151,8 @@ export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState
       sessions: [],
       webauthnChallenges: [],
       auditLog: [],
+      cases: {},
+      proofs: {},
       updatedAt: new Date().toISOString(),
     };
   }
@@ -160,6 +169,8 @@ export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState
         sessions: [],
         webauthnChallenges: [],
         auditLog: [],
+        cases: {},
+        proofs: {},
         updatedAt: new Date().toISOString(),
       };
     }
@@ -184,6 +195,8 @@ export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState
       sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
       webauthnChallenges: Array.isArray(parsed.webauthnChallenges) ? parsed.webauthnChallenges : [],
       auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : [],
+      cases: parsed.cases && typeof parsed.cases === "object" ? parsed.cases : {},
+      proofs: parsed.proofs && typeof parsed.proofs === "object" ? parsed.proofs : {},
       updatedAt: parsed.updatedAt || new Date().toISOString(),
     };
   } catch {
@@ -197,6 +210,8 @@ export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState
       sessions: [],
       webauthnChallenges: [],
       auditLog: [],
+      cases: {},
+      proofs: {},
       updatedAt: new Date().toISOString(),
     };
   }
@@ -462,6 +477,7 @@ export function serializeSettingsForFlagsmith(settings: ParachuteSettings): stri
     ...(settings.learnedContractNullMinSamples !== undefined
       ? { learnedContractNullMinSamples: settings.learnedContractNullMinSamples }
       : {}),
+    ...(settings.capture ? { capture: settings.capture } : {}),
     autoActions: settings.autoActions,
     version: settings.version,
   };
@@ -469,6 +485,9 @@ export function serializeSettingsForFlagsmith(settings: ParachuteSettings): stri
   if (json.length <= 19_500) return json;
   const compact = { ...fullPayload };
   delete (compact as any).learnedContract;
+  const json2 = JSON.stringify(compact);
+  if (json2.length <= 19_500) return json2;
+  delete (compact as any).capture;
   return JSON.stringify(compact);
 }
 

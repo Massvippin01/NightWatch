@@ -1,4 +1,4 @@
-import type { ParachuteMode, ParachuteSettings } from "../types.js";
+import type { FunctionMapEntry, ParachuteMode, ParachuteSettings } from "../types.js";
 
 export type AgentProposalKind =
   | "setup_shadow"
@@ -47,6 +47,7 @@ export interface AgentPlanCard {
   shadowKind: "refactor" | "behaviour_change";
   sideEffects: "none" | "yes";
   codemodFiles: Array<{ path: string; content: string; summary: string }>;
+  functionMapping?: FunctionMapEntry;
   reasons: string[];
   aiSummary?: string | null;
   aiLabel?: string;

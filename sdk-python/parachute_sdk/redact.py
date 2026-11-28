@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -66,3 +67,76 @@ def redact_value(
         return redact_string(repr(value), extra_patterns)
     except Exception:
         return "[REDACTED_UNSERIALIZABLE]"
+
+
+def _get_at_path(obj: Any, dot_path: str) -> tuple[bool, Any]:
+    parts = [p for p in re.sub(r"^\$\.?", "", dot_path).split(".") if p]
+    cur = obj
+    for part in parts:
+        if not isinstance(cur, dict) or part not in cur:
+            return False, None
+        cur = cur[part]
+    return True, cur
+
+
+def _set_at_path(target: dict[str, Any], dot_path: str, val: Any) -> None:
+    parts = [p for p in re.sub(r"^\$\.?", "", dot_path).split(".") if p]
+    if not parts:
+        return
+    cur = target
+    for p in parts[:-1]:
+        if p not in cur or not isinstance(cur[p], dict):
+            cur[p] = {}
+        cur = cur[p]
+    cur[parts[-1]] = val
+
+
+def apply_field_allowlist(value: Any, allowlist: list[str] | str | None) -> Any:
+    if not allowlist or allowlist == "all-with-redaction":
+        return value
+    if not isinstance(value, (dict, list)):
+        return value
+    if isinstance(value, list):
+        return [apply_field_allowlist(item, allowlist) for item in value[:25]]
+    out: dict[str, Any] = {}
+    for p in allowlist:
+        clean = re.sub(r"^\$\.?", "", str(p)).strip()
+        if not clean:
+            continue
+        found, val = _get_at_path(value, clean)
+        if found:
+            _set_at_path(out, clean, val)
+    return out
+
+
+def truncate_to_max_bytes(value: Any, max_bytes: int = 8192) -> Any:
+    try:
+        raw = json.dumps(value)
+        if len(raw.encode("utf-8")) <= max_bytes:
+            return value
+        if isinstance(value, str):
+            budget = max(16, max_bytes - 32)
+            return f"{value[:budget]}...[TRUNCATED]"
+        if isinstance(value, list):
+            acc: list[Any] = []
+            for item in value:
+                acc.append(item)
+                if len(json.dumps(acc).encode("utf-8")) > max_bytes - 64:
+                    acc.pop()
+                    acc.append("[TRUNCATED_ITEMS]")
+                    break
+            return acc
+        if isinstance(value, dict):
+            out: dict[str, Any] = {}
+            for k, v in value.items():
+                out[k] = v
+                if len(json.dumps(out).encode("utf-8")) > max_bytes - 64:
+                    out[k] = truncate_to_max_bytes(v, max(64, max_bytes // 4))
+                    if len(json.dumps(out).encode("utf-8")) > max_bytes:
+                        del out[k]
+                        out["__truncated"] = True
+                        break
+            return out
+        return "[TRUNCATED_SIZE]"
+    except Exception:
+        return "[TRUNCATED_UNSERIALIZABLE]"

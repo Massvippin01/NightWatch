@@ -5,6 +5,16 @@ import { AlertTriangle, Fingerprint, Lock, ShieldCheck, X } from "lucide-react";
 import { startAuthentication } from "@simplewebauthn/browser";
 import { parachuteFetch, type ParachuteSessionUser } from "@/lib/parachuteAuth";
 
+export interface StepUpProofStatus {
+  passed: boolean;
+  summaryText: string;
+  totalReal?: number;
+  realPassed?: number;
+  totalSynthetic?: number;
+  syntheticMismatches?: number;
+  createdAt?: string;
+}
+
 export interface StepUpRequest {
   flag: string;
   action: "promote" | "raise_risk" | "unquarantine" | "settings_patch" | "settings_undo" | "setup_shadow";
@@ -13,11 +23,13 @@ export interface StepUpRequest {
   identity?: string;
   title?: string;
   previewSummary?: string;
+  latestProof?: StepUpProofStatus | null;
 }
 
 export interface StepUpAssertionPayload {
   challengeId: string;
   response: unknown;
+  overrideReason?: string;
 }
 
 export function PasskeyStepUpModal({
@@ -33,6 +45,8 @@ export function PasskeyStepUpModal({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [overrideReason, setOverrideReason] = useState("");
+  const [proofStatus, setProofStatus] = useState<StepUpProofStatus | null>(null);
   const [boundPreview, setBoundPreview] = useState<{
     summary: string;
     audienceImpact: string;
@@ -42,12 +56,25 @@ export function PasskeyStepUpModal({
   useEffect(() => {
     setError(null);
     setBoundPreview(null);
+    setOverrideReason("");
+    setProofStatus(request?.latestProof ?? null);
+    if (request && request.latestProof === undefined) {
+      fetch(`/api/parachute/releases/${encodeURIComponent(request.flag)}/proofs`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          if (j?.latestProof) setProofStatus(j.latestProof);
+        })
+        .catch(() => {});
+    }
   }, [request]);
 
   if (!request) return null;
 
   const isRoleAllowed = user?.role === "owner" || user?.role === "approver";
   const hasPasskey = (user?.passkeys?.length ?? 0) > 0;
+  const proofFailed = Boolean(proofStatus && !proofStatus.passed);
+  const canOwnerOverride = proofFailed && user?.role === "owner" && overrideReason.trim().length > 0;
+  const proofBlocked = proofFailed && !canOwnerOverride;
 
   const handleVerifyAndApply = async () => {
     if (!user) {
@@ -62,7 +89,16 @@ export function PasskeyStepUpModal({
       setError("Register a passkey on your account before approving risk-raising changes.");
       return;
     }
+    if (proofBlocked) {
+      setError(
+        user.role === "owner"
+          ? "Proof gate failed: enter a written override reason to proceed as Owner."
+          : "Blocked by failed Proof Gate: only an Owner with a written override reason and passkey can override."
+      );
+      return;
+    }
 
+    const cleanOverride = overrideReason.trim() || undefined;
     setBusy(true);
     setError(null);
     try {
@@ -75,6 +111,7 @@ export function PasskeyStepUpModal({
           targetMode: request.targetMode,
           settings: request.settings,
           identity: request.identity,
+          ...(cleanOverride ? { overrideReason: cleanOverride } : {}),
         }),
       });
       const optJson = await optRes.json();
@@ -82,6 +119,7 @@ export function PasskeyStepUpModal({
         setError(optJson.error || "Could not initiate passkey step-up.");
         return;
       }
+      if (optJson.latestProof) setProofStatus(optJson.latestProof);
       setBoundPreview({
         summary: optJson.summary,
         audienceImpact: optJson.audienceImpact,
@@ -91,10 +129,11 @@ export function PasskeyStepUpModal({
       // Step 2: Prompt platform / virtual authenticator for cryptographic assertion with UV=required
       const assertionResp = await startAuthentication({ optionsJSON: optJson.options });
 
-      // Step 3: Execute the risk-raising endpoint carrying { challengeId, response }
+      // Step 3: Execute the risk-raising endpoint carrying { challengeId, response, overrideReason }
       await onVerified({
         challengeId: optJson.challengeId,
         response: assertionResp,
+        ...(cleanOverride ? { overrideReason: cleanOverride } : {}),
       });
       onClose();
     } catch (err: any) {
@@ -165,6 +204,57 @@ export function PasskeyStepUpModal({
             </span>
           </div>
 
+          <div
+            data-testid="passkey-stepup-proof-status"
+            className={`rounded-xl border p-3.5 text-xs space-y-2 ${
+              proofFailed
+                ? "border-red-300 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10 text-red-900 dark:text-red-200"
+                : proofStatus?.passed
+                  ? "border-emerald-300 bg-emerald-50 dark:border-emerald-500/40 dark:bg-emerald-500/10 text-emerald-900 dark:text-emerald-200"
+                  : "border-zinc-200 dark:border-slate-800 bg-zinc-50 dark:bg-slate-950/60 text-zinc-700 dark:text-slate-300"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 font-semibold">
+              <span>Proof Gate Status</span>
+              <span className="font-mono text-[11px]">
+                {proofStatus
+                  ? proofStatus.passed
+                    ? "PASSED"
+                    : "BLOCKED"
+                  : "NO RUNS YET"}
+              </span>
+            </div>
+            <div className="font-mono text-[11px]">
+              {proofStatus
+                ? proofStatus.summaryText
+                : "No replay or synth proof recorded yet for this flag."}
+            </div>
+            {proofFailed && user?.role === "owner" && (
+              <div className="pt-1 space-y-1">
+                <label
+                  htmlFor="proof-override-reason"
+                  className="block font-semibold text-red-900 dark:text-red-200"
+                >
+                  Owner Override Reason (required to bypass failed Proof Gate)
+                </label>
+                <input
+                  id="proof-override-reason"
+                  data-testid="proof-override-reason-input"
+                  type="text"
+                  value={overrideReason}
+                  onChange={(e) => setOverrideReason(e.target.value)}
+                  placeholder="Explain why exposure should proceed despite failed proof..."
+                  className="w-full px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-500/50 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white text-xs"
+                />
+              </div>
+            )}
+            {proofFailed && user?.role !== "owner" && (
+              <div className="text-[11px] font-medium">
+                Only an Owner can override a failed Proof Gate with a written reason + passkey.
+              </div>
+            )}
+          </div>
+
           {!user && (
             <div className="rounded-xl border border-red-300 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10 p-3 text-xs text-red-900 dark:text-red-200 flex items-center justify-between gap-3">
               <span>You must sign in first to approve risk-raising actions.</span>
@@ -210,7 +300,7 @@ export function PasskeyStepUpModal({
             </button>
             <button
               type="button"
-              disabled={busy || !user || !isRoleAllowed || !hasPasskey}
+              disabled={busy || !user || !isRoleAllowed || !hasPasskey || proofBlocked}
               onClick={handleVerifyAndApply}
               data-testid="passkey-stepup-confirm-btn"
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors"

@@ -1,0 +1,144 @@
+name: "Parachute Proof Gate"
+description: "Run isolated Parachute replay and seeded synthetic verification for mapped flags touched by a PR and post a sticky PR comment."
+inputs:
+  flags:
+    description: "Optional comma-separated flags (defaults to flags whose parachute.functions.json module changed)"
+    required: false
+    default: ""
+  synth-count:
+    description: "Number of synthetic inputs per flag"
+    required: false
+    default: "500"
+  seed:
+    description: "Deterministic PRNG seed for synth"
+    required: false
+    default: "42"
+  core-url:
+    description: "Optional Parachute Core URL to upload ProofRunRecord"
+    required: false
+    default: ""
+  core-api-key:
+    description: "Optional Parachute API key (admin or agent) for uploading proof runs"
+    required: false
+    default: ""
+  comment-pr:
+    description: "Post sticky PR comment when running inside pull_request context"
+    required: false
+    default: "true"
+
+outputs:
+  passed:
+    description: "true if all checked flags passed"
+    value: ${{ steps.run-proof.outputs.passed }}
+  summary:
+    description: "Single-line summary matching Proof: N/N real cases · M synthetic · K mismatches"
+    value: ${{ steps.run-proof.outputs.summary }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run Parachute Replay & Synth
+      id: run-proof
+      shell: bash
+      run: |
+        set -euo pipefail
+        FLAGS_CSV="${{ inputs.flags }}"
+        SYNTH_COUNT="${{ inputs.synth-count }}"
+        SEED="${{ inputs.seed }}"
+        CORE_URL="${{ inputs.core-url }}"
+        CORE_KEY="${{ inputs.core-api-key }}"
+
+        node -e '
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { execSync, spawnSync } = require("node:child_process");
+
+          const mapPath = path.resolve(process.cwd(), "parachute.functions.json");
+          if (!fs.existsSync(mapPath)) {
+            console.log("No parachute.functions.json found; skipping Proof Gate cleanly.");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "passed=true\nsummary=Proof: 0/0 real cases · 0 synthetic · 0 mismatches\n");
+            process.exit(0);
+          }
+
+          const fnMap = JSON.parse(fs.readFileSync(mapPath, "utf8"));
+          let flags = "${{ inputs.flags }}".split(",").map(s => s.trim()).filter(Boolean);
+          if (flags.length === 0) {
+            let changed = [];
+            try {
+              const baseRef = process.env.GITHUB_BASE_REF || "HEAD~1";
+              const out = execSync(`git diff --name-only origin/${baseRef}...HEAD`, { encoding: "utf8" });
+              changed = out.split(/\r?\n/).filter(Boolean);
+            } catch {
+              changed = [];
+            }
+            for (const [flag, entry] of Object.entries(fnMap)) {
+              const normMod = (entry.module || "").replace(/^\.\//, "");
+              if (changed.length === 0 || changed.some(f => f === normMod || f === "parachute.functions.json")) {
+                flags.push(flag);
+              }
+            }
+          }
+
+          if (flags.length === 0) {
+            console.log("No mapped functions changed in this PR.");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "passed=true\nsummary=Proof: 0/0 real cases · 0 synthetic · 0 mismatches\n");
+            process.exit(0);
+          }
+
+          let allPassed = true;
+          const summaries = [];
+          const rows = [];
+
+          for (const flag of flags) {
+            const replayRes = spawnSync("node", ["apps/nightwatch-core/dist/cli.js", "replay", flag, "--json"], { encoding: "utf8" });
+            const synthRes = spawnSync("node", ["apps/nightwatch-core/dist/cli.js", "synth", flag, "--n", "${{ inputs.synth-count }}", "--seed", "${{ inputs.seed }}", "--json"], { encoding: "utf8" });
+
+            let rJson = { passedCount: 0, total: 0, failedCount: 0, passed: replayRes.status === 0 };
+            try { rJson = JSON.parse((replayRes.stdout || "").trim().split(/\r?\n/).pop() || "{}"); } catch {}
+            let sJson = { totalGenerated: 0, mismatchesFound: 0, passed: synthRes.status === 0 };
+            try { sJson = JSON.parse((synthRes.stdout || "").trim().split(/\r?\n/).pop() || "{}"); } catch {}
+
+            const realPassed = rJson.passedCount ?? 0;
+            const totalReal = rJson.total ?? 0;
+            const realFail = rJson.failedCount ?? 0;
+            const totalSynth = sJson.totalGenerated ?? 0;
+            const synthFail = sJson.mismatchesFound ?? 0;
+            const flagPassed = Boolean(rJson.passed) && Boolean(sJson.passed) && replayRes.status === 0 && synthRes.status === 0;
+            if (!flagPassed) allPassed = false;
+
+            const line = `Proof: ${realPassed}/${totalReal} real cases · ${totalSynth} synthetic · ${realFail + synthFail} mismatches`;
+            summaries.push(line);
+            rows.push({ flag, line, flagPassed, realPassed, totalReal, totalSynth, mismatches: realFail + synthFail });
+          }
+
+          const finalSummary = summaries.join(" | ");
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `passed=${allPassed}\nsummary=${finalSummary}\n`);
+          if (process.env.GITHUB_STEP_SUMMARY) {
+            const md = [
+              "### Parachute Proof Gate",
+              "",
+              "| Flag | Result | Summary |",
+              "| --- | --- | --- |",
+              ...rows.map(r => `| \`${r.flag}\` | ${r.flagPassed ? "PASS" : "FAIL"} | ${r.line} |`),
+            ].join("\n");
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + "\n");
+          }
+          if (!allPassed) process.exitCode = 1;
+        '
+
+    - name: Comment sticky proof summary on PR
+      if: ${{ inputs.comment-pr == 'true' && github.event_name == 'pull_request' }}
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const marker = "<!-- parachute-proof-gate -->";
+          const body = `${marker}\n**Parachute Proof Gate** (${{ steps.run-proof.outputs.passed == 'true' ? 'PASSED' : 'FAILED' }})\n\n${{ steps.run-proof.outputs.summary }}\n`;
+          const { owner, repo } = context.repo;
+          const issue_number = context.issue.number;
+          const comments = await github.rest.issues.listComments({ owner, repo, issue_number, per_page: 50 });
+          const existing = comments.data.find(c => (c.body || "").includes(marker));
+          if (existing) {
+            await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+          } else {
+            await github.rest.issues.createComment({ owner, repo, issue_number, body });
+          }
