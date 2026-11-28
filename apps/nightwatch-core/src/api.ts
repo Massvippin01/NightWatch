@@ -244,7 +244,7 @@ export function createReadOnlyApiServer(): http.Server {
       res.statusCode = 405;
       res.end(
         JSON.stringify({
-          error: "Method Not Allowed: Nightwatch Core HTTP API is strictly read-only.",
+          error: "Method Not Allowed: Parachute Core HTTP API is strictly read-only.",
         })
       );
       return;
@@ -430,7 +430,7 @@ export function startReadOnlyApiServer(
     console.log(`[API] Read-only dashboard API listening on http://${host}:${port}`);
     if (setupCode) {
       console.log(`\n🔐 [SETUP] One-time setup code: ${setupCode}`);
-      console.log(`   Open http://localhost:3001/setup to configure Nightwatch.\n`);
+      console.log(`   Open http://localhost:3001/setup to configure Parachute.\n`);
     }
   });
   return server;

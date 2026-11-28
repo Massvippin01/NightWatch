@@ -649,6 +649,27 @@ Verified live against self-hosted Flagsmith (`http://localhost:8000`) + `flagsmi
 
 ---
 
+## Phase P1 Spike (Flagsmith Remote Config, Size Limit, Quarantine Latency & Occurrence Metrics)
+Verified live against self-hosted Flagsmith + Postgres (`@flagsmith/nodejs@9.5.0`):
+1. **Remote-config JSON + ~2s SDK refresh**: Stored `{ mode, shadowSample, shadowKind, compare, timeoutMs, validators, thresholds, version }` in `feature_state_value`; `@flagsmith/nodejs` (`enableLocalEvaluation: true`, `environmentRefreshIntervalSeconds: 2`) picked up patched `v2` in **`2,193 ms`** (`~2.2 s`). Note: `enableEvents: true` is required whenever `eventProcessorConfig` is configured.
+2. **Exact flag value size limit**: Accepted up to **`19,998` chars** (`200 OK`); rejected `20,498` chars with `400 {"string_value":["Ensure this field has no more than 20000 characters."]}` — hard cap is **`20,000` characters**.
+3. **Remote-evaluated identity override latency**: Identity + quarantine override written in `372 ms`; remote `getIdentityFlags(uid)` reflected `{ mode: "off", quarantine: true }` in **`19 ms`**.
+4. **Custom `"parachute"` & `"mismatch"` Occurrence metrics**: Created `aggregation: "occurrence"`, `direction: "down"` metrics (`parachute_regressions` id `3`, `parachute_mismatch` id `4`), verified `POST /experiments/` (`201 Created`) with `expected_direction: "not_increase"`, and tracked both events via `sdk.trackEvent(...)`.
+
+## Phase P1 SDK (`@parachute-dev/sdk`, `sdk-python/`, `docs/correctness.md`, `apps/demo-shop`)
+- **TypeScript SDK ([packages/sdk](file:///C:/Users/massv/Desktop/NightWatch/packages/sdk/package.json))**:
+  - Modules: `types.ts`, `redact.ts` (recursive PII/secret scrubbing), `compare.ts` (`diffValues`, `NoiseCalibrator`, `SchemaContractLearner`, `verifyLearnedContract`, `runDeclarativeValidators`), `config.ts` (`FlagConfigStore`, `ParachuteConfigError` refusing shadow on `sideEffects: "yes"`), `transport.ts` (`ParachuteEventQueue` batched HTTP ingest + Flagsmith `"parachute"`/`"mismatch"` tracking), `release.ts` (`ParachuteClient`, `release()`, `AbortSignal` timeouts, `ctx.commit()` one-shot guard, `AsyncLocalStorage` post-return error attribution), `react.tsx` (`<Release>` / `ReleaseErrorBoundary`).
+- **Python SDK ([sdk-python](file:///C:/Users/massv/Desktop/NightWatch/sdk-python/pyproject.toml))**:
+  - `parachute_sdk` parity (`release`, `async_release`, `ReleaseContext.commit`, `SchemaContractLearner`, `contextvars` post-return attribution, noise-cancelled diff, PII redaction, batched ingest).
+- **Correctness Matrix ([docs/correctness.md](file:///C:/Users/massv/Desktop/NightWatch/docs/correctness.md)) & Demo Shop**:
+  - **26/26** `@parachute-dev/sdk` Vitest checks passing (`correctness.test.ts`: 12/12 SPEC bug rows, G1–G6, 120 randomized property trials, 3 chaos scenarios; `demo_bugs.test.ts`: `5/5` wrapped demo-shop bugs).
+  - **4/4** `sdk-python` `pytest` checks passing (`sdk-python/tests/test_parachute.py`).
+  - Wired `@parachute-dev/sdk` into [apps/demo-shop](file:///C:/Users/massv/Desktop/NightWatch/apps/demo-shop/src/lib/parachute.ts) (`pricing_v2`, `checkout_commit`, `<ExpressBanner />` React `<Release>` boundary) for `guest-crash`, `wrong-price` (`LOYALTY10` + guest), `slow`, `post-commit`, and `react-crash`.
+
+**PHASE P1 SDK: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

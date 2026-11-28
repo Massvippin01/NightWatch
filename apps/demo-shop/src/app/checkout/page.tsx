@@ -3,6 +3,7 @@ import { headers, cookies } from "next/headers";
 import { getFlagsmith } from "@/lib/flagsmith";
 import { getOrCreateUserId } from "@/lib/identity";
 import { CheckoutSubmitButton } from "@/components/CheckoutSubmitButton";
+import { ExpressBanner } from "@/components/ExpressBanner";
 
 export const dynamic = "force-dynamic";
 
@@ -61,6 +62,11 @@ export default async function CheckoutPage() {
   const isTreatment = variant === "treatment";
   const wrongPrice = isTreatment && (scenario === "wrong-price" || process.env.WRONG_PRICE_MODE === "true");
   const browserCrash = isTreatment && (scenario === "browser-crash" || process.env.BROWSER_CRASH_MODE === "true");
+  const reactCrash =
+    isTreatment &&
+    (scenario === "react-crash" ||
+      process.env.REACT_CRASH_MODE === "true" ||
+      hdrs.get("x-parachute-react-crash") === "true");
 
   return (
     <div>
@@ -117,6 +123,12 @@ export default async function CheckoutPage() {
           id: <strong>{userId}</strong> · variant: <strong>{variant || "control"}</strong>
         </div>
       </div>
+
+      <ExpressBanner
+        mode={isTreatment ? "live" : "off"}
+        identity={userId}
+        reactCrash={reactCrash}
+      />
 
       <div className="nw-checkout-grid">
         <div className="nw-card">

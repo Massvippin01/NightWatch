@@ -23,7 +23,7 @@
 
 | Onboarding Wizard (`/setup`) | Automatic Stop & Root-Cause Evidence |
 |---|---|
-| ![Nightwatch Onboarding Wizard](docs/nightwatch-onboarding.gif) | ![Nightwatch Dashboard During Auto-Stop](docs/nightwatch-autokill.gif) |
+| ![Parachute Onboarding Wizard](docs/nightwatch-onboarding.gif) | ![Parachute Dashboard During Auto-Stop](docs/nightwatch-autokill.gif) |
 
 ---
 
@@ -55,8 +55,8 @@ pnpm e2e                                                  # runs guarded, autopi
 
 - **Unit tests pass; real traffic still breaks.** Edge-case nulls (like missing guest discount codes) often show up only when live requests hit production cohorts.
 - **AI coding tools ship faster than humans can watch dashboards.** When an agent opens a PR that introduces a feature flag, nobody wants to babysit telemetry charts for an hour per merge.
-- **Flagsmith keeps live-rollout mutations structured and away from agents.** Every rollout write goes through the official `flagsmith` CLI (`start/`, `rollout/`, `pause/`, `complete/`), while Nightwatch enforces human-only approval on GitHub before any traffic shifts off `0%`.
-- **No AI in failure explanations.** When Nightwatch stops a rollout, it explains failures with zero LLM calls — strictly from Flagsmith's experiment data, Postgres event traits/stack traces, and deterministic Bayesian statistics.
+- **Flagsmith keeps live-rollout mutations structured and away from agents.** Every rollout write goes through the official `flagsmith` CLI (`start/`, `rollout/`, `pause/`, `complete/`), while Parachute enforces human-only approval on GitHub before any traffic shifts off `0%`.
+- **No AI in failure explanations.** When Parachute stops a rollout, it explains failures with zero LLM calls — strictly from Flagsmith's experiment data, Postgres event traits/stack traces, and deterministic Bayesian statistics.
 
 ---
 
@@ -142,7 +142,7 @@ fs.track_event("error", identifier=uid, traits={"cohort": cohort}, metadata={"me
 
 ### 4. PR-Merge GitHub Action
 
-Copy [examples/github-action/nightwatch.yml](examples/github-action/nightwatch.yml) to `.github/workflows/nightwatch.yml` in your repo (see [examples/github-action/README.md](examples/github-action/README.md)). When a merged PR adds `getExperimentFlag(...)` / `get_experiment_flag(...)` or carries label `nightwatch:<flag>`, GitHub opens a `nightwatch-start` issue that Nightwatch Core picks up automatically (and queues with `nightwatch-queued` if another rollout is already running).
+Copy [examples/github-action/nightwatch.yml](examples/github-action/nightwatch.yml) to `.github/workflows/nightwatch.yml` in your repo (see [examples/github-action/README.md](examples/github-action/README.md)). When a merged PR adds `getExperimentFlag(...)` / `get_experiment_flag(...)` or carries label `nightwatch:<flag>`, GitHub opens a `nightwatch-start` issue that Parachute Core picks up automatically (and queues with `nightwatch-queued` if another rollout is already running).
 
 ---
 
@@ -160,7 +160,7 @@ Copy [examples/github-action/nightwatch.yml](examples/github-action/nightwatch.y
 
 ## Who Can Do What
 
-| Action | Bot CLI / Agent | GitHub Action | Non-collaborator / Bot User | Collaborator (`write` / `maintain` / `admin`) | Nightwatch Core (`nightwatch-core`) |
+| Action | Bot CLI / Agent | GitHub Action | Non-collaborator / Bot User | Collaborator (`write` / `maintain` / `admin`) | Parachute Core (`nightwatch-core`) |
 |---|---|---|---|---|---|
 | Create `nightwatch-start` / `nightwatch` issue | Yes | **Yes (start-only)** | No | Yes | Yes |
 | Poll DB & compute Bayesian stats / `🔎 Evidence` | Read-only | No | No | Read-only UI | Yes (zero LLM calls) |
@@ -187,38 +187,38 @@ Measured live against self-hosted Flagsmith Docker containers (from [PLAN.md](PL
 
 ## Screenshots
 
-### Flagsmith UI — Live Guarded Flag Description
-![Flagsmith Flag Guarded by Nightwatch](docs/flagsmith-guarded.png)
+### Flagsmith UI — Live Protected Flag Description
+![Flagsmith Flag Protected by Parachute](docs/flagsmith-guarded.png)
 
 ### Onboarding Wizard (`/setup` — Zero-Terminal Setup GIF)
-![Nightwatch Onboarding Wizard](docs/nightwatch-onboarding.gif)
+![Parachute Onboarding Wizard](docs/nightwatch-onboarding.gif)
 
 ### Releases Overview (`/` — Light & Dark Mode)
-![Nightwatch Releases Overview](docs/releases-list.png)
+![Parachute Releases Overview](docs/releases-list.png)
 
 ### Release Detail — Stopped Automatically (`/releases/[id]`)
-![Nightwatch Stopped Release Story Timeline](docs/release-stopped.png)
+![Parachute Stopped Release Story Timeline](docs/release-stopped.png)
 
 ### Release Detail — Shipped Cleanly (`/releases/[id]`)
-![Nightwatch Shipped Release Story Timeline](docs/release-shipped.png)
+![Parachute Shipped Release Story Timeline](docs/release-shipped.png)
 
 ### Dashboard — Auto-Stop & Telemetry
-![Nightwatch Dashboard During Stop](docs/dashboard-kill.png)
+![Parachute Dashboard During Stop](docs/dashboard-kill.png)
 
 ### Deterministic `🔎 Evidence` Card (Zero AI)
-![Nightwatch Deterministic Evidence Card](docs/evidence-card.png)
+![Parachute Deterministic Evidence Card](docs/evidence-card.png)
 
 ### Release Report
-![Nightwatch Release Report Card](docs/release-report.png)
+![Parachute Release Report Card](docs/release-report.png)
 
 ### GitHub Issue Control Plane
-![Nightwatch GitHub Rollout Issue](docs/github-issue.png)
+![Parachute GitHub Rollout Issue](docs/github-issue.png)
 
 ---
 
 ## Architecture
 
-![Nightwatch Architecture Diagram](docs/architecture.png)
+![Parachute Architecture Diagram](docs/architecture.png)
 
 ---
 
@@ -233,7 +233,7 @@ Measured live against self-hosted Flagsmith Docker containers (from [PLAN.md](PL
 
 ## Roadmap
 
-- **GitHub App authentication:** Replace the separate bot PAT requirement with a first-class GitHub App (`nightwatch[bot]`) so any repo maintainer can install Nightwatch in one click.
+- **GitHub App authentication:** Replace the separate bot PAT requirement with a first-class GitHub App (`parachute[bot]`) so any repo maintainer can install Parachute in one click.
 - **Additional guardrail adapters:** Latency percentiles (`p95`/`p99`), Prometheus/Datadog query drivers, and revenue/cart-abandonment metric templates.
 - **Concurrent rollout workers:** Partition per-flag state locks to guard multiple experiments concurrently across teams.
 
@@ -242,7 +242,7 @@ Measured live against self-hosted Flagsmith Docker containers (from [PLAN.md](PL
 ## Built On / Credits
 
 - **[Flagsmith](https://www.flagsmith.com/):** Self-hosted Docker Compose stack, official `flagsmith` CLI (`flagsmith api`), `@flagsmith/nodejs` & Python SDKs, and the Bayesian statistical engine ported from Flagsmith's `api/experimentation/stats.py`.
-- Inspired by progressive delivery systems **Flagger**, **Argo Rollouts**, and **Kayenta** (credits for canary control loop concepts; all Nightwatch code is original).
+- Inspired by progressive delivery systems **Flagger**, **Argo Rollouts**, and **Kayenta** (credits for canary control loop concepts; all Parachute code is original).
 
 ---
 

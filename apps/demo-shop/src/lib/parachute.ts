@@ -1,0 +1,136 @@
+import { ParachuteClient, type ParachuteEvent, type ParachuteMode } from "@parachute-dev/sdk";
+import { getFlagsmith } from "./flagsmith";
+
+const globalForParachute = globalThis as unknown as {
+  __parachuteClient?: ParachuteClient;
+  __parachuteEvents?: ParachuteEvent[];
+};
+
+export function getDemoParachute(): { client: ParachuteClient; recentEvents: ParachuteEvent[] } {
+  if (!globalForParachute.__parachuteEvents) {
+    globalForParachute.__parachuteEvents = [];
+  }
+  if (!globalForParachute.__parachuteClient) {
+    const eventsBuf = globalForParachute.__parachuteEvents;
+    const fs = getFlagsmith();
+    globalForParachute.__parachuteClient = new ParachuteClient({
+      ingestUrl: process.env.PARACHUTE_INGEST_URL || undefined,
+      apiKey: process.env.PARACHUTE_INGEST_KEY || undefined,
+      flagsmith: {
+        trackEvent: (eventName, opts) => fs.trackEvent(eventName, opts as any),
+      },
+      onEvent: (ev) => {
+        eventsBuf.push(ev);
+        if (eventsBuf.length > 100) eventsBuf.shift();
+      },
+    });
+  }
+  return {
+    client: globalForParachute.__parachuteClient,
+    recentEvents: globalForParachute.__parachuteEvents,
+  };
+}
+
+export interface PricingQuote {
+  total: number;
+  discount: number;
+  couponCode: string | null;
+  source: "current" | "next";
+}
+
+/**
+ * Parachute-protected pricing calculation with planted demo bugs:
+ * - guest-crash: undefined discount_code dereference for guests
+ * - wrong-price: coupon + guest applies $999.99 instead of $116.99
+ * - slow: exceeds timeoutMs, triggering AbortSignal fallback to current()
+ */
+export async function quoteDemoCheckoutPrice(params: {
+  userId: string;
+  isGuest: boolean;
+  coupon?: string;
+  scenario: string;
+  mode: ParachuteMode;
+  timeoutMs?: number;
+}): Promise<{ quote: PricingQuote; events: ParachuteEvent[] }> {
+  const { client, recentEvents } = getDemoParachute();
+  const captured: ParachuteEvent[] = [];
+  const startLen = recentEvents.length;
+
+  client.configStore.setStaticConfig("pricing_v2", {
+    mode: params.mode,
+    shadowSample: 1.0,
+    calibrationSample: 0,
+    shadowKind: "refactor",
+    timeoutMs: params.timeoutMs ?? 250,
+    validators: { requiredFields: ["total"], nonNegativeFields: ["total"] },
+  });
+
+  const basePrice = 129.99;
+  const hasCoupon = params.coupon === "LOYALTY10";
+  const quote = await client.release<PricingQuote>(
+    "pricing_v2",
+    {
+      sideEffects: "none",
+      current: () => ({
+        total: hasCoupon ? 116.99 : basePrice,
+        discount: hasCoupon ? 13.0 : 0,
+        couponCode: hasCoupon ? "LOYALTY10" : null,
+        source: "current",
+      }),
+      next: async (ctx) => {
+        // Planted bug 1: Guest-only crash
+        if ((params.scenario === "guest-crash" || process.env.PLANTED_BUG === "true") && params.isGuest) {
+          const discountCfg: any = undefined;
+          return {
+            total: 116.99,
+            discount: 13,
+            couponCode: discountCfg.discount_code,
+            source: "next",
+          };
+        }
+
+        // Planted bug 3: Slow path hitting AbortSignal timeout
+        if (params.scenario === "slow" || process.env.SLOW_MODE === "true") {
+          await new Promise<void>((resolve, reject) => {
+            const t = setTimeout(resolve, (params.timeoutMs ?? 250) + 400);
+            ctx.signal.addEventListener("abort", () => {
+              clearTimeout(t);
+              reject(new Error("Pricing aborted by Parachute timeout"));
+            });
+          });
+        }
+
+        // Planted bug 2: Wrong-price logic bug on coupon + guest
+        if (
+          (params.scenario === "wrong-price" || process.env.WRONG_PRICE_MODE === "true") &&
+          params.isGuest &&
+          hasCoupon
+        ) {
+          return {
+            total: 999.99,
+            discount: 0,
+            couponCode: "LOYALTY10",
+            source: "next",
+          };
+        }
+
+        return {
+          total: hasCoupon ? 116.99 : basePrice,
+          discount: hasCoupon ? 13.0 : 0,
+          couponCode: hasCoupon ? "LOYALTY10" : null,
+          source: "next",
+        };
+      },
+    },
+    {
+      identity: params.userId,
+      traits: { user_type: params.isGuest ? "guest" : "logged_in" },
+    }
+  );
+
+  await client.drain();
+  for (let i = startLen; i < recentEvents.length; i++) {
+    captured.push(recentEvents[i]);
+  }
+  return { quote, events: captured };
+}

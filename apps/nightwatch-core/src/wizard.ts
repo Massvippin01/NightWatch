@@ -310,7 +310,7 @@ export async function testFlagsmithWizardStep(input: {
       apiUrl: internalUrl,
       email,
       password,
-      orgName: "Nightwatch",
+      orgName: "Parachute",
       existingMasterKey: process.env.FLAGSMITH_MASTER_API_KEY,
     });
     masterKey = boot.masterApiKey;
@@ -331,10 +331,10 @@ export async function testFlagsmithWizardStep(input: {
       const cliOpts = { apiUrl: internalUrl, masterApiKey: masterKey };
       const orgs = flagsmithCliApi<{ results: Array<{ id: number }> }>("/api/v1/organisations/", cliOpts);
       const orgId = orgs?.results?.[0]?.id || 1;
-      const projectId = await getOrCreateProject("Nightwatch Demo", orgId, cliOpts);
+      const projectId = await getOrCreateProject("Parachute Demo", orgId, cliOpts);
       const healthProvider = await getOrCreateFeatureHealthProvider(projectId, cliOpts);
       const { apiKey: envKey } = await getOrCreateEnvironment("Production", projectId, cliOpts);
-      const serverKey = await getOrCreateServerKey(envKey, "Nightwatch Server Key", cliOpts);
+      const serverKey = await getOrCreateServerKey(envKey, "Parachute Server Key", cliOpts);
       await getOrCreateWarehouse(envKey, "Local Postgres", cliOpts);
       const cfg = loadNightwatchConfig({ flag: flagName });
       const { featureId, mvOptionId } = await provisionFlagsmithForRollout(

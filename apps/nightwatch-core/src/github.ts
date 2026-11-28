@@ -365,7 +365,7 @@ export class GithubRolloutClient {
       return {
         allowed: false,
         ignoreSilently: true,
-        reason: "Ignored Nightwatch's own bot account.",
+        reason: "Ignored Parachute's own bot account.",
       };
     }
 
@@ -641,7 +641,7 @@ export class GithubRolloutClient {
   ): Promise<void> {
     await this.ensureNightwatchLabel();
     if (targetLabel === "nightwatch-queued") {
-      await this.ensureLabel("nightwatch-queued", "f59e0b", "Queued behind an active Nightwatch rollout");
+      await this.ensureLabel("nightwatch-queued", "f59e0b", "Queued behind an active Parachute rollout");
     }
 
     const issuesApi = this.octokit.rest.issues as any;

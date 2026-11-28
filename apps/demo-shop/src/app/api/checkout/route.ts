@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { ParachuteMode } from "@parachute-dev/sdk";
 import { getFlagsmith } from "@/lib/flagsmith";
+import { getDemoParachute, quoteDemoCheckoutPrice } from "@/lib/parachute";
 
 function simpleHash(str: string): number {
   let h = 0;
@@ -17,7 +19,9 @@ export async function POST(req: NextRequest) {
   let userType = req.headers.get("x-nw-user-type") || "";
   let country = req.headers.get("x-nw-country") || "US";
   let scenario = req.headers.get("x-nw-scenario") || process.env.DEMO_SCENARIO || "";
+  let coupon = "";
   let triggerRare = false;
+  const parachuteMode = req.headers.get("x-parachute-mode") as ParachuteMode | null;
 
   try {
     const contentType = req.headers.get("content-type") || "";
@@ -29,6 +33,7 @@ export async function POST(req: NextRequest) {
       userType = json.userType || userType;
       country = json.country || country;
       scenario = json.scenario || scenario;
+      coupon = json.coupon || coupon;
       triggerRare = Boolean(json.triggerRare);
     } else {
       const formData = await req.formData();
@@ -38,6 +43,7 @@ export async function POST(req: NextRequest) {
       userType = (formData.get("userType") as string) || userType;
       country = (formData.get("country") as string) || country;
       scenario = (formData.get("scenario") as string) || scenario;
+      coupon = (formData.get("coupon") as string) || coupon;
     }
   } catch {
     // default fallbacks
@@ -78,6 +84,68 @@ export async function POST(req: NextRequest) {
       traits,
     });
   };
+
+  // 0. Parachute SDK wrapped pricing + commit-point checkout path
+  if (parachuteMode || scenario === "post-commit" || scenario === "parachute-pricing") {
+    const modeToUse: ParachuteMode = parachuteMode || (scenario === "post-commit" ? "live" : "live");
+    const { quote, events: quoteEvents } = await quoteDemoCheckoutPrice({
+      userId,
+      isGuest,
+      coupon: coupon || (scenario === "wrong-price" ? "LOYALTY10" : ""),
+      scenario,
+      mode: modeToUse,
+    });
+
+    const { client, recentEvents } = getDemoParachute();
+    const startIdx = recentEvents.length;
+    const charges: string[] = [];
+    client.configStore.setStaticConfig("checkout_commit", {
+      mode: modeToUse === "shadow" ? "live" : modeToUse,
+      timeoutMs: 250,
+    });
+
+    try {
+      const order = await client.release(
+        "checkout_commit",
+        {
+          sideEffects: "yes",
+          current: () => {
+            charges.push(`current:${userId}`);
+            return { orderId: `ORD-CUR-${userId.slice(0, 6)}`, charged: charges.length, source: "current" };
+          },
+          next: async (ctx) => {
+            await ctx.commit(() => {
+              charges.push(`next:${userId}`);
+            });
+            if (scenario === "post-commit") {
+              throw new Error("Receipt webhook crashed after commit");
+            }
+            return { orderId: `ORD-NXT-${userId.slice(0, 6)}`, charged: charges.length, source: "next" };
+          },
+        },
+        { identity: userId, traits }
+      );
+      await emitLatency();
+      return NextResponse.json({
+        success: true,
+        orderId: order.orderId,
+        quote,
+        chargesCount: charges.length,
+        parachuteEvents: [...quoteEvents, ...recentEvents.slice(startIdx)],
+      });
+    } catch (err: any) {
+      await emitLatency();
+      return NextResponse.json(
+        {
+          error: err?.message || "Post-commit failure",
+          postCommitFailure: true,
+          chargesCount: charges.length,
+          parachuteEvents: [...quoteEvents, ...recentEvents.slice(startIdx)],
+        },
+        { status: 500 }
+      );
+    }
+  }
 
   // 1. OUTAGE_MODE Check: simulates a platform-wide payment gateway outage (~35% failures across BOTH variants)
   if (process.env.OUTAGE_MODE === "true") {

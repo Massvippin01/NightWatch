@@ -111,17 +111,17 @@ async function waitForFlagsmithReady(apiUrl: string, timeoutMs = 60_000): Promis
 }
 
 async function main() {
-  console.log("=== NIGHTWATCH CLI-BACKED FLAGSMITH SETUP ===");
+  console.log("=== PARACHUTE CLI-BACKED FLAGSMITH SETUP ===");
   console.log(`Connecting to Flagsmith API: ${API_BASE}`);
   await waitForFlagsmithReady(API_BASE);
 
-  // 1 & 2. Bootstrap user, Organisation 'Nightwatch', and Master API Key for Flagsmith CLI
-  console.log(`[1/7] Authenticating admin user (${ADMIN_EMAIL}) & ensuring Organisation 'Nightwatch'...`);
+  // 1 & 2. Bootstrap user, Organisation 'Parachute', and Master API Key for Flagsmith CLI
+  console.log(`[1/7] Authenticating admin user (${ADMIN_EMAIL}) & ensuring Organisation 'Parachute'...`);
   const { token, orgId, masterApiKey } = await bootstrapMasterApiKey({
     apiUrl: API_BASE,
     email: ADMIN_EMAIL,
     password: ADMIN_PASSWORD,
-    orgName: "Nightwatch",
+    orgName: "Parachute",
     existingMasterKey: process.env.FLAGSMITH_MASTER_API_KEY,
   });
   console.log(`  -> Organisation id: ${orgId}`);
@@ -130,8 +130,8 @@ async function main() {
   const cliOpts = { apiUrl: API_BASE, masterApiKey };
 
   // 3. Project (via Flagsmith CLI)
-  console.log("[2/7] Ensuring Project 'Nightwatch Demo' via Flagsmith CLI...");
-  const projectId = await getOrCreateProject("Nightwatch Demo", orgId, cliOpts);
+  console.log("[2/7] Ensuring Project 'Parachute Demo' via Flagsmith CLI...");
+  const projectId = await getOrCreateProject("Parachute Demo", orgId, cliOpts);
   console.log(`  -> Project id: ${projectId}`);
 
   // 4. Environment (via Flagsmith CLI)
@@ -141,7 +141,7 @@ async function main() {
 
   // 5. Server Key (via Flagsmith CLI)
   console.log("[4/7] Ensuring Server-Side Environment Key via Flagsmith CLI...");
-  const serverKey = await getOrCreateServerKey(env.apiKey, "Nightwatch Server Key", cliOpts);
+  const serverKey = await getOrCreateServerKey(env.apiKey, "Parachute Server Key", cliOpts);
   console.log(`  -> Server key: ${maskSecret(serverKey)}`);
 
   // 6. Warehouse Connection (via Flagsmith CLI)
@@ -185,7 +185,7 @@ async function main() {
   const featureId = await getOrCreateFeature(
     projectId,
     nwCfg.flag,
-    "Guarded Rollout Managed by Nightwatch",
+    "Protected Rollout Managed by Parachute",
     cliOpts
   );
   console.log(`  -> Feature flag id: ${featureId}`);
@@ -248,7 +248,7 @@ async function main() {
   }
   writeMergedEnvFile(demoShopEnvPath, envUpdates);
   console.log(`\nSuccessfully updated ${rootEnvPath} and ${demoShopEnvPath} (preserved user env keys)`);
-  console.log("=== NIGHTWATCH SETUP COMPLETED SUCCESSFULLY ===");
+  console.log("=== PARACHUTE SETUP COMPLETED SUCCESSFULLY ===");
 }
 
 const isEntrypoint =
