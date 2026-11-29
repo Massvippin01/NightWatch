@@ -1,6 +1,6 @@
 """PHASE W4 UI end-to-end: shell, palette, chat, tour, inbox decisions (real passkey via the virtual
 authenticator), flight deck, design system, a11y/mobile/overflow checks and screenshots of every page
-in both themes (saved to docs/ui/)."""
+in the light theme (saved to docs/ui/)."""
 import json
 import os
 import subprocess
@@ -358,8 +358,8 @@ def test_w4_ui_end_to_end(tmp_path: Path) -> None:
             page.get_by_role("button", name="Undo", exact=True).click()
             expect(page.get_by_text("Restored $.requestId compare check")).to_be_visible()
 
-            # ───────── I. Screenshots of every page in both themes (desktop + 390 mobile), overflow + errors ─────────
-            for theme in ("light", "dark"):
+            # ───────── I. Screenshots of every page, light theme (desktop + 390 mobile), overflow + errors ─────────
+            for theme in ("light",):  # the dashboard is light-only
                 page.set_viewport_size({"width": 1280, "height": 900})
                 for name, path in PAGES:
                     if name == "login":
@@ -391,10 +391,12 @@ def test_w4_ui_end_to_end(tmp_path: Path) -> None:
                 goto(page, "/", theme)
                 page.keyboard.press("Control+k")
                 expect(page.get_by_role("dialog", name="Command palette")).to_be_visible()
+                page.wait_for_timeout(400)  # let the entrance animation settle
                 page.screenshot(path=str(UI_DIR / f"command-palette-{theme}.png"))
                 page.keyboard.press("Escape")
                 page.keyboard.press("Control+j")
                 expect(page.get_by_role("dialog", name="Jumpmaster chat")).to_be_visible()
+                page.wait_for_timeout(400)  # let the entrance animation settle
                 page.screenshot(path=str(UI_DIR / f"jumpmaster-chat-{theme}.png"))
                 page.keyboard.press("Escape")
 
@@ -415,18 +417,29 @@ def test_w4_ui_end_to_end(tmp_path: Path) -> None:
                 goto(page, "/", theme)
                 page.get_by_role("button", name="Open navigation").click()
                 expect(page.get_by_role("dialog", name="Navigation")).to_be_visible()
+                page.wait_for_timeout(400)  # let the entrance animation settle
                 page.screenshot(path=str(UI_DIR / f"mobile-nav-{theme}.png"))
                 page.get_by_role("dialog", name="Navigation").get_by_role("link", name="Releases").click()
                 page.wait_for_url(f"{DASH_URL}/releases")
 
-            # ───────── J. Sign out via account menu, capture login both themes ─────────
+            # Optional 1440x900 hero shots of the busiest screens (for the landing page)
+            hero_dir = os.environ.get("PARACHUTE_HERO_DIR")
+            if hero_dir:
+                page.set_viewport_size({"width": 1440, "height": 900})
+                for name, path in (("dashboard-releases", "/releases"), ("dashboard-release-live", "/releases/pricing_v2"),
+                                   ("dashboard-inbox", "/")):
+                    goto(page, path, "light")
+                    page.wait_for_timeout(1500)
+                    page.screenshot(path=str(Path(hero_dir) / f"{name}.png"))
+
+            # ───────── J. Sign out via account menu, capture login (light theme) ─────────
             page.set_viewport_size({"width": 1280, "height": 900})
             goto(page, "/", "light")
             page.get_by_test_id("session-user-badge").click()
             page.get_by_test_id("menu-signout").click()
             page.wait_for_url(f"{DASH_URL}/login")
             expect(page.get_by_test_id("header-signin-link")).to_be_visible(timeout=8000)
-            for theme in ("light", "dark"):
+            for theme in ("light",):  # the dashboard is light-only
                 goto(page, "/login", theme)
                 page.screenshot(path=str(UI_DIR / f"login-{theme}.png"), full_page=True)
                 page.set_viewport_size({"width": 390, "height": 844})

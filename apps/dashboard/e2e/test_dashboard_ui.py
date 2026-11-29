@@ -134,13 +134,9 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             expect(page.get_by_test_id("zero-harm-hero")).to_contain_text("Zero-harm releases")
             expect(page.get_by_role("link", name="Pricing V2").first).to_be_visible()
 
-            # Light/Dark toggle & Keyboard shortcuts modal ('?')
-            theme_btn = page.get_by_role("button", name="Switch to light mode")
-            if theme_btn.count() > 0:
-                theme_btn.click()
-                expect(page.locator("html")).not_to_have_class("dark")
-                page.get_by_role("button", name="Switch to dark mode").click()
-                expect(page.locator("html")).to_have_class("dark")
+            # Light-only theme (no toggle) & Keyboard shortcuts modal ('?')
+            expect(page.get_by_role("button", name="Switch to dark mode")).to_have_count(0)
+            assert not page.evaluate("document.documentElement.classList.contains('dark')")
 
             page.keyboard.press("?")
             expect(page.get_by_role("dialog", name="Keyboard shortcuts")).to_be_visible()
