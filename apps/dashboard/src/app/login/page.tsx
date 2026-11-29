@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Fingerprint, KeyRound, LogIn, ShieldCheck, UserPlus } from "lucide-react";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
@@ -428,6 +429,14 @@ export default function LoginPage() {
               <Fingerprint className="h-4 w-4" />
               Sign in with Passkey
             </button>
+
+            <p className="pt-1 text-center text-xs text-zinc-600">
+              No account yet?{" "}
+              <Link href="/judge" data-testid="login-sandbox-link" className="font-semibold text-sky-700 underline-offset-2 hover:underline">
+                Try the sandbox
+              </Link>{" "}
+              with a one-click demo account.
+            </p>
           </CardContent>
         </Card>
       )}

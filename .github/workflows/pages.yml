@@ -46,6 +46,12 @@ jobs:
           cp -r site/* _site/
           cp docs/logo.svg _site/logo.svg
           cp docs/parachute-opening.gif _site/assets/parachute-opening.gif
+      - name: Link the landing page to the hosted dashboard (repo variable PARACHUTE_DASHBOARD_URL; empty hides the buttons)
+        env:
+          DASH: ${{ vars.PARACHUTE_DASHBOARD_URL }}
+        run: |
+          case "$DASH" in ""|https://*) ;; *) echo "PARACHUTE_DASHBOARD_URL must start with https://"; exit 1;; esac
+          python3 -c 'import os,html,pathlib; p=pathlib.Path("_site/index.html"); d=html.escape(os.environ["DASH"],quote=True); p.write_text(p.read_text(encoding="utf-8").replace("name=\"parachute-dashboard\" content=\"\"","name=\"parachute-dashboard\" content=\""+d+"\"",1),encoding="utf-8")'
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

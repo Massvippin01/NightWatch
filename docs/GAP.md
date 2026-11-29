@@ -49,7 +49,7 @@ Legend: **DONE** = implemented & tested · **PARTIAL** = core mechanism exists, 
 |---|---|---|
 | **G1–G6 tested** | **DONE** | `docs/correctness.md`, `packages/sdk/src/correctness.test.ts`, `packages/sdk/src/hardening.test.ts`, `packages/sdk/src/scale.test.ts`, `sdk-python/tests/test_parachute.py`, `apps/nightwatch-core/src/parachute/brain.test.ts`, `apps/nightwatch-core/src/parachute/agent/agent.test.ts`, `apps/dashboard/e2e/test_dashboard_ui.py` |
 | **G7** (agent increases exposure only within passkey-signed budget; regression revokes budget) | **DONE** | `apps/nightwatch-core/src/parachute/budget.ts`, `w2_budget.test.ts`, `apps/dashboard/e2e/test_w2_release_budget.py`, `docs/release-budget.md` |
-| **`pnpm prove`** (single live G1–G7 PASS/FAIL suite) | **MISSING** | Currently verified across Vitest + pytest + `verify-safety`; unified live `pnpm prove` runner missing. |
+| **`pnpm prove`** (single live G1–G7 PASS/FAIL suite) | **DONE** | `scripts/prove.ts`; 7/7 PASS live against the docker stack on 2026-11-29 (docs/prove.md) |
 | **Honest limits documentation** | **DONE** | `docs/SPEC.md` (Section 1 honest bug table) |
 
 ---
@@ -76,7 +76,7 @@ Legend: **DONE** = implemented & tested · **PARTIAL** = core mechanism exists, 
 ## Section 8: Credibility Pack
 | Item | Status | Implementing Files & Notes |
 |---|---|---|
-| **`pnpm prove` (G1–G7 live PASS/FAIL)** | **MISSING** | Not yet built. |
+| **`pnpm prove` (G1–G7 live PASS/FAIL)** | **DONE** | `scripts/prove.ts`, docs/prove.md |
 | **Correctness matrix** | **DONE** | `docs/correctness.md` |
 | **Always-valid statistics for rate signals** | **DONE** | `packages/stats/src/index.ts` (`alwaysValidRateTest` Mixture SPRT + confidence sequences), `apps/nightwatch-core/src/parachute/brain.ts`, `docs/statistics.md` |
 | **3-way benchmark** (plain % rollout vs 5-strike breaker vs Parachute) | **PARTIAL** | 70-trial benchmark harness exists (`scripts/benchmark.ts`, `docs/benchmark.md`); updating to compare all 3 modes including time-to-tested-fix needed. |

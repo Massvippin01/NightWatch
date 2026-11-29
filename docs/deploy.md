@@ -46,6 +46,7 @@ Parity between the JSON file and Postgres is covered by `apps/nightwatch-core/sr
 
 ## 5. GitHub: Pages and OAuth app
 
+- Landing to dashboard: after the dashboard is live, add the repository variable `PARACHUTE_DASHBOARD_URL` (for example `https://<your-app>.vercel.app`, https only) and re-run the Pages workflow. The landing page then shows "Sign in", "Open the dashboard" and "Try the live sandbox" (Judge Mode). Without it those buttons stay hidden on Pages; viewed from localhost they point at `http://localhost:3001`.
 - Pages: Settings, Pages, Source = GitHub Actions. `.github/workflows/pages.yml` publishes `site/` (landing) and `site/replay/` (the recorded replay, rebuilt from the committed `replay.json`). Re-record with `python scripts/record_judge_replay.py` (after building core and dashboard), then `node apps/dashboard/replay/build.mjs`.
 - GitHub OAuth app: not needed and not implemented. The code has no OAuth callback route (an earlier draft of this doc listed a placeholder `/api/auth/callback/github`; it never existed). Sign-in is by passkey only. The only GitHub integration is the token below.
 - `GITHUB_TOKEN` (a fine-grained token with Issues and Pull requests read/write on one repo) is used by Jumpmaster for PR reviews; never commit it.

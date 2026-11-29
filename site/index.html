@@ -9,6 +9,8 @@
   <meta property="og:title" content="Parachute · Every Flagsmith flag gets a parachute" />
   <meta property="og:description" content="The first user is saved, not the fifth. Rehearse, release and rescue risky code behind Flagsmith flags." />
   <meta property="og:image" content="./assets/dashboard-releases.png" />
+  <!-- Dashboard base URL. Filled by the Pages workflow from the repo variable PARACHUTE_DASHBOARD_URL; empty means "local dashboard on :3001 when viewed from localhost, otherwise hide the dashboard buttons". -->
+  <meta name="parachute-dashboard" content="" />
   <link rel="icon" type="image/svg+xml" href="./logo.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -296,6 +298,7 @@
     @media (max-width: 640px) {
       .hero { padding-top: 116px; }
       .nav-cta .gh { display: none; }
+      .nav-cta [data-dash]:not([hidden]) ~ .nav-replay { display: none; }
       .shot-stage { margin-top: 44px; }
       .shot { padding: 5px; border-radius: 16px; } .shot img { border-radius: 12px; }
       .toast { display: none; }
@@ -367,7 +370,8 @@
       </nav>
       <div class="nav-cta">
         <a class="btn sm gh" href="https://github.com/Massvippin01/NightWatch"><svg aria-hidden="true"><use href="#i-gh"/></svg>GitHub</a>
-        <a class="btn sm primary" href="./replay/">Watch the replay</a>
+        <a class="btn sm" href="#" data-dash="/login" hidden>Sign in</a>
+        <a class="btn sm primary nav-replay" href="./replay/">Watch the replay</a>
       </div>
     </div>
   </header>
@@ -398,7 +402,8 @@
           <p class="lead fade-up" style="animation-delay:.55s">Feature-flag tools wait for users to fail, then switch the flag off. Parachute wraps your risky function once, so when the new code fails, the old code answers that same request.</p>
           <div class="cta-row fade-up" style="animation-delay:.68s">
             <a class="btn primary" href="./replay/">Watch the 60-second replay <span class="arrow"><svg aria-hidden="true" style="width:12px;height:12px"><use href="#i-arrow"/></svg></span></a>
-            <a class="btn" href="#quickstart">Wrap your first function</a>
+            <a class="btn" href="#" data-dash="/" hidden>Open the dashboard</a>
+            <a class="btn" href="#quickstart" data-nodash>Wrap your first function</a>
           </div>
           <p class="hero-meta fade-up" style="animation-delay:.8s">Runs on your laptop with one command. Works with self-hosted Flagsmith or Flagsmith Cloud.</p>
         </div>
@@ -681,6 +686,7 @@ quote = parachute.<span class="f">release</span>(
           <p>Watch a real release play out in the recorded replay, or run the whole stack on your laptop in one command.</p>
           <div class="cta-row">
             <a class="btn primary" href="./replay/">Watch the replay <span class="arrow"><svg aria-hidden="true" style="width:12px;height:12px"><use href="#i-arrow"/></svg></span></a>
+            <a class="btn" href="#" data-dash="/judge" hidden>Try the live sandbox</a>
             <a class="btn" href="https://github.com/Massvippin01/NightWatch#quickstart"><svg aria-hidden="true"><use href="#i-gh"/></svg>Read the quickstart</a>
           </div>
         </div>
@@ -698,7 +704,16 @@ quote = parachute.<span class="f">release</span>(
 
   <script>
   (function () {
-    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // Point the dashboard buttons at the configured dashboard; a local preview falls back to the dev dashboard.
+    var dash = (document.querySelector('meta[name="parachute-dashboard"]').content || '').trim().replace(/\/+$/, '');
+    if (!dash && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) dash = 'http://localhost:3001';
+    if (/^https?:\/\//.test(dash)) {
+      [].forEach.call(document.querySelectorAll('[data-dash]'), function (a) { a.href = dash + a.getAttribute('data-dash'); a.hidden = false; });
+      [].forEach.call(document.querySelectorAll('[data-nodash]'), function (a) { a.hidden = true; });
+    }
+  })();
+  (function () {
+    var reduce =window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     function onView(el, cb, th) { new IntersectionObserver(function (es, o) { if (es[0].isIntersecting) { o.disconnect(); cb(); } }, { threshold: th || .3 }).observe(el); }
 
     var nav = document.getElementById('nav'), shot = document.getElementById('shot'), clouds = [].slice.call(document.querySelectorAll('#clouds .cloud')), ticking = false;
