@@ -6,6 +6,7 @@ import { Fingerprint, GitPullRequest, Pause, Play, RotateCcw, Search } from "luc
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { StoryStage, type StoryViewSnapshot } from "@/components/judge/StoryStage";
 import { SkyButton } from "@/components/ui/sky";
+import { SandboxTraffic } from "@/components/SandboxTraffic";
 import { fetchParachuteSession, notifySessionChanged, parachuteFetch } from "@/lib/parachuteAuth";
 
 const FLAG = "judge_checkout";
@@ -209,6 +210,24 @@ export default function LiveDemoPage() {
       ) : null}
 
       {view ? <StoryStage view={view} awaitingSignature={awaitingSignature} /> : <p className="text-sm text-[var(--sky-muted)]">Loading the sandbox...</p>}
+
+      <section className="space-y-3 rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface)] p-4" aria-label="Try it yourself">
+        <div>
+          <h2 className="text-lg font-semibold">Try it yourself</h2>
+          <p className="text-sm text-[var(--sky-muted)]">
+            Send your own traffic to this release at any point in the story. In shadow mode nobody sees the new code; once it is live, users
+            who hit a bug get the old code in the same request. Every request goes through the real Parachute engine.
+          </p>
+        </div>
+        <SandboxTraffic flag={FLAG} onDone={() => void load()} />
+        <div className="flex flex-wrap gap-2 text-sm">
+          <Link href="/releases" className="font-semibold text-sky-700 hover:underline">More sandbox releases</Link>
+          <span aria-hidden="true">·</span>
+          <Link href="/setup" className="font-semibold text-sky-700 hover:underline">Connect your own flag</Link>
+          <span aria-hidden="true">·</span>
+          <Link href="/audit" className="font-semibold text-sky-700 hover:underline">See the audit trail</Link>
+        </div>
+      </section>
 
       <section className="space-y-3 rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface)] p-4" aria-label="Review any public pull request">
         <h2 className="flex items-center gap-2 text-lg font-semibold">

@@ -43,6 +43,7 @@ interface ExplainUserResponse {
 
 export default function ExplainUserPage() {
   const [identity, setIdentity] = useState("member-1");
+  const formRef = React.useRef<HTMLFormElement>(null);
   const [traitsInput, setTraitsInput] = useState('{"user_type":"logged_in"}');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -86,7 +87,7 @@ export default function ExplainUserPage() {
 
       <Card>
         <CardContent className="p-5">
-          <form onSubmit={handleLookup} className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
+          <form ref={formRef} onSubmit={handleLookup} className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
             <div className="md:col-span-2 space-y-1">
               <label htmlFor="explain-identity" className="block text-xs font-semibold text-zinc-700">
                 User identity
@@ -123,6 +124,28 @@ export default function ExplainUserPage() {
               <Search className="h-3.5 w-3.5" />
               {loading ? "Inspecting..." : "Explain this user"}
             </button>
+            <div className="md:col-span-5 flex flex-wrap items-center gap-2 text-xs text-zinc-600">
+              <span>Try a sample user:</span>
+              {[
+                ["guest-1", '{"user_type":"guest","coupon":"LOYALTY10"}'],
+                ["member-3", '{"user_type":"logged_in","plan":"pro"}'],
+                ["ios-user-1", '{"user_type":"logged_in","platform":"ios"}'],
+              ].map(([id, traits]) => (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`explain-sample-${id}`}
+                  onClick={() => {
+                    setIdentity(id);
+                    setTraitsInput(traits);
+                    setTimeout(() => formRef.current?.requestSubmit(), 0);
+                  }}
+                  className="rounded-full border border-zinc-300 bg-white px-2.5 py-1 font-mono hover:border-sky-400 hover:text-sky-700"
+                >
+                  {id}
+                </button>
+              ))}
+            </div>
           </form>
         </CardContent>
       </Card>

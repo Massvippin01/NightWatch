@@ -34,7 +34,7 @@ import { enforceUnifiedExposurePolicy } from "./exposure_policy.js";
 import { reviewPublicPullRequestReadOnly } from "./judge_pr.js";
 import {
   JudgeError, advanceStory, checkStoryRate, createSandboxAccount, judgeEnabled, maybeAutoReset,
-  resetJudgeSandbox, sandboxMayAccess, storyView,
+  resetJudgeSandbox, sandboxMayAccess, storyView, ensureJudgeWorkspace, hostedJudgeWorkspace, connectSandboxFlag, sendSandboxTraffic, isJudgeFlag,
 } from "./judge.js";
 import { computeWhoMovesPreview } from "./who_moves.js";
 import { loadFunctionMap } from "./function_map.js";
@@ -227,6 +227,8 @@ export async function handleParachuteRoutes(
     const method = req.method || "GET";
     const db = loadParachuteDb();
     const rawKey = extractParachuteKey(req);
+    // Hosted demo workspace: keep the sample sandbox releases present (seeded after each hourly reset).
+    if (hostedJudgeWorkspace() && (await ensureJudgeWorkspace(db))) saveParachuteDb(db);
 
     // Judge Mode sandbox accounts are confined to judge_* releases (never keys, settings, audit).
     {
@@ -461,13 +463,18 @@ export async function handleParachuteRoutes(
     }
 
     if (method === "GET" && urlPath === "/api/parachute/audit") {
+      // On the hosted demo, visitors and sandbox accounts may read the sandbox part of the audit log (read-only).
+      let sandboxOnly = false;
       if (rawKey) {
         requireScopedKey(db, rawKey, ["admin", "agent"]);
       } else {
         const sess = authenticateHumanSession(req, db, { requireCsrf: false });
-        if (!sess) {
-          sendJson(res, 401, { error: "Authentication required to read audit log." });
-          return true;
+        if (!sess || sess.user.sandbox) {
+          if (!hostedJudgeWorkspace()) {
+            sendJson(res, 401, { error: "Authentication required to read audit log." });
+            return true;
+          }
+          sandboxOnly = true;
         }
       }
       const reqUrl = new URL(req.url || urlPath, "http://localhost");
@@ -514,6 +521,7 @@ export async function handleParachuteRoutes(
       }
       entries.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
       const filtered = entries.filter((item) => {
+        if (sandboxOnly && !(item.flag && isJudgeFlag(item.flag))) return false;
         if (flagFilter && item.flag !== flagFilter) return false;
         if (categoryFilter && item.category !== categoryFilter) return false;
         return true;
@@ -1533,10 +1541,24 @@ export async function handleParachuteRoutes(
             return true;
           }
           maybeAutoReset(db);
-          if (urlPath.endsWith("/reset")) resetJudgeSandbox(db);
-          else await advanceStory(db, syncAdapter);
+          if (urlPath.endsWith("/reset")) {
+            resetJudgeSandbox(db);
+            if (hostedJudgeWorkspace()) await ensureJudgeWorkspace(db);
+          } else await advanceStory(db, syncAdapter);
           saveParachuteDb(db);
           sendJson(res, 200, await storyView(db));
+          return true;
+        }
+        if (method === "POST" && urlPath === "/api/parachute/judge/connect") {
+          const out = await connectSandboxFlag(db, syncAdapter, String(body?.name ?? ""), ip);
+          saveParachuteDb(db);
+          sendJson(res, out.created ? 201 : 200, { ok: true, ...out });
+          return true;
+        }
+        if (method === "POST" && urlPath === "/api/parachute/judge/traffic") {
+          const out = await sendSandboxTraffic(db, syncAdapter, String(body?.flag ?? ""), String(body?.scenario ?? ""), ip);
+          saveParachuteDb(db);
+          sendJson(res, 200, { ok: true, ...out });
           return true;
         }
         if (method === "POST" && urlPath === "/api/parachute/judge/sandbox/signup") {

@@ -7,12 +7,18 @@ import { getActiveBudgetForFlag, requestExposure } from "./budget.js";
 import { ensureReleaseRecord, appendAuditLog } from "./store.js";
 import { computeWhoMovesPreview, recordObservedRealIdentity } from "./who_moves.js";
 import { createUserSession } from "./webauthn.js";
+import { runAgentIntake } from "./agent/core.js";
 import type { FlagsmithSyncAdapter } from "./flagsmith_sync.js";
 import type { AutonomyBudgetSpec, IncomingParachuteEvent, ParachuteDbState, UserAccountRecord } from "./types.js";
 
 export const JUDGE_FLAG = "judge_checkout";
 export const JUDGE_PREFIX = "judge_";
 const RESET_MS = 60 * 60 * 1000;
+
+/** The hosted judge workspace (sample releases, visitor audit) only runs with JUDGE_MODE, never in local DEMO_MODE. */
+export function hostedJudgeWorkspace(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.JUDGE_MODE === "true";
+}
 
 export function judgeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.JUDGE_MODE === "true" || env.DEMO_MODE === "true";
@@ -215,9 +221,207 @@ export function createSandboxAccount(db: ParachuteDbState, ip: string): { user: 
 
 /** Sandbox accounts may only act on judge_* releases and never see keys, project settings or the audit log. */
 export function sandboxMayAccess(urlPath: string): boolean {
-  if (/^\/api\/parachute\/(keys|project-settings|audit)(\/|$)/.test(urlPath)) return false;
+  if (/^\/api\/parachute\/(keys|project-settings)(\/|$)/.test(urlPath)) return false; // audit is allowed, filtered to judge_* by the route
   if (/^\/api\/parachute\/(sweep|ingest|connect|proofs)/.test(urlPath)) return false;
   const m = urlPath.match(/^\/api\/parachute\/releases\/([^/]+)\/.+/);
   if (m) return isJudgeFlag(decodeURIComponent(m[1]));
   return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Demo workspace: sample history on extra sandbox releases, a sandbox "connect a flag", and
+// visitor-driven traffic. Everything stays on judge_* flags and runs through the real brain.
+// ---------------------------------------------------------------------------------------------
+
+/** Sample history skips Flagsmith writes (fast, survives the hourly reset); visitor actions use the real adapter. */
+const offlineSync: FlagsmithSyncAdapter = {
+  async ensureReleaseProvisioned() { return { featureId: 0 }; },
+  async pushFlagConfig() {},
+  async quarantineIdentity() { return {}; },
+  async removeIdentityQuarantine() {},
+  async stopSegment() { return {}; },
+  async reportFeatureHealth() {},
+};
+
+export const SEED_FLAGS = ["judge_pricing", "judge_search", "judge_recommendations"] as const;
+const AI_OFF = { aiDeps: { env: { AI_ENABLED: "false" } as NodeJS.ProcessEnv }, functionMapPath: false as const };
+
+const PRICING_DIFF = [
+  "export async function priceCart(user: User, cart: Cart) {",
+  "  const subtotal = cart.items.reduce((s, i) => s + i.price * i.qty, 0);",
+  "  const discount = cart.coupon === \"LOYALTY10\" ? subtotal * 0.1 : 0;",
+  "  const total = Math.round((subtotal - discount) * (1 + taxRate(user.country)) * 100) / 100;",
+  "  await db.orders.insert({ userId: user.id, total });",
+  "  return { subtotal, discount, total };",
+  "}",
+].join("\n");
+const SEARCH_DIFF = [
+  "export function rankResults(query: string, items: Item[]) {",
+  "  const q = query.trim().toLowerCase();",
+  "  return items",
+  "    .map((it) => ({ it, score: (it.title.toLowerCase().includes(q) ? 2 : 0) + it.popularity / 100 }))",
+  "    .sort((a, b) => b.score - a.score)",
+  "    .map((x) => x.it);",
+  "}",
+].join("\n");
+
+let trafficSeq = 0;
+const evFor = (flag: string, kind: string, identity: string, extra: Partial<IncomingParachuteEvent> = {}): IncomingParachuteEvent => ({
+  flag, kind, identity, mode: "shadow", latencyMs: 8 + (identity.length % 9), ...extra,
+});
+
+function sandboxRelease(db: ParachuteDbState, flag: string, mode: "off" | "shadow" | "live" | "released", pct: number) {
+  const rel = ensureReleaseRecord(db, flag, 1);
+  rel.settings.mode = mode;
+  rel.settings.exposurePct = pct;
+  rel.settings.shadowSample = 1;
+  rel.settings.timeoutMs = 250;
+  rel.settings.autoActions.confirmedUsers = 3;
+  rel.lastFlagsmithPushAt = new Date().toISOString();
+  rel.sdkPickedUpAt = new Date().toISOString();
+  return rel;
+}
+
+/** Seed the sample releases if they are missing (after a reset or a fresh deploy). Returns true when it changed the db. */
+export async function ensureJudgeWorkspace(db: ParachuteDbState): Promise<boolean> {
+  const reset = maybeAutoReset(db);
+  if (!reset && SEED_FLAGS.every((f) => db.releases[f])) return false;
+  const ingest = (events: IncomingParachuteEvent[]) => processIngestEvents(db, offlineSync, { events }, { trustLevel: "server", projectId: 1 });
+  const seedNote = (flag: string, action: string, detail: string) =>
+    appendAuditLog(db, { flag, category: "agent", action, actor: "sandbox-sample", detail: `${detail} (sample sandbox history)` });
+
+  // 1. Rehearse: new pricing in shadow, guests with a coupon get a different price.
+  sandboxRelease(db, "judge_pricing", "shadow", 0);
+  {
+    const events: IncomingParachuteEvent[] = [];
+    for (let i = 0; i < 120; i++) events.push(evFor("judge_pricing", "shadow_match", `member-${(i % 32) + 1}`, { traits: member(i) }));
+    for (let i = 0; i < 9; i++) {
+      events.push(evFor("judge_pricing", "shadow_mismatch", `guest-${(i % 16) + 1}`, {
+        traits: guest(i),
+        diffs: [{ path: "$.total", kind: "value_mismatch", current: 89.1, next: 99.0 }],
+        capturedCase: { input: { cart: [{ sku: `P${i}`, qty: 1 }], coupon: "LOYALTY10" }, currentResult: { total: 89.1 }, nextResult: { total: 99.0 } },
+      }));
+    }
+    await ingest(events);
+    for (let i = 0; i < 32; i++) recordObservedRealIdentity(db, "judge_pricing", `member-${i + 1}`, member(i));
+    for (let i = 0; i < 16; i++) recordObservedRealIdentity(db, "judge_pricing", `guest-${i + 1}`, guest(i));
+    seedNote("judge_pricing", "shadow_rehearsal", "120 matching answers, 9 guest prices differ with LOYALTY10");
+  }
+
+  // 2. Released: a search refactor that reached 100% with zero harm.
+  sandboxRelease(db, "judge_search", "released", 100);
+  {
+    const events: IncomingParachuteEvent[] = [];
+    for (let i = 0; i < 240; i++) {
+      const isMember = i % 4 !== 0;
+      events.push(evFor("judge_search", "execution", isMember ? `member-${(i % 32) + 1}` : `guest-${(i % 16) + 1}`, { mode: "live", traits: isMember ? member(i) : guest(i) }));
+    }
+    await ingest(events);
+    seedNote("judge_search", "released", "rehearsed clean, raised 5% -> 25% -> 100% inside a signed budget, 0 users harmed");
+  }
+
+  // 3. Live with rescues: new recommendations crash on iOS; each user gets the old code, then iOS is stopped.
+  sandboxRelease(db, "judge_recommendations", "live", 20);
+  {
+    const ios = { user_type: "logged_in", platform: "ios", plan: "standard" };
+    const err = "TypeError: Cannot read properties of null (reading 'embedding')";
+    const events: IncomingParachuteEvent[] = [];
+    for (let i = 0; i < 150; i++) events.push(evFor("judge_recommendations", "execution", `member-${(i % 32) + 1}`, { mode: "live", traits: member(i) }));
+    for (let i = 0; i < 4; i++) {
+      events.push(evFor("judge_recommendations", "regression_recovered", `ios-user-${i + 1}`, {
+        mode: "live", traits: ios, location: "lib/recommendations.ts:42", errorMessage: err,
+        capturedCase: { input: { userId: `ios-user-${i + 1}`, limit: 8 }, currentResult: { items: 8 }, nextError: err },
+      }));
+    }
+    await ingest(events);
+    seedNote("judge_recommendations", "rescue", "4 iOS users hit a crash and were served the old code; iOS segment stopped");
+  }
+
+  // Jumpmaster plans for two pull requests (deterministic, no AI): runs page and an Inbox decision.
+  await runAgentIntake(db, { source: "pr", prNumber: 412, title: "Loyalty pricing v2", flagName: "judge_pricing", files: [{ path: "src/lib/pricing.ts", newContent: PRICING_DIFF }] }, AI_OFF);
+  await runAgentIntake(db, { source: "pr", prNumber: 418, title: "Faster onboarding ranking", flagName: "judge_onboarding", files: [{ path: "src/lib/onboarding.ts", newContent: SEARCH_DIFF }] }, AI_OFF);
+  return true;
+}
+
+const connectLimiter = new RateWindow(6, 60 * 60 * 1000);
+const trafficLimiter = new RateWindow(30, 10 * 60 * 1000);
+const MAX_VISITOR_FLAGS = 25;
+
+/** Visitor "connect a flag": creates judge_<name> and provisions pc_judge_<name> in the real Flagsmith project. */
+export async function connectSandboxFlag(db: ParachuteDbState, sync: FlagsmithSyncAdapter, rawName: string, ip: string) {
+  const slug = String(rawName || "").toLowerCase().replace(/^judge_/, "").replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 24);
+  if (!slug) throw new JudgeError(400, "Give the flag a name, like new_checkout.");
+  const flag = `${JUDGE_PREFIX}${slug}`;
+  const exists = Boolean(db.releases[flag]);
+  if (!exists) {
+    if (!connectLimiter.take(ip || "anonymous")) throw new JudgeError(429, "You connected several flags already. Try one of them, or wait a little.");
+    const visitorFlags = Object.keys(db.releases).filter((f) => isJudgeFlag(f) && f !== JUDGE_FLAG && !(SEED_FLAGS as readonly string[]).includes(f));
+    if (visitorFlags.length >= MAX_VISITOR_FLAGS) throw new JudgeError(429, "The sandbox is full right now. It resets every hour.");
+  }
+  const rel = exists ? db.releases[flag] : sandboxRelease(db, flag, "shadow", 0);
+  let flagsmith: { ok: boolean; featureId?: number; error?: string };
+  try {
+    const p = await sync.ensureReleaseProvisioned(flag);
+    flagsmith = { ok: true, featureId: p.featureId };
+    rel.lastFlagsmithPushAt = new Date().toISOString();
+  } catch (e) {
+    flagsmith = { ok: false, error: String((e as Error)?.message ?? e).slice(0, 240) };
+  }
+  appendAuditLog(db, {
+    flag, category: "connect", action: "flag_connected", actor: "sandbox-visitor",
+    detail: flagsmith.ok ? `pc_${flag} ready in Flagsmith (feature ${flagsmith.featureId})` : `Flagsmith provisioning failed: ${flagsmith.error}`,
+  });
+  return { flag, companionFlag: `pc_${flag}`, created: !exists, mode: rel.settings.mode, flagsmith };
+}
+
+export const TRAFFIC_SCENARIOS = ["healthy", "wrong_price", "crash_for_guests"] as const;
+export type TrafficScenario = (typeof TRAFFIC_SCENARIOS)[number];
+
+/** Visitor-driven traffic on a sandbox release, through the real brain and the real Flagsmith adapter. */
+export async function sendSandboxTraffic(db: ParachuteDbState, sync: FlagsmithSyncAdapter, flag: string, scenario: string, ip: string) {
+  if (!isJudgeFlag(flag) || !db.releases[flag]) throw new JudgeError(404, "Unknown sandbox release. Connect a flag first.");
+  if (!(TRAFFIC_SCENARIOS as readonly string[]).includes(scenario)) throw new JudgeError(400, `scenario must be one of ${TRAFFIC_SCENARIOS.join(", ")}`);
+  if (!trafficLimiter.take(ip || "anonymous")) throw new JudgeError(429, "Rate limit: please slow down (sandbox traffic).");
+  const rel = db.releases[flag];
+  const live = rel.settings.mode === "live" || rel.settings.mode === "released";
+  const mode = live ? "live" : "shadow";
+  const run = ++trafficSeq;
+  const events: IncomingParachuteEvent[] = [];
+  const healthy = (n: number) => {
+    for (let i = 0; i < n; i++) {
+      const isMember = i % 3 !== 0;
+      const id = isMember ? `member-${((i + run) % 32) + 1}` : `guest-${((i + run) % 16) + 1}`;
+      events.push(evFor(flag, live ? "execution" : "shadow_match", id, { mode, traits: isMember ? member(i) : guest(i) }));
+    }
+  };
+  const err = "TypeError: Cannot read properties of undefined (reading 'discount_code')";
+  if (scenario === "healthy") healthy(40);
+  if (scenario === "wrong_price") {
+    healthy(24);
+    for (let i = 0; i < 6; i++) {
+      events.push(evFor(flag, "shadow_mismatch", `guest-${((i + run * 3) % 16) + 1}`, {
+        mode: "shadow", traits: guest(i),
+        diffs: [{ path: "$.total", kind: "value_mismatch", current: 54.0, next: 60.0 }],
+        capturedCase: { input: { cart: [{ sku: `W${run}-${i}`, qty: 1 }], coupon: "LOYALTY10" }, currentResult: { total: 54.0 }, nextResult: { total: 60.0 } },
+      }));
+    }
+  }
+  if (scenario === "crash_for_guests") {
+    healthy(18);
+    for (let i = 0; i < 4; i++) {
+      const id = `guest-r${run}-${i + 1}`;
+      const capturedCase = { input: { coupon: "LOYALTY10" }, currentResult: { total: 10 }, nextError: err };
+      events.push(live
+        ? evFor(flag, "regression_recovered", id, { mode: "live", traits: guest(i), location: "api/checkout/route.ts:108", errorMessage: err, capturedCase })
+        : evFor(flag, "shadow_error", id, { mode: "shadow", traits: guest(i), errorMessage: err, capturedCase }));
+    }
+  }
+  await processIngestEvents(db, sync, { events }, { trustLevel: "server", projectId: 1 });
+  appendAuditLog(db, { flag, category: "agent", action: `sandbox_traffic_${scenario}`, actor: "sandbox-visitor", detail: `${events.length} simulated requests (${mode})` });
+  const m = rel.metrics;
+  return {
+    flag, scenario, mode, sent: events.length,
+    metrics: { usersSaved: m.usersSaved, usersHarmed: m.usersHarmed, shadowMatches: m.shadowMatches, shadowMismatches: m.shadowMismatches, shadowErrors: m.shadowErrors, totalExecutions: m.totalExecutions },
+    quarantines: rel.quarantines.length, segmentStops: rel.segmentStops.length,
+  };
 }

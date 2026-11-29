@@ -80,7 +80,7 @@ describe("Judge Mode", () => {
   it("scopes sandbox paths and is off unless JUDGE_MODE or DEMO_MODE is set", async () => {
     expect(sandboxMayAccess("/api/parachute/releases/judge_checkout/exposure")).toBe(true);
     expect(sandboxMayAccess("/api/parachute/releases/checkout/exposure")).toBe(false);
-    expect(sandboxMayAccess("/api/parachute/audit")).toBe(false);
+    expect(sandboxMayAccess("/api/parachute/audit")).toBe(true); // the route filters it to judge_* entries
     delete process.env.JUDGE_MODE;
     const { server, port } = await boot();
     try {

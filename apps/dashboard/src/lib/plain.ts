@@ -234,6 +234,8 @@ export type PlainStatusLabel =
 export type SemanticTone = "amber" | "green" | "red";
 
 export function formatFeatureTitle(flagName: string): string {
+  // Sandbox releases on the hosted demo are stored as judge_<name>; show them as "<Name> (demo)".
+  if (/^judge_/.test(flagName)) return `${formatFeatureTitle(flagName.slice("judge_".length))} (demo)`;
   return flagName
     .split(/[_-]+/)
     .filter(Boolean)
