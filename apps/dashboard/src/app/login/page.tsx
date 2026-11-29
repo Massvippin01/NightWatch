@@ -306,11 +306,22 @@ export default function LoginPage() {
           </CardContent>
         </Card>
       ) : session.needsBootstrap ? (
+        <>
+        {sandboxOn && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50 p-4" data-testid="bootstrap-demo-card">
+            <div className="text-sm text-zinc-800">
+              <b>Just looking around?</b> The live demo gives you a one-click account. No secret needed.
+            </div>
+            <Link href="/demo" className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700">
+              Try the live demo
+            </Link>
+          </div>
+        )}
         <Card>
           <CardHeader>
             <div className="flex items-center gap-2">
               <UserPlus className="h-5 w-5 text-emerald-600" />
-              <CardTitle>First-time setup</CardTitle>
+              <CardTitle>First-time setup (owner only)</CardTitle>
             </div>
           </CardHeader>
           <CardContent>
@@ -399,6 +410,7 @@ export default function LoginPage() {
             </form>
           </CardContent>
         </Card>
+        </>
       ) : (
         <Card>
           <CardHeader>
