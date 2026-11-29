@@ -1,6 +1,7 @@
 import React from "react";
 import { Inter } from "next/font/google";
 import { AppShell } from "@/components/shell/AppShell";
+import { WakeGate } from "@/components/shell/WakeGate";
 import "./globals.css";
 
 const inter = Inter({
@@ -38,7 +39,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         >
           Skip to content
         </a>
-        <AppShell>{children}</AppShell>
+        <WakeGate>
+          <AppShell>{children}</AppShell>
+        </WakeGate>
       </body>
     </html>
   );

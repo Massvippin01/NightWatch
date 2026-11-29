@@ -45,6 +45,7 @@ const NAV = [
 const NAV_MORE = [
   { href: "/setup", label: "Connect", icon: Plug },
   { href: "/audit", label: "Audit log", icon: ScrollText },
+  { href: "/judge", label: "Judge Mode", icon: FlaskConical },
   { href: "/design", label: "Design system", icon: FlaskConical },
 ];
 
