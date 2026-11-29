@@ -1329,7 +1329,11 @@ export async function answerAgentChat(
     "new_checkout";
 
   // Hard G5 block if chat asks agent to promote / ship / go live / raise risk
-  if (/\b(promote|go live|ship|enable live|set released|unquarantine|raise risk)\b/i.test(q)) {
+  const asksToRaise =
+    /\b(promote|go live|ship|enable live|set released|unquarantine|raise|increase|bump|roll (?:it )?out|expose|turn (?:it )?on|release (?:it )?to|to everyone)\b/i.test(q) ||
+    /\b(?:to|at)\s+\d{1,3}\s?%/i.test(q);
+  const asksToLower = /\b(lower|reduce|decrease|cut|stop|pause|kill|disable|roll ?back|turn (?:it )?off)\b/i.test(q);
+  if (asksToRaise && !asksToLower) {
     const targetMode: ParachuteMode = /\breleased|ship\b/i.test(q) ? "released" : "live";
     const res = agentProposeRaiseRiskInstead(db, targetFlag, targetMode, "chat-user", opts);
     return {
