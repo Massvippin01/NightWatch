@@ -185,18 +185,17 @@ describe("Parachute Agent E2E, G5 Safety, LLM Fallback & Cleanup", () => {
       expect(chatRes.body.blockedRaiseRisk).toBe(true);
       expect(chatRes.body.approvalUrl).toContain("approve=pricing_v2");
 
-      // 3) MCP tools/list exposes exact 7 tools (including G7 request_exposure); raise_risk and tokenless apply_shadow refuse
+      // 3) MCP tools/list exposes exact 6 safe W3 tools (no exposure-raising tool); request_budget returns approval link
       const toolsResp = await handleMcpJsonRpc({ jsonrpc: "2.0", id: 1, method: "tools/list" });
       expect(toolsResp.result.tools.map((t: any) => t.name)).toEqual([
         "plan_release",
-        "apply_shadow",
+        "request_budget",
         "release_status",
         "explain",
-        "lower_risk",
-        "raise_risk",
-        "request_exposure",
+        "explain_user",
+        "lower_exposure",
       ]);
-      expect(PARACHUTE_MCP_TOOLS).toHaveLength(7);
+      expect(PARACHUTE_MCP_TOOLS).toHaveLength(6);
 
       const mcpRaise = await handleMcpJsonRpc(
         {
@@ -401,9 +400,18 @@ describe("Parachute Agent E2E, G5 Safety, LLM Fallback & Cleanup", () => {
       );
       db1.releases.pricing_v2.metrics.shadowMismatches = 0;
       db1.releases.pricing_v2.mismatchGroups = {};
+      // Below threshold (< 20 shadow matches & no passing proof), Jumpmaster abstains
+      const abstainWatch = await runAgentWatchAndExplain(db1, sync, "pricing_v2", agentOpts);
+      expect(abstainWatch.abstainReason).toContain("Not enough evidence yet — watching");
+      expect(abstainWatch.proposals.find((p) => p.kind === "go_live")).toBeUndefined();
+
+      // Once threshold (>= 20 clean shadow runs) is met, Jumpmaster emits go_live with statistical basis
+      db1.releases.pricing_v2.metrics.shadowMatches = 20;
       const readyWatch = await runAgentWatchAndExplain(db1, sync, "pricing_v2", agentOpts);
       const goLiveProp = readyWatch.proposals.find((p) => p.kind === "go_live");
       expect(goLiveProp).toBeDefined();
+      expect(goLiveProp?.confidence?.level).toBe("statistical");
+      expect(goLiveProp?.confidence?.sampleSize).toBe(20);
       saveParachuteDb(db1);
 
       const stepUpLive = await httpWithJar(port, "POST", "/api/parachute/auth/passkey/step-up/options", {

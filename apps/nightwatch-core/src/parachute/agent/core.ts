@@ -7,6 +7,7 @@ import {
   generateWithTier,
   redactSecretsAndPii,
 } from "@parachute-dev/ai";
+import { alwaysValidRateTest } from "@parachute-dev/stats";
 import { planFlagCleanupChanges, type CleanupInputFile } from "../../cleanup.js";
 import {
   ParachuteAuthError,
@@ -18,8 +19,11 @@ import {
   performRiskAction,
   updateReleaseSettings,
 } from "../brain.js";
+import { getLatestProofForFlag } from "../case_store.js";
+import { buildInvestigationBoard, type CauseInvestigationBoard } from "../investigation.js";
 import { getFunctionMapPath, upsertFunctionMapEntry } from "../function_map.js";
 import type { FlagsmithSyncAdapter } from "../flagsmith_sync.js";
+import { generateJumpmasterPrReview, type PrReviewResult } from "./pr_review.js";
 import {
   computeReleaseMetrics,
   computeShadowAnalytics,
@@ -43,10 +47,14 @@ import {
 } from "./intake.js";
 import type {
   AgentActivityEntry,
+  AgentFeedbackRecord,
   AgentPlanCard,
   AgentProposal,
   AgentStepType,
   AgentTimeSavedSummary,
+  JumpmasterRunRecord,
+  ProposalConfidence,
+  RepoLearningRule,
 } from "./types.js";
 
 export interface AgentDraftPrHook {
@@ -101,6 +109,105 @@ export function recordAgentActivity(
 export function recordHumanClick(db: ParachuteDbState, flag: string, count = 1): void {
   const st = ensureAgentState(db);
   st.humanClicksByFlag[flag] = (st.humanClicksByFlag[flag] ?? 0) + count;
+}
+
+export function recordJumpmasterRun(
+  db: ParachuteDbState,
+  run: Omit<JumpmasterRunRecord, "id" | "createdAt">
+): JumpmasterRunRecord {
+  const st = ensureAgentState(db);
+  const runs = (st.runs ??= []);
+  const full: JumpmasterRunRecord = {
+    id: crypto.randomUUID(),
+    createdAt: new Date().toISOString(),
+    ...run,
+  };
+  runs.push(full);
+  if (runs.length > 200) runs.shift();
+  return full;
+}
+
+export function recordAgentFeedback(
+  db: ParachuteDbState,
+  params: {
+    targetId: string;
+    flag: string;
+    rating: "up" | "down";
+    note?: string;
+    pattern?: string;
+    actor?: string;
+  }
+): { feedback: AgentFeedbackRecord; learningCreated?: RepoLearningRule } {
+  const st = ensureAgentState(db);
+  const actor = params.actor || "human";
+  const prop = st.proposals.find((p) => p.id === params.targetId);
+  if (prop) prop.feedback = params.rating;
+  const act = st.activity.find((a) => a.id === params.targetId);
+  if (act) act.feedback = params.rating;
+
+  const feedback: AgentFeedbackRecord = {
+    id: crypto.randomUUID(),
+    targetId: params.targetId,
+    flag: params.flag,
+    rating: params.rating,
+    note: params.note,
+    pattern: params.pattern,
+    actor,
+    createdAt: new Date().toISOString(),
+  };
+  (st.feedbackLog ??= []).push(feedback);
+
+  let learningCreated: RepoLearningRule | undefined;
+  if (params.rating === "down" && (params.pattern || params.note)) {
+    const pattern = (params.pattern || params.note || "").trim();
+    if (pattern) {
+      learningCreated = upsertRepoLearningRule(db, {
+        pattern,
+        kind: params.pattern ? "dismiss_suggestion" : "feedback_down",
+        reason: params.note || `Thumbs-down feedback on ${params.flag}`,
+        active: true,
+        updatedBy: actor,
+      });
+    }
+  }
+  return { feedback, learningCreated };
+}
+
+export function upsertRepoLearningRule(
+  db: ParachuteDbState,
+  params: {
+    id?: string;
+    pattern: string;
+    kind?: RepoLearningRule["kind"];
+    reason?: string;
+    active?: boolean;
+    updatedBy?: string;
+  }
+): RepoLearningRule {
+  const st = ensureAgentState(db);
+  const list = (st.learnings ??= []);
+  const existing = params.id
+    ? list.find((r) => r.id === params.id)
+    : list.find((r) => r.pattern === params.pattern.trim());
+  if (existing) {
+    existing.pattern = params.pattern.trim();
+    if (params.kind) existing.kind = params.kind;
+    if (params.reason !== undefined) existing.reason = params.reason;
+    if (params.active !== undefined) existing.active = params.active;
+    existing.updatedBy = params.updatedBy || existing.updatedBy;
+    return existing;
+  }
+  const rule: RepoLearningRule = {
+    id: crypto.randomUUID(),
+    pattern: params.pattern.trim(),
+    kind: params.kind ?? "dismiss_suggestion",
+    reason: params.reason || "Dismissed by repo maintainer",
+    active: params.active ?? true,
+    createdAt: new Date().toISOString(),
+    updatedBy: params.updatedBy || "human",
+  };
+  list.push(rule);
+  return rule;
 }
 
 export function computeTimeSaved(db: ParachuteDbState, flag?: string): AgentTimeSavedSummary {
@@ -212,12 +319,27 @@ export async function runAgentIntake(
     files: DiffFileInput[];
   },
   opts: AgentRuntimeOptions = {}
-): Promise<{ plan: AgentPlanCard; proposal: AgentProposal; activity: AgentActivityEntry }> {
+): Promise<{
+  plan: AgentPlanCard;
+  proposal: AgentProposal;
+  activity: AgentActivityEntry;
+  run: JumpmasterRunRecord;
+  prReview: PrReviewResult;
+}> {
+  const startedMs = Date.now();
   const st = ensureAgentState(db);
   const functions = analyzeChangedFilesForIntake(input.files, { explicitFlag: input.flagName });
   const primary = functions[0];
   const flag = input.flagName || primary?.flagName || "feature_v2";
   ensureReleaseRecord(db, flag);
+
+  const prReview = await generateJumpmasterPrReview({
+    db,
+    files: input.files,
+    title: input.title,
+    prNumber: input.prNumber,
+    explicitFlag: input.flagName,
+  });
 
   const sideEffects: "none" | "yes" = functions.some((f) => f.sideEffects === "yes")
     ? "yes"
@@ -254,6 +376,58 @@ export async function runAgentIntake(
     opts.aiDeps
   );
 
+  const planCliCommands = [
+    `flagsmith api /api/v1/projects/1/features/ -X POST (name=pc_${flag})`,
+    `flagsmith api /api/v1/environments/{env}/featurestates/ -X PATCH (mode=shadow)`,
+  ];
+  const runPlan = {
+    summary: `Wrap ${functions.length} changed function(s) behind companion flag pc_${flag} (${sideEffects === "none" ? "shadow safe" : "commit-point guard"})`,
+    steps: [
+      `1. Scan ${input.files.length} changed file(s) with AST classifier & repo learnings`,
+      `2. Generate syntax-checked GitHub suggestion blocks + parachute.functions.json`,
+      `3. Await human passkey sign-off for pc_${flag} shadow provisioning`,
+    ],
+    budgetNeeded: sideEffects === "yes" ? "Passkey step-up required (shadow disallowed on side effects)" : "Passkey setup approval -> optional signed autonomy budget later",
+    flagsmithCliCommands: planCliCommands,
+    createdAt: new Date().toISOString(),
+  };
+
+  const run = recordJumpmasterRun(db, {
+    flag,
+    kind: "intake",
+    plan: runPlan,
+    executionSteps: [
+      {
+        step: "AST intake & PR walkthrough",
+        decision: `Identified ${functions.length} function(s), ${prReview.suggestions.length} suggestion(s), ${prReview.suppressedCount} suppressed by learnings`,
+        result: deterministicSummary,
+        durationMs: Math.max(1, Date.now() - startedMs),
+      },
+    ],
+    aiUsage: {
+      calls: (llm.text && !llm.cached ? 1 : 0) + prReview.aiUsage.calls,
+      tokensEstimate: llm.tokensEstimate + prReview.aiUsage.tokensEstimate,
+      provider: llm.provider || prReview.aiUsage.provider,
+      model: llm.model || prReview.aiUsage.model,
+      estimatedCostUsd: 0,
+    },
+    totalDurationMs: Math.max(1, Date.now() - startedMs),
+    status: "planned",
+  });
+
+  const confidence: ProposalConfidence =
+    functions.length > 0
+      ? {
+          level: "certain",
+          basis: `Deterministic AST analysis of ${functions.length} changed function(s)`,
+          sampleSize: input.files.length,
+        }
+      : {
+          level: "abstain",
+          basis: `Not enough evidence yet — watching (0 risky function diffs in ${input.files.length} file(s))`,
+          sampleSize: input.files.length,
+        };
+
   const approvalUrl = getApprovalUrl(flag, opts.dashboardBaseUrl);
   const plan: AgentPlanCard = {
     id: crypto.randomUUID(),
@@ -288,6 +462,8 @@ export async function runAgentIntake(
     requiresConfirmationToken: true,
     status: "pending",
     approvalUrl,
+    confidence,
+    prReviewMarkdown: prReview.markdownBody,
     ...(llm.text ? { aiSummary: llm.text, aiLabel: llm.label } : {}),
     createdAt: new Date().toISOString(),
   };
@@ -299,13 +475,14 @@ export async function runAgentIntake(
     what: `Intake scanned ${input.files.length} changed file(s) -> planned release('${flag}', sideEffects='${sideEffects}')`,
     why: reasons[0],
     evidence: deterministicSummary,
+    runId: run.id,
     actor: "parachute-agent",
     model: llm.model,
     cached: llm.cached,
     tokensEstimate: llm.tokensEstimate,
   });
 
-  return { plan, proposal, activity };
+  return { plan, proposal, activity, run, prReview };
 }
 
 /**
@@ -489,11 +666,24 @@ export async function runAgentWatchAndExplain(
   cached?: boolean;
   proposals: AgentProposal[];
   loweredRiskAction?: string;
+  investigationBoard: CauseInvestigationBoard;
+  abstainReason?: string;
+  run: JumpmasterRunRecord;
 }> {
+  const startedMs = Date.now();
   const rel = ensureReleaseRecord(db, flag);
   const st = ensureAgentState(db);
   const metrics = computeReleaseMetrics(rel);
   const shadow = computeShadowAnalytics(rel);
+  const latestProof = getLatestProofForFlag(db, flag);
+  const investigationBoard = buildInvestigationBoard(rel, db);
+  const sprt = alwaysValidRateTest({
+    trials: Math.max(1, metrics.nextExecutions),
+    failures: rel.confirmedUserIds.length,
+    nullRate: Math.max(0.001, Math.min(0.95, rel.settings.autoActions.regressionRatePct / 100)),
+    alpha: 0.01,
+  });
+  const watchExecSteps: JumpmasterRunRecord["executionSteps"] = [];
   const approvalUrl = getApprovalUrl(flag, opts.dashboardBaseUrl);
   const createdProposals: AgentProposal[] = [];
 
@@ -603,6 +793,12 @@ export async function runAgentWatchAndExplain(
         noisePath: field,
         requiresConfirmationToken: false,
         status: "pending",
+        confidence: {
+          level: "certain",
+          basis: `Deterministic current() calibration variance detected on '${field}'`,
+          sampleSize: Math.max(2, shadow.totalShadowSamples),
+        },
+        investigationBoard,
         createdAt: new Date().toISOString(),
       };
       st.proposals.push(prop);
@@ -654,6 +850,20 @@ export async function runAgentWatchAndExplain(
         evidenceSummary: explanation,
         requiresConfirmationToken: false,
         status: "pending",
+        confidence: topFp || fixFiles?.every((f) => f.checksPassed)
+          ? {
+              level: "certain",
+              basis: topFp
+                ? `Deterministic G6 regression '${topFp.fingerprint}' (${topFp.distinctUsers.length} user(s), current() succeeded)`
+                : `Deterministic AST mismatch in group '${topGroup?.traitKey}'`,
+              sampleSize: topGroup ? topGroup.count : (topFp?.count ?? 1),
+            }
+          : {
+              level: "statistical",
+              basis: sprt.confidenceBasis,
+              sampleSize: Math.max(shadow.totalShadowSamples, metrics.nextExecutions),
+            },
+        investigationBoard,
         ...(draftPrUrl ? { draftPrUrl, draftPrNumber } : {}),
         ...(fixFiles ? { fixFiles } : {}),
         ...(llm.text ? { aiSummary: llm.text, aiLabel: llm.label } : {}),
@@ -677,37 +887,115 @@ export async function runAgentWatchAndExplain(
     }
   }
 
-  // Propose "ready to go live" if shadow has clean passes (or no mismatches/errors)
-  if (
-    rel.settings.mode === "shadow" &&
-    shadow.totalShadowSamples > 0 &&
-    shadow.mismatchRate === 0 &&
-    !st.proposals.some((p) => p.flag === flag && p.kind === "go_live" && p.status === "pending")
-  ) {
-    const prop: AgentProposal = {
-      id: crypto.randomUUID(),
-      flag,
-      kind: "go_live",
-      title: `Ready to go live: '${flag}' (${shadow.matches}/${shadow.totalShadowSamples} clean shadow passes)`,
-      reason: `0 mismatches across ${shadow.totalShadowSamples} shadow comparisons`,
-      evidenceSummary: explanation,
-      targetMode: "live",
-      requiresConfirmationToken: true,
-      approvalUrl,
-      status: "pending",
-      createdAt: new Date().toISOString(),
-    };
-    st.proposals.push(prop);
-    createdProposals.push(prop);
-    recordAgentActivity(db, {
-      flag,
-      stepType: "propose",
-      what: `Proposed promoting '${flag}' shadow -> live (awaiting human Approve flow)`,
-      why: prop.reason,
-      evidence: explanation,
-      actor: "parachute-agent",
-    });
+  // Propose "ready to go live" ONLY when statistical sample threshold (>= 20) OR deterministic Proof Gate passed; otherwise ABSTAIN cleanly!
+  let abstainReason: string | undefined;
+  const minShadowSamplesForLive = 20;
+  const hasSufficientEvidence = Boolean(latestProof?.passed) || shadow.totalShadowSamples >= minShadowSamplesForLive;
+
+  if (rel.settings.mode === "shadow" && shadow.mismatchRate === 0) {
+    if (!hasSufficientEvidence) {
+      abstainReason = `Not enough evidence yet — watching (${shadow.totalShadowSamples}/${minShadowSamplesForLive} clean shadow runs, no passing Proof Gate run yet)`;
+      watchExecSteps.push({
+        step: "Confidence threshold gate",
+        decision: "Abstain",
+        result: abstainReason,
+        durationMs: 1,
+      });
+      recordAgentActivity(db, {
+        flag,
+        stepType: "abstain",
+        what: abstainReason,
+        why: "W3 abstention policy: wait until >= 20 clean shadow samples or deterministic proof gate passes",
+        evidence: explanation,
+        actor: "parachute-agent",
+      });
+    } else if (!st.proposals.some((p) => p.flag === flag && p.kind === "go_live" && p.status === "pending")) {
+      const confidence: ProposalConfidence = latestProof?.passed
+        ? {
+            level: "certain",
+            basis: `Deterministic proof passed (${latestProof.summaryText})`,
+            sampleSize: latestProof.totalReal + latestProof.totalSynthetic,
+          }
+        : {
+            level: "statistical",
+            basis: `Always-valid sequential check clean (rate=0.0%, n=${shadow.totalShadowSamples} shadow samples, E=${sprt.eValue})`,
+            sampleSize: shadow.totalShadowSamples,
+            ratePct: 0,
+            eValue: sprt.eValue,
+          };
+
+      const prop: AgentProposal = {
+        id: crypto.randomUUID(),
+        flag,
+        kind: "go_live",
+        title: `Ready to go live: '${flag}' (${shadow.matches}/${shadow.totalShadowSamples} clean shadow passes)`,
+        reason: confidence.basis,
+        evidenceSummary: explanation,
+        targetMode: "live",
+        requiresConfirmationToken: true,
+        approvalUrl,
+        confidence,
+        investigationBoard,
+        status: "pending",
+        createdAt: new Date().toISOString(),
+      };
+      st.proposals.push(prop);
+      createdProposals.push(prop);
+      watchExecSteps.push({
+        step: "Go-live readiness proposal",
+        decision: `Propose live (${confidence.level})`,
+        result: confidence.basis,
+        durationMs: 1,
+      });
+      recordAgentActivity(db, {
+        flag,
+        stepType: "propose",
+        what: `Proposed promoting '${flag}' shadow -> live (awaiting human Approve flow)`,
+        why: prop.reason,
+        evidence: explanation,
+        actor: "parachute-agent",
+      });
+    }
   }
+
+  watchExecSteps.unshift({
+    step: "Investigation board & SPRT telemetry check",
+    command: `flagsmith api /api/v1/environments/{env}/featurestates/${rel.featureId ?? 1}/ -X GET`,
+    decision: investigationBoard.summary,
+    result: loweredRiskAction || explanation,
+    durationMs: Math.max(1, Date.now() - startedMs),
+  });
+
+  const run = recordJumpmasterRun(db, {
+    flag,
+    kind: "watch",
+    plan: {
+      summary: `Inspect telemetry, run 5-hypothesis investigation board & sequential SPRT on '${flag}'`,
+      steps: [
+        "1. Compute release metrics, shadow diffs & SPRT rate signal",
+        "2. Evaluate 5 deterministic fault hypotheses (new code vs outage vs load vs segment vs other flags)",
+        "3. Lower risk autonomously if unhealthy, else propose or abstain cleanly",
+      ],
+      budgetNeeded: "None for watch/lower-risk; passkey/budget required for go-live",
+      flagsmithCliCommands: [
+        `flagsmith api /api/v1/environments/{env}/featurestates/${rel.featureId ?? 1}/ -X GET`,
+        ...(loweredRiskAction
+          ? [`flagsmith api /api/v1/environments/{env}/featurestates/${rel.featureId ?? 1}/ -X PATCH`]
+          : []),
+      ],
+      createdAt: new Date().toISOString(),
+    },
+    executionSteps: watchExecSteps,
+    aiUsage: {
+      calls: llm.text && !llm.cached ? 1 : 0,
+      tokensEstimate: llm.tokensEstimate,
+      provider: llm.provider,
+      model: llm.model,
+      estimatedCostUsd: 0,
+    },
+    totalDurationMs: Math.max(1, Date.now() - startedMs),
+    status: abstainReason && createdProposals.length === 0 ? "abstained" : "completed",
+  });
 
   return {
     explanation,
@@ -716,6 +1004,9 @@ export async function runAgentWatchAndExplain(
     model: llm.model,
     cached: llm.cached,
     proposals: createdProposals,
+    investigationBoard,
+    ...(abstainReason ? { abstainReason } : {}),
+    run,
     ...(loweredRiskAction ? { loweredRiskAction } : {}),
   };
 }
@@ -1110,10 +1401,25 @@ export function buildAgentInboxView(db: ParachuteDbState, flagFilter?: string) {
     .slice()
     .reverse()
     .slice(0, 100);
+  const allRuns = st.runs ?? [];
+  const runs = (flagFilter ? allRuns.filter((r) => r.flag === flagFilter) : allRuns)
+    .slice()
+    .reverse()
+    .slice(0, 40);
+  const totalCalls = runs.reduce((sum, r) => sum + (r.aiUsage?.calls ?? 0), 0);
+  const totalTokensEstimate = runs.reduce((sum, r) => sum + (r.aiUsage?.tokensEstimate ?? 0), 0);
   return {
     plans: plans.slice().reverse(),
     proposals: proposals.slice().reverse(),
     activity,
+    runs,
+    learnings: st.learnings ?? [],
+    feedbackLog: (st.feedbackLog ?? []).slice(-50).reverse(),
+    aiUsageSummary: {
+      totalCalls,
+      totalTokensEstimate,
+      estimatedCostUsd: 0,
+    },
     timeSaved: computeTimeSaved(db, flagFilter),
     lastLlmUsed: st.lastLlmUsed ?? null,
   };

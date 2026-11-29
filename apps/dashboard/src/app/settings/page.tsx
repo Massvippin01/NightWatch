@@ -91,6 +91,11 @@ export default function ProjectSettingsPage() {
   const [newMemberEmail, setNewMemberEmail] = useState("");
   const [newMemberRole, setNewMemberRole] = useState<"owner" | "approver" | "viewer">("approver");
   const [passkeyLabel, setPasskeyLabel] = useState("Browser Passkey");
+  const [learnings, setLearnings] = useState<
+    Array<{ id: string; pattern: string; kind: string; reason: string; active: boolean; updatedBy: string }>
+  >([]);
+  const [newLearningPattern, setNewLearningPattern] = useState("");
+  const [newLearningReason, setNewLearningReason] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -114,6 +119,11 @@ export default function ProjectSettingsPage() {
         setGithubComments(ps.notifications.githubCommentsEnabled !== false);
       }
       setKeys(Array.isArray(json.keys) ? json.keys : []);
+      const learnRes = await fetch("/api/parachute/agent/learnings", { cache: "no-store" });
+      if (learnRes.ok) {
+        const lJson = await learnRes.json();
+        if (Array.isArray(lJson.learnings)) setLearnings(lJson.learnings);
+      }
     } catch {
       // ignore offline
     }
@@ -811,6 +821,85 @@ export default function ProjectSettingsPage() {
               </span>
             )}
           </div>
+        </CardContent>
+      </Card>
+
+      {/* 5. Jumpmaster Repo Learnings (PR Suggestion & Feedback Rules) */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Jumpmaster Repo Learnings ({learnings.length})</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4 text-xs">
+          <p className="text-zinc-600 dark:text-slate-400">
+            Dismissed PR suggestions and 👎 feedback create persistent rules here so Jumpmaster skips those functions or files in future reviews.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <input
+              type="text"
+              placeholder="Pattern (e.g. legacyHelper or src/legacy.ts)"
+              value={newLearningPattern}
+              onChange={(e) => setNewLearningPattern(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+            />
+            <input
+              type="text"
+              placeholder="Reason"
+              value={newLearningReason}
+              onChange={(e) => setNewLearningReason(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                if (!newLearningPattern.trim()) return;
+                const r = await parachuteFetch("/api/parachute/agent/learnings", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    pattern: newLearningPattern.trim(),
+                    reason: newLearningReason.trim() || "Configured in Project Settings",
+                    active: true,
+                  }),
+                });
+                if (r.ok) {
+                  setNewLearningPattern("");
+                  setNewLearningReason("");
+                  await load();
+                }
+              }}
+              className="px-4 py-2 rounded-xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 font-semibold"
+            >
+              Add Repo Learning
+            </button>
+          </div>
+          {learnings.length > 0 && (
+            <div className="divide-y divide-zinc-100 dark:divide-slate-800/80">
+              {learnings.map((l) => (
+                <div key={l.id} className="py-2.5 flex items-center justify-between gap-3">
+                  <div>
+                    <span className="font-mono font-semibold text-zinc-900 dark:text-white">{l.pattern}</span>
+                    <span className="ml-2 text-zinc-500 dark:text-slate-400">({l.reason})</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await parachuteFetch("/api/parachute/agent/learnings", {
+                        method: "POST",
+                        body: JSON.stringify({ id: l.id, pattern: l.pattern, active: !l.active }),
+                      });
+                      await load();
+                    }}
+                    className={`px-2.5 py-1 rounded-lg font-semibold ${
+                      l.active
+                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                        : "bg-zinc-100 text-zinc-600 dark:bg-slate-800 dark:text-slate-400"
+                    }`}
+                  >
+                    {l.active ? "Active" : "Paused"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>

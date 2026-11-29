@@ -711,6 +711,27 @@ Closed 6 correctness/latency holes discovered during SDK review, each verified w
 
 ---
 
+## Phase W3 Jumpmaster (Unified Policy, Plan-Before-Act Runs, SPRT, Investigation Board, PR Review & Explain User)
+- **Single Exposure Policy Module ([exposure_policy.ts](apps/nightwatch-core/src/parachute/exposure_policy.ts))**:
+  - Used consistently across Dashboard HTTP (`routes.ts`), CLI (`cli.ts`), MCP (`agent/mcp.ts`), Chat (`agent/core.ts`), and GitHub Action. Lowering risk is always permitted autonomously; raising exposure is allowed only within a passkey-signed autonomy budget or with a fresh bound passkey.
+- **Plan-Before-Act, Recorded Runs, AI Usage & 👍/👎 Repo Learnings ([agent/core.ts](apps/nightwatch-core/src/parachute/agent/core.ts), [agent/types.ts](apps/nightwatch-core/src/parachute/agent/types.ts), [runs/page.tsx](apps/dashboard/src/app/runs/page.tsx), [AgentInboxPanel.tsx](apps/dashboard/src/components/AgentInboxPanel.tsx), [settings/page.tsx](apps/dashboard/src/app/settings/page.tsx))**:
+  - Every Jumpmaster intake/watch/cleanup run creates an inspectable plan (steps, budget needed, exact Flagsmith CLI commands), records execution steps/decisions/durations and `$0` free-tier token counts, attaches explicit confidence (`certain` | `statistical` | `abstain` `"Not enough evidence yet — watching"` below sample thresholds), and persists 👍/👎 feedback into editable repo learnings.
+- **5-Hypothesis Investigation Board ([investigation.ts](apps/nightwatch-core/src/parachute/investigation.ts), [ReleaseShadowFailuresUsersTabs.tsx](apps/dashboard/src/components/release-room/ReleaseShadowFailuresUsersTabs.tsx))**:
+  - Evaluates `new_code_regression`, `upstream_or_db_outage` (`bothFailedCount`), `traffic_or_load_spike`, `segment_specific_scope`, and `other_flag_or_config_change` deterministically on cause cards & Failures tab.
+- **Always-Valid Sequential Rate Statistics ([packages/stats/src/index.ts](packages/stats/src/index.ts), [brain.ts](apps/nightwatch-core/src/parachute/brain.ts), [docs/statistics.md](docs/statistics.md))**:
+  - Replaced fixed percentage rate checks in `brain.ts` with Mixture SPRT (`alwaysValidRateTest` + time-uniform confidence sequences).
+  - 1,000 continuously peeked healthy runs ($n=1\dots 500$, null $5\%$): `9/1000` (`0.90%` <= `1.0%` at $\alpha=0.01$ vs naive `14.10%`), `27/1000` (`2.70%` <= `5.0%` at $\alpha=0.05$ vs naive `30.50%`), `200/200` (`100%`) true `20%` regressions detected in `42.7` events mean.
+- **PR Review, Suggestion Blocks & Stale-Flag Cleanup ([agent/pr_review.ts](apps/nightwatch-core/src/parachute/agent/pr_review.ts), [cleanup.ts](apps/nightwatch-core/src/cleanup.ts))**:
+  - Emits Walkthrough Table, syntax-verified TS/Python `release()` GitHub suggestion blocks (`ctx.commit` on side effects), updated `parachute.functions.json`, respects dismissed repo learnings, and archives stale `pc_` flags cleanly via Flagsmith CLI after merge.
+  - Read-only 20-PR OSS Field Test ([scripts/field_test_prs.mjs](scripts/field_test_prs.mjs), [docs/field-test.md](docs/field-test.md)) in `44.6s`: `94` changed functions -> `94/94` (`100.0%`) syntax-valid suggestions, `83/94` (`88.3%`) clean span splices & standalone TS transpile / Python AST passes.
+- **Explain User, MCP Tools & Judge Mode Backend ([explain_user.ts](apps/nightwatch-core/src/parachute/explain_user.ts), [explain-user/page.tsx](apps/dashboard/src/app/explain-user/page.tsx), [agent/mcp.ts](apps/nightwatch-core/src/parachute/agent/mcp.ts), [judge_pr.ts](apps/nightwatch-core/src/parachute/judge_pr.ts))**:
+  - Added CLI `parachute explain-user`, Dashboard `/explain-user`, MCP toolset `[plan_release, request_budget, release_status, explain, explain_user, lower_exposure]` (zero exposure-raising tools), and read-only cached/rate-limited `POST /api/parachute/judge/review-pr`.
+- **Verification**: `pnpm -r build`, `pnpm test` (`packages/stats` 3/3, `packages/sdk` 41/41, `packages/ai` 5/5, `apps/nightwatch-core` 121/121 across 26 files including `w3_jumpmaster.test.ts` 4/4), `pytest sdk-python/tests/test_parachute.py` (9/9), and `pnpm nightwatch verify-safety --json` (`ok: true`) all passed.
+
+**PHASE W3 JUMPMASTER: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

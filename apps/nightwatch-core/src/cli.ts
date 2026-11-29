@@ -61,6 +61,8 @@ import { buildReleaseApiView } from "./parachute/brain.js";
 import { createCliFlagsmithSyncAdapter } from "./parachute/flagsmith_sync.js";
 import { exportRegressionTests } from "./parachute/export_tests.js";
 import { requestExposure } from "./parachute/budget.js";
+import { explainUserAcrossFlags } from "./parachute/explain_user.js";
+import { enforceUnifiedExposurePolicy } from "./parachute/exposure_policy.js";
 import { formatReplayReport, runReplay } from "./parachute/replay.js";
 import { formatSynthReport, runSynthesize } from "./parachute/synth.js";
 import { computeWhoMovesPreview } from "./parachute/who_moves.js";
@@ -847,13 +849,13 @@ async function main() {
           console.error("Usage: parachute agent request-exposure --flag <name> --pct <0-100> [--json]");
           process.exit(1);
         }
-        const expRes = await requestExposure({
+        const expRes = await enforceUnifiedExposurePolicy({
+          interfaceName: "cli",
           db,
           sync,
           flag,
           targetPct: Number(pctStr),
           actor: "parachute-cli",
-          source: "cli",
         });
         saveParachuteDb(db);
         if (jsonOut) {
@@ -867,6 +869,32 @@ async function main() {
 
       console.error("Usage: parachute agent <plan|apply|status|explain|lower-risk|request-exposure> [options]");
       process.exit(1);
+      break;
+    }
+    case "explain-user": {
+      const jsonOut = args.includes("--json");
+      const identity = (args[1] && !args[1].startsWith("-") ? args[1] : undefined) || parseFlagArg(args, "--identity");
+      if (!identity) {
+        console.error("Usage: parachute explain-user <identity> [--trait key=val] [--json]");
+        process.exit(1);
+      }
+      const traits: Record<string, string | number | boolean> = {};
+      for (let i = 0; i < args.length; i++) {
+        if (args[i] === "--trait" && args[i + 1]) {
+          const [k, v] = args[i + 1].split("=");
+          if (k && v !== undefined) traits[k] = v;
+        }
+      }
+      const db = loadParachuteDb();
+      const report = explainUserAcrossFlags({ db, identity, traits });
+      if (jsonOut) {
+        console.log(JSON.stringify(report, null, 2));
+      } else {
+        console.log(`Explain User [${report.identity}] across ${report.flags.length} flag(s):`);
+        for (const f of report.flags) {
+          console.log(`  - ${f.companionFlag} (${f.mode}): variant=${f.variantReceived} — ${f.why}`);
+        }
+      }
       break;
     }
     case "mcp":
@@ -1019,6 +1047,8 @@ Commands:
                                         Autonomously lower risk on companion flag pc_<flag>
   agent request-exposure --flag <name> --pct <0-100> [--json]
                                         Request exposure change under G7 signed autonomy budget
+  explain-user <identity> [--trait k=v] [--json]
+                                        Inspect every pc_ flag, variant, quarantine & events for an identity
   who-moves <flag> [--pct <0-100>] [--mode <live|shadow>] [--json]
                                         Evaluate recent real identities with Flagsmith local-eval engine
   mcp                                   Start stdio JSON-RPC 2.0 MCP server for coding agents

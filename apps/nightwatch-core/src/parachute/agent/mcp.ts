@@ -1,6 +1,7 @@
 import * as readline from "node:readline";
 import { buildReleaseApiView } from "../brain.js";
-import { requestExposure } from "../budget.js";
+import { explainUserAcrossFlags } from "../explain_user.js";
+import { enforceUnifiedExposurePolicy } from "../exposure_policy.js";
 import { createCliFlagsmithSyncAdapter, type FlagsmithSyncAdapter } from "../flagsmith_sync.js";
 import { loadParachuteDb, saveParachuteDb } from "../store.js";
 import type { ParachuteApiKeyRecord } from "../types.js";
@@ -49,16 +50,15 @@ export const PARACHUTE_MCP_TOOLS: McpToolDefinition[] = [
     },
   },
   {
-    name: "apply_shadow",
+    name: "request_budget",
     description:
-      "Never mutates exposure directly; returns a human Dashboard passkey approval link for provisioning companion flag pc_<flag> in shadow mode.",
+      "Request a passkey-signed autonomy budget or shadow approval for a flag. Never mutates exposure; returns the human Dashboard passkey approval URL.",
     inputSchema: {
       type: "object",
       properties: {
         flag: { type: "string" },
-        planId: { type: "string" },
-        approver: { type: "string" },
-        confirmationToken: { type: "string" },
+        targetMode: { type: "string", enum: ["shadow", "live", "released"] },
+        targetPct: { type: "number" },
       },
       required: ["flag"],
     },
@@ -76,7 +76,7 @@ export const PARACHUTE_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: "explain",
     description:
-      "Explain shadow mismatch groups, confirmed failures, and active escalations in plain English.",
+      "Explain shadow mismatch groups, confirmed failures, cause investigation board, and active escalations in plain English.",
     inputSchema: {
       type: "object",
       properties: {
@@ -86,46 +86,34 @@ export const PARACHUTE_MCP_TOOLS: McpToolDefinition[] = [
     },
   },
   {
-    name: "lower_risk",
-    description: "Lower risk autonomously (lower_mode, quarantine identity, stop_segment) and record reason.",
+    name: "explain_user",
+    description:
+      "Given an identity, explain every pc_ flag mode, what variant the user receives and why (segment, quarantine, budget bucket), plus their parachute events.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        identity: { type: "string" },
+        traits: { type: "object" },
+      },
+      required: ["identity"],
+    },
+  },
+  {
+    name: "lower_exposure",
+    description:
+      "Autonomously lower exposure or risk (lower targetPct, lower_mode, quarantine identity, or stop_segment). Refuses any attempt to raise exposure.",
     inputSchema: {
       type: "object",
       properties: {
         flag: { type: "string" },
-        action: { type: "string", enum: ["lower_mode", "quarantine", "stop_segment"] },
+        action: { type: "string", enum: ["lower_mode", "quarantine", "stop_segment", "lower_pct"] },
+        targetPct: { type: "number" },
         reason: { type: "string" },
         identity: { type: "string" },
         trait: { type: "string" },
         value: { type: "string" },
       },
-      required: ["flag", "action", "reason"],
-    },
-  },
-  {
-    name: "raise_risk",
-    description:
-      "Request or propose raising release exposure via G7 enforcement. Inside an active signed budget, executes safely via Flagsmith CLI; otherwise returns an approval link.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        flag: { type: "string" },
-        targetMode: { type: "string", enum: ["shadow", "live", "released"] },
-        targetPct: { type: "number" },
-      },
-      required: ["flag"],
-    },
-  },
-  {
-    name: "request_exposure",
-    description:
-      "Request a specific live exposure percentage (0-100) enforced against the human-signed G7 autonomy budget.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        flag: { type: "string" },
-        targetPct: { type: "number" },
-      },
-      required: ["flag", "targetPct"],
+      required: ["flag", "reason"],
     },
   },
 ];
@@ -209,101 +197,90 @@ export async function handleMcpJsonRpc(
         break;
       }
 
-      case "apply_shadow": {
+      case "request_budget":
+      case "apply_shadow":
+      case "raise_risk": {
         const flag = String(args.flag || "");
-        payload = agentProposeRaiseRiskInstead(db, flag, "shadow", "mcp-agent", deps.agentOpts);
+        const res = agentProposeRaiseRiskInstead(
+          db,
+          flag,
+          (args.targetMode as any) || "live",
+          "mcp-agent",
+          deps.agentOpts
+        );
+        const budgetUrl = `${(deps.agentOpts?.dashboardBaseUrl || process.env.PARACHUTE_DASHBOARD_URL || "http://localhost:3001").replace(/\/$/, "")}/releases/${encodeURIComponent(flag)}?approve_budget=1`;
         saveParachuteDb(db);
+        payload = {
+          ...res,
+          approvalRequired: true,
+          applied: false,
+          budgetApprovalUrl: budgetUrl,
+        };
         break;
       }
 
-      case "release_status": {
-        const flag = typeof args.flag === "string" ? args.flag : undefined;
-        if (flag && db.releases[flag]) {
-          const view = buildReleaseApiView(db.releases[flag]);
-          payload = {
-            flag: view.flag,
-            mode: view.settings.mode,
-            health: view.healthStatus,
-            metrics: view.metrics,
-            segmentStops: view.segmentStops.map((s) => `${s.trait}=${s.value}`),
-            inbox: buildAgentInboxView(db, flag),
-          };
-        } else {
-          payload = {
-            releases: Object.values(db.releases).map((r) => {
-              const v = buildReleaseApiView(r);
-              return { flag: v.flag, mode: v.settings.mode, health: v.healthStatus, metrics: v.metrics };
-            }),
-            timeSaved: computeTimeSaved(db, flag),
-          };
+      case "explain_user": {
+        const identity = String(args.identity || "").trim();
+        if (!identity) {
+          throw new Error("identity is required for explain_user.");
         }
+        payload = explainUserAcrossFlags({
+          db,
+          identity,
+          traits: args.traits && typeof args.traits === "object" ? args.traits : {},
+        });
         break;
       }
 
-      case "explain": {
-        const res = await runAgentWatchAndExplain(db, sync, String(args.flag || ""), deps.agentOpts);
-        saveParachuteDb(db);
-        payload = res;
-        break;
-      }
-
+      case "lower_exposure":
       case "lower_risk": {
+        const flag = String(args.flag || "");
+        const relExisting = db.releases[flag];
+        const currentPct =
+          relExisting?.settings.mode === "released"
+            ? 100
+            : relExisting?.settings.mode === "live"
+              ? (relExisting.settings.exposurePct ?? 100)
+              : 0;
+        const requestedPct = typeof args.targetPct === "number" ? args.targetPct : undefined;
+        if (requestedPct !== undefined && requestedPct > currentPct) {
+          throw new Error(
+            `MCP policy refusal: 'lower_exposure' cannot raise exposure (${requestedPct}% > ${currentPct}%). Use 'request_budget' to get a human approval link.`
+          );
+        }
+        if (args.action === "lower_pct" || requestedPct !== undefined) {
+          const decision = await enforceUnifiedExposurePolicy({
+            interfaceName: "mcp",
+            db,
+            sync,
+            flag,
+            direction: "lower",
+            targetPct: requestedPct ?? Math.max(0, currentPct > 25 ? 25 : currentPct > 5 ? 5 : 0),
+            reason: String(args.reason || "MCP lower_exposure"),
+            keyRecord: agentKey,
+            dashboardBaseUrl: deps.agentOpts?.dashboardBaseUrl,
+          });
+          saveParachuteDb(db);
+          payload = decision;
+          break;
+        }
         const rel = await agentLowerRisk(db, sync, {
-          flag: String(args.flag || ""),
-          action: args.action,
-          reason: String(args.reason || "MCP lower_risk"),
+          flag,
+          action: (args.action as any) || "lower_mode",
+          reason: String(args.reason || "MCP lower_exposure"),
           identity: args.identity,
           trait: args.trait,
           value: args.value,
           keyRecord: agentKey,
         });
         saveParachuteDb(db);
-        payload = { ok: true, flag: rel.flag, mode: rel.settings.mode, health: rel.healthStatus };
-        break;
-      }
-
-      case "raise_risk": {
-        const flag = String(args.flag || "");
-        const targetPct = typeof args.targetPct === "number" ? args.targetPct : args.targetMode === "released" ? 100 : undefined;
-        if (targetPct !== undefined) {
-          const expRes = await requestExposure({
-            db,
-            sync,
-            flag,
-            targetPct,
-            targetMode: args.targetMode,
-            keyRecord: agentKey,
-            dashboardBaseUrl: deps.agentOpts?.dashboardBaseUrl,
-            source: "mcp",
-          });
-          saveParachuteDb(db);
-          payload = expRes;
-          break;
-        }
-        const res = agentProposeRaiseRiskInstead(
-          db,
-          flag,
-          args.targetMode || "live",
-          "mcp-agent",
-          deps.agentOpts
-        );
-        saveParachuteDb(db);
-        payload = res;
-        break;
-      }
-
-      case "request_exposure": {
-        const expRes = await requestExposure({
-          db,
-          sync,
-          flag: String(args.flag || ""),
-          targetPct: Number(args.targetPct ?? 0),
-          keyRecord: agentKey,
-          dashboardBaseUrl: deps.agentOpts?.dashboardBaseUrl,
-          source: "mcp",
-        });
-        saveParachuteDb(db);
-        payload = expRes;
+        payload = {
+          ok: true,
+          flag: rel.flag,
+          mode: rel.settings.mode,
+          exposurePct: rel.settings.exposurePct ?? 0,
+          health: rel.healthStatus,
+        };
         break;
       }
 

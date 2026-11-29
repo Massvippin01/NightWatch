@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { compare_to_control, srm_p_value } from "./index.js";
+import {
+  alwaysValidRateTest,
+  compare_to_control,
+  runSequentialRateSimulation,
+  srm_p_value,
+} from "./index.js";
 import fixtures from "./stats_fixtures.json" with { type: "json" };
 
 describe("Stats Engine Parity with Flagsmith stats.py", () => {
@@ -28,5 +33,30 @@ describe("Stats Engine Parity with Flagsmith stats.py", () => {
         expect(Math.abs(result! - item.srm_p_value)).toBeLessThan(1e-6);
       }
     }
+  });
+
+  it("controls anytime-valid false-alarm rate <= alpha across 1,000 continuously peeked healthy runs (while detecting regressions fast)", () => {
+    const sim01 = runSequentialRateSimulation({
+      runs: 1000,
+      maxN: 500,
+      checkEvery: 1,
+      nullRate: 0.05,
+      trueRate: 0.05,
+      alpha: 0.01,
+      seed: 20261129,
+    });
+    expect(sim01.falseAlarmRate).toBeLessThanOrEqual(sim01.alpha);
+    // Naive repeated z-test inflates false alarms well above 1%
+    expect(sim01.naiveFalseAlarmRate).toBeGreaterThan(sim01.falseAlarmRate);
+
+    // True regression (25% vs 5% null) must trigger detection promptly
+    const broken = alwaysValidRateTest({
+      trials: 40,
+      failures: 10,
+      nullRate: 0.05,
+      alpha: 0.01,
+    });
+    expect(broken.rejected).toBe(true);
+    expect(broken.eValue).toBeGreaterThanOrEqual(100);
   });
 });

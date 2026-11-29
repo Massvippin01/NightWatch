@@ -15,7 +15,7 @@ Legend: **DONE** = implemented & tested · **PARTIAL** = core mechanism exists, 
 | **Replay** (opt-in allowlisted/redacted/encrypted failure & mismatch capture with TTL → regression tests) | **DONE** | `packages/sdk/src/release.ts`, `sdk-python/parachute_sdk/release.py`, `apps/nightwatch-core/src/parachute/case_store.ts`, `replay.ts`, `export_tests.ts`, `apps/nightwatch-core/src/parachute/proof.test.ts` |
 | **Synthesize** (deterministic input synthesis from types/learned schema + optional AI edge cases) | **DONE** | `apps/nightwatch-core/src/parachute/synth.ts`, `apps/nightwatch-core/src/parachute/function_map.ts`, `apps/nightwatch-core/src/parachute/proof.test.ts` |
 | **Proof gate** (free GitHub Action running replay + synthesize on PRs) | **DONE** | `.github/actions/parachute-proof/action.yml`, `.github/workflows/parachute-proof-gate.yml`, `apps/nightwatch-core/src/parachute/brain.ts`, `apps/dashboard/src/components/PasskeyStepUpModal.tsx` |
-| **PR review by Jumpmaster** (walkthrough table, GitHub suggestion blocks wrapping risky functions, repo learnings) | **PARTIAL** | Diff analyzer and `release()` wrapper generator exist (`apps/nightwatch-core/src/parachute/agent/intake.ts`, `apps/nightwatch-core/src/parachute/agent/core.ts`), but GitHub PR inline suggestions/walkthrough table and dismissal learnings are missing. |
+| **PR review by Jumpmaster** (walkthrough table, GitHub suggestion blocks wrapping risky functions, repo learnings) | **DONE** | `apps/nightwatch-core/src/parachute/agent/pr_review.ts`, `intake.ts`, `agent/core.ts`, `apps/dashboard/src/app/settings/page.tsx`, `docs/field-test.md` |
 
 ### RELEASE — *"Who gets it, and who allowed it?"*
 | Item | Status | Implementing Files & Notes |
@@ -29,7 +29,7 @@ Legend: **DONE** = implemented & tested · **PARTIAL** = core mechanism exists, 
 |---|---|---|
 | **Parachute SDK** (`release()`, differential failure G1/G6, commit points G3, React boundary, Python parity) | **DONE** | `packages/sdk/src/release.ts`, `packages/sdk/src/react.tsx`, `sdk-python/parachute_sdk/release.py` (optional top-level `input?` arg for replay capture to be added in Replay phase). |
 | **Quarantine & containment** (Flagsmith identity overrides via local eval, segment overrides, Feature Health unhealthy) | **DONE** | `apps/nightwatch-core/src/parachute/flagsmith_sync.ts`, `apps/nightwatch-core/src/parachute/brain.ts`, `packages/sdk/src/config.ts`, `apps/nightwatch-core/src/health.ts` |
-| **Cause card & fix PR** (investigation board w/ ruled-in/out hypotheses, confidence, fix PR linked to replay test) | **PARTIAL** | Deterministic fingerprints/segment attribution and check-verified draft fix PRs exist (`apps/nightwatch-core/src/parachute/brain.ts`, `apps/nightwatch-core/src/parachute/agent/core.ts`, `apps/nightwatch-core/src/detectors.ts`, `apps/nightwatch-core/src/evidence.ts`). Interactive investigation board, confidence score, and replay-test linking are missing. |
+| **Cause card & fix PR** (investigation board w/ ruled-in/out hypotheses, confidence, fix PR linked to replay test) | **DONE** | `apps/nightwatch-core/src/parachute/investigation.ts`, `agent/core.ts`, `apps/dashboard/src/components/release-room/ReleaseShadowFailuresUsersTabs.tsx`, `apps/nightwatch-core/src/parachute/w3_jumpmaster.test.ts` |
 
 ---
 
@@ -37,10 +37,10 @@ Legend: **DONE** = implemented & tested · **PARTIAL** = core mechanism exists, 
 | Item | Status | Implementing Files & Notes |
 |---|---|---|
 | **Workflow-first deterministic core + optional AI** (`"AI writes · math decides · humans approve"`) | **DONE** | `apps/nightwatch-core/src/parachute/agent/core.ts`, `packages/ai/src/index.ts` |
-| **Plan shown before acting & verified result after every action** | **PARTIAL** | Plans previewed (`agent/intake.ts`, `AgentInboxPanel.tsx`); CLI execution recorded; post-change who-moves engine verification missing. |
-| **Recorded step-through runs, confidence per proposal, per-run AI cost/tokens, 👍/👎 repo learnings** | **PARTIAL** | Activity log, model, and `tokensEstimate` stored (`apps/nightwatch-core/src/parachute/agent/types.ts`, `core.ts`, `apps/dashboard/src/components/AgentInboxPanel.tsx`). Dedicated step-through run UI, proposal confidence, and 👍/👎 feedback persistence missing. |
-| **Interfaces: Dashboard, CLI, MCP, GitHub Action, Slack/Discord mobile passkey links** | **PARTIAL** | Dashboard Inbox/chat (`AgentInboxPanel.tsx`), CLI (`apps/nightwatch-core/src/cli.ts`), MCP 6 tools (`apps/nightwatch-core/src/parachute/agent/mcp.ts`), Slack/GitHub notifications config (`apps/nightwatch-core/src/parachute/store.ts`) DONE. Dedicated `Jumpmaster runs` nav view, Discord webhook, mobile passkey approval links, and PR proof/review Action missing. |
-| **All 5 Track 2 capabilities** (wrapper PRs, PR → flagged rollout, human-approved rollout, cleanup PRs, `explain-user`) | **PARTIAL** | Wrapper codemod (`intake.ts`), shadow/live rollout (`agent/core.ts`), and stale-flag cleanup PR (`cleanup.ts`, `agent/core.ts`) DONE. `explain-user` command/page is MISSING. |
+| **Plan shown before acting & verified result after every action** | **DONE** | `apps/nightwatch-core/src/parachute/agent/core.ts` (`JumpmasterRunRecord`), `who_moves.ts`, `apps/dashboard/src/app/runs/page.tsx` |
+| **Recorded step-through runs, confidence per proposal, per-run AI cost/tokens, 👍/👎 repo learnings** | **DONE** | `apps/nightwatch-core/src/parachute/agent/types.ts`, `core.ts`, `routes.ts`, `apps/dashboard/src/components/AgentInboxPanel.tsx`, `apps/dashboard/src/app/runs/page.tsx`, `apps/dashboard/src/app/settings/page.tsx` |
+| **Interfaces: Dashboard, CLI, MCP, GitHub Action, Slack/Discord mobile passkey links** | **PARTIAL** | Unified `exposure_policy.ts` across Dashboard, CLI, MCP (`PARACHUTE_MCP_TOOLS` 6 safe tools), Chat & GitHub Action DONE; `/runs` & `/explain-user` nav views DONE; mobile passkey links & Discord webhook remain for notification polish. |
+| **All 5 Track 2 capabilities** (wrapper PRs, PR → flagged rollout, human-approved rollout, cleanup PRs, `explain-user`) | **DONE** | `pr_review.ts`, `intake.ts`, `agent/core.ts`, `cleanup.ts`, `explain_user.ts`, `apps/dashboard/src/app/explain-user/page.tsx`, `cli.ts`, `mcp.ts` |
 
 ---
 
@@ -78,9 +78,9 @@ Legend: **DONE** = implemented & tested · **PARTIAL** = core mechanism exists, 
 |---|---|---|
 | **`pnpm prove` (G1–G7 live PASS/FAIL)** | **MISSING** | Not yet built. |
 | **Correctness matrix** | **DONE** | `docs/correctness.md` |
-| **Always-valid statistics for rate signals** | **PARTIAL** | Bayesian/binomial and SRM stats exist (`packages/stats/src/index.ts`, `apps/nightwatch-core/src/rules.ts`); always-valid sequential / e-value tests for continuous rate monitoring missing. |
+| **Always-valid statistics for rate signals** | **DONE** | `packages/stats/src/index.ts` (`alwaysValidRateTest` Mixture SPRT + confidence sequences), `apps/nightwatch-core/src/parachute/brain.ts`, `docs/statistics.md` |
 | **3-way benchmark** (plain % rollout vs 5-strike breaker vs Parachute) | **PARTIAL** | 70-trial benchmark harness exists (`scripts/benchmark.ts`, `docs/benchmark.md`); updating to compare all 3 modes including time-to-tested-fix needed. |
-| **Field test of Jumpmaster PR review (~20 real OSS PRs)** | **PARTIAL** | 5 local demo PR runs documented (`docs/agent-eval.md`); 20-PR public OSS field test missing. |
+| **Field test of Jumpmaster PR review (~20 real OSS PRs)** | **DONE** | `scripts/field_test_prs.mjs`, `docs/field-test.md` (20 public TS & Python PRs: `94/94` syntax-parsed, `83/94` spliced & checked in `44.6s`) |
 
 ---
 
@@ -88,7 +88,7 @@ Legend: **DONE** = implemented & tested · **PARTIAL** = core mechanism exists, 
 | Item | Status | Implementing Files & Notes |
 |---|---|---|
 | **Zero migration (companion flags) & 2-min Connect + live first-event check** | **DONE** | `packages/sdk/src/config.ts`, `apps/dashboard/src/components/ConnectFlagCard.tsx`, `apps/dashboard/src/app/setup/page.tsx` |
-| **One wrapper by Jumpmaster PR suggestion** | **PARTIAL** | Draft wrapper generated locally (`apps/nightwatch-core/src/parachute/agent/intake.ts`); GitHub PR suggestion blocks missing. |
+| **One wrapper by Jumpmaster PR suggestion** | **DONE** | `apps/nightwatch-core/src/parachute/agent/pr_review.ts`, `docs/field-test.md` |
 | **Node & Python SDKs + Self-hosted Docker Compose** | **DONE** | `packages/sdk/`, `sdk-python/`, `docker-compose.yml`, `docker-compose.quickstart.yml` |
 | **GitHub Codespaces button & One-click free deploy** (Vercel + Render + Neon) | **MISSING** | Missing `.devcontainer/devcontainer.json` and cloud deployment manifests/env templates. |
 
@@ -102,7 +102,7 @@ Legend: **DONE** = implemented & tested · **PARTIAL** = core mechanism exists, 
 | **Direct SSE with signed short-lived stream token (CORS)** | **DONE** | `POST /api/parachute/stream-token` + `/stream` HMAC verification & Dashboard-origin CORS (`apps/nightwatch-core/src/parachute/routes.ts`, `api.ts`, `apps/dashboard/src/components/release-room/ReleaseLiveTab.tsx`) |
 | **Render free Docker + Neon free Postgres state store** | **MISSING** | Core persistence (`apps/nightwatch-core/src/parachute/store.ts`) currently writes local JSON (`parachute-db.json`); Postgres schema/adapter + waking-up UI + keep-warm GitHub Action missing. |
 | **Flagsmith Plan A vs Plan B spike & Cloud quota in `doctor`** | **MISSING** | Self-hosted Flagsmith tested (`docs/spike/`); Flagsmith Cloud free tier refresh/quota spike and `doctor` check missing. |
-| **Free AI chain + per-PR cache + per-visitor limits** | **PARTIAL** | Provider chain + daily quota + disk cache DONE (`packages/ai/src/index.ts`); per-visitor Judge Mode rate limiting missing. |
+| **Free AI chain + per-PR cache + per-visitor limits** | **DONE** | `packages/ai/src/index.ts`, `apps/nightwatch-core/src/parachute/judge_pr.ts` (`POST /api/parachute/judge/review-pr` per-PR cache & per-IP rate limits) |
 
 ---
 
@@ -116,7 +116,7 @@ Legend: **DONE** = implemented & tested · **PARTIAL** = core mechanism exists, 
 ## Section 12: Hackathon Tracks
 | Item | Status | Implementing Files & Notes |
 |---|---|---|
-| **Track 2 (Main): Jumpmaster (CLI + API + MCP, time saved, signed budget + passkey)** | **PARTIAL** | CLI, HTTP API, MCP server, time-saved banner, and strict passkey step-up DONE (`agent/`). Signed budgets and Jumpmaster UX polish remain. |
+| **Track 2 (Main): Jumpmaster (CLI + API + MCP, time saved, signed budget + passkey)** | **DONE** | `apps/nightwatch-core/src/parachute/exposure_policy.ts`, `budget.ts`, `agent/`, `explain_user.ts`, `judge_pr.ts`, `w3_jumpmaster.test.ts` |
 | **Track 3: Self-hosted Flagsmith + Dashboard + Agent + Compose/Images/Codespaces** | **PARTIAL** | `docker-compose.yml`, `.github/workflows/docker-publish.yml`, Flagsmith CLI integration, and Dashboard DONE; Codespaces missing. |
 | **Track 1: Flagsmith Experimentation** (50/50 experiment, `checkout` primary + `parachute`/`mismatch` guardrails) | **PARTIAL** | `apps/nightwatch-core/src/parachute/flagsmith_sync.ts` creates `parachute` & `mismatch` occurrence metrics on `pc_<flag>`; adding primary `checkout` metric and clean 50/50 hypothesis wiring remaining. |
 | **Track 4: Agent Skill via CLIs + safety + token count** | **PARTIAL** | Skill exists in repo for legacy flow; Jumpmaster skill update and measured token count benchmark remaining. |

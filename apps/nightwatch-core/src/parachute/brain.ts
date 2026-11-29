@@ -1,10 +1,12 @@
 import crypto from "node:crypto";
+import { alwaysValidRateTest } from "@parachute-dev/stats";
 import {
   detectFailingSegment,
   fingerprintError,
   formatSegmentHumanLabel,
   type SegmentVariantStats,
 } from "../detectors.js";
+import { buildInvestigationBoard } from "./investigation.js";
 import { betaZeroControlBeatsTreatment } from "../rules.js";
 import {
   ParachuteAuthError,
@@ -214,12 +216,16 @@ export async function triggerEscalationIfNeeded(
 
   const cfg = rel.settings.autoActions;
   const distinctConfirmed = rel.confirmedUserIds.length;
-  const ratePct =
-    rel.metrics.nextExecutions > 0 ? (distinctConfirmed / rel.metrics.nextExecutions) * 100 : 0;
+  const sprt = alwaysValidRateTest({
+    trials: rel.metrics.nextExecutions,
+    failures: distinctConfirmed,
+    nullRate: Math.max(0.001, Math.min(0.95, cfg.regressionRatePct / 100)),
+    alpha: 0.01,
+  });
 
   const usersTripped = distinctConfirmed >= cfg.confirmedUsers;
   const rateTripped =
-    rel.metrics.nextExecutions >= (cfg.minRateSamples ?? 20) && ratePct > cfg.regressionRatePct;
+    rel.metrics.nextExecutions >= (cfg.minRateSamples ?? 20) && sprt.rejected;
   const capTripped = Boolean(forceReason);
 
   if (!usersTripped && !rateTripped && !capTripped) {
@@ -277,7 +283,7 @@ export async function triggerEscalationIfNeeded(
     forceReason ||
     (usersTripped
       ? `${distinctConfirmed} distinct users hit confirmed regressions (>= ${cfg.confirmedUsers})`
-      : `Confirmed regression rate ${ratePct.toFixed(1)}% exceeded ${cfg.regressionRatePct}%`);
+      : `Anytime-valid SPRT rejected H0 (${sprt.confidenceBasis})`);
 
   const updatedSettings = pushSettingsVersion(rel, { mode: nextMode }, "parachute-brain");
   await sync.pushFlagConfig(rel.flag, rel.featureId, serializeSettingsForFlagsmith(updatedSettings));
@@ -1129,6 +1135,13 @@ export function buildReleaseApiView(rel: ReleaseRecord, db?: ParachuteDbState) {
       .slice(-10)
       .reverse(),
     lastConvergence: rel.lastConvergence ?? null,
+    alwaysValidRateStats: alwaysValidRateTest({
+      trials: rel.metrics.nextExecutions,
+      failures: rel.confirmedUserIds.length,
+      nullRate: Math.max(0.001, Math.min(0.95, rel.settings.autoActions.regressionRatePct / 100)),
+      alpha: 0.01,
+    }),
+    investigationBoard: db ? buildInvestigationBoard(rel, db) : null,
     flagsmithSyncStatus: {
       pushedAt: rel.lastFlagsmithPushAt ?? rel.settings.updatedAt,
       sdkPickedUpAt: rel.sdkPickedUpAt ?? null,

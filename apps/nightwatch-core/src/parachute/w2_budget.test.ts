@@ -223,12 +223,13 @@ describe("PHASE W2 RELEASE: Who-Moves, Signed Autonomy Budget (G7), Concurrency 
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name: "request_exposure", arguments: { flag, targetPct: 10 } },
+          params: { name: "request_budget", arguments: { flag, targetPct: 10 } },
         },
         { sync, agentKeyRecord: agentKey.record }
       );
       const mcpBeforePayload = JSON.parse(mcpBefore.result.content[0].text);
       expect(mcpBeforePayload.applied).toBe(false);
+      expect(mcpBeforePayload.approvalRequired).toBe(true);
 
       const chatBefore = await answerAgentChat(loadParachuteDb(), { message: `ship ${flag} to 100%`, flag });
       expect(chatBefore.blockedRaiseRisk).toBe(true);
@@ -297,7 +298,7 @@ describe("PHASE W2 RELEASE: Who-Moves, Signed Autonomy Budget (G7), Concurrency 
       });
       expect(wrongSpecRes.status).toBe(403);
 
-      // 6. Inside budget (5% -> 10% -> 25%) succeeds autonomously across agent key & MCP; 50% is refused across ALL interfaces!
+      // 6. Inside budget (5% -> 25%) succeeds via signed-budget policy; 50% is refused across ALL interfaces!
       const step5 = await httpWithJar(port, "POST", `/api/parachute/releases/${flag}/exposure`, {
         key: agentKey.rawKey,
         body: { targetPct: 5 },
@@ -305,16 +306,23 @@ describe("PHASE W2 RELEASE: Who-Moves, Signed Autonomy Budget (G7), Concurrency 
       expect(step5.status).toBe(200);
       expect(step5.body.status).toBe("applied_inside_budget");
 
-      const step25 = await handleMcpJsonRpc(
+      const step25 = await httpWithJar(port, "POST", `/api/parachute/releases/${flag}/exposure`, {
+        key: agentKey.rawKey,
+        body: { targetPct: 25 },
+      });
+      expect(step25.status).toBe(200);
+      expect(step25.body.toPct).toBe(25);
+
+      const mcpLower = await handleMcpJsonRpc(
         {
           jsonrpc: "2.0",
           id: 2,
           method: "tools/call",
-          params: { name: "request_exposure", arguments: { flag, targetPct: 25 } },
+          params: { name: "lower_exposure", arguments: { flag, targetPct: 15, reason: "MCP safe step-down" } },
         },
         { sync, agentKeyRecord: agentKey.record }
       );
-      expect(JSON.parse(step25.result.content[0].text).toPct).toBe(25);
+      expect(JSON.parse(mcpLower.result.content[0].text).applied).toBe(true);
 
       const step50Http = await httpWithJar(port, "POST", `/api/parachute/releases/${flag}/exposure`, {
         key: adminKey.rawKey,

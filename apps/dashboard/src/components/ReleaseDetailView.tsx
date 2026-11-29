@@ -104,6 +104,17 @@ interface ParachuteReleaseDetail {
   exposurePct?: number;
   activeBudget?: SignedAutonomyBudgetView | null;
   lastConvergence?: { expectedMoved: number; observedMoved: number; message: string } | null;
+  investigationBoard?: {
+    primaryCauseId: string;
+    summary: string;
+    hypotheses: Array<{
+      id: string;
+      title: string;
+      verdict: "ruled_in" | "ruled_out" | "inconclusive";
+      confidence: string;
+      evidence: string;
+    }>;
+  } | null;
 }
 
 export function ReleaseDetailView({ id }: { id: string }) {
@@ -150,7 +161,7 @@ export function ReleaseDetailView({ id }: { id: string }) {
 
   useEffect(() => {
     const refreshSess = () => {
-      fetchParachuteSession().then((s) => setSessionUser(s.user)).catch(() => {});
+      fetchParachuteSession().then((s) => setSessionUser(s.user)).catch(() => { });
     };
     refreshSess();
     window.addEventListener("parachute-session-changed", refreshSess);
@@ -278,11 +289,10 @@ export function ReleaseDetailView({ id }: { id: string }) {
             {rel?.latestProof && (
               <span
                 data-testid="release-proof-badge"
-                className={`text-xs px-2.5 py-1 rounded-full font-mono font-semibold ${
-                  rel.latestProof.passed
-                    ? "bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/35"
-                    : "bg-red-50 text-red-800 border border-red-200 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/35"
-                }`}
+                className={`text-xs px-2.5 py-1 rounded-full font-mono font-semibold ${rel.latestProof.passed
+                  ? "bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/35"
+                  : "bg-red-50 text-red-800 border border-red-200 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/35"
+                  }`}
               >
                 {rel.latestProof.summaryText}
               </span>
@@ -334,11 +344,10 @@ export function ReleaseDetailView({ id }: { id: string }) {
               aria-selected={isActive}
               data-testid={`release-tab-${tab.id}`}
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
-                isActive
-                  ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
-                  : "text-zinc-700 dark:text-slate-300 hover:bg-zinc-100 dark:hover:bg-slate-800"
-              }`}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${isActive
+                ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
+                : "text-zinc-700 dark:text-slate-300 hover:bg-zinc-100 dark:hover:bg-slate-800"
+                }`}
             >
               <span>{tab.label}</span>
               <span className="text-[10px] opacity-60 font-mono">{tab.keyHint}</span>
@@ -375,6 +384,7 @@ export function ReleaseDetailView({ id }: { id: string }) {
         <ReleaseFailuresTab
           fingerprints={rel?.failureFingerprints ?? []}
           capturedCases={capturedCases}
+          investigationBoard={rel?.investigationBoard ?? null}
           metrics={{
             postCommitCount: rel?.metrics.postCommitCount ?? 0,
             asyncPostReturnCount: rel?.metrics.asyncPostReturnCount ?? 0,

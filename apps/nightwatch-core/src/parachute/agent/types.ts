@@ -1,3 +1,4 @@
+import type { CauseInvestigationBoard } from "../investigation.js";
 import type { FunctionMapEntry, ParachuteMode, ParachuteSettings } from "../types.js";
 
 export type AgentProposalKind =
@@ -16,13 +17,77 @@ export type AgentStepType =
   | "setup"
   | "watch"
   | "explain"
+  | "explain_user"
   | "propose"
+  | "abstain"
   | "lower_risk"
   | "fix_pr"
   | "cleanup_pr"
   | "archive"
+  | "pr_review"
   | "chat"
   | "blocked_raise_risk";
+
+export interface ProposalConfidence {
+  level: "certain" | "statistical" | "abstain";
+  basis: string;
+  sampleSize: number;
+  ratePct?: number;
+  eValue?: number;
+}
+
+export interface RepoLearningRule {
+  id: string;
+  pattern: string;
+  kind: "dismiss_suggestion" | "ignore_noise" | "feedback_down";
+  reason: string;
+  active: boolean;
+  createdAt: string;
+  updatedBy: string;
+}
+
+export interface JumpmasterRunStep {
+  step: string;
+  command?: string;
+  decision: string;
+  result: string;
+  durationMs: number;
+}
+
+export interface JumpmasterRunRecord {
+  id: string;
+  flag: string;
+  kind: "intake" | "setup" | "watch" | "exposure" | "pr_review" | "cleanup" | "explain_user";
+  plan: {
+    summary: string;
+    steps: string[];
+    budgetNeeded?: string;
+    flagsmithCliCommands: string[];
+    createdAt: string;
+  };
+  executionSteps: JumpmasterRunStep[];
+  aiUsage: {
+    calls: number;
+    tokensEstimate: number;
+    provider: string | null;
+    model: string | null;
+    estimatedCostUsd: 0;
+  };
+  totalDurationMs: number;
+  status: "planned" | "completed" | "blocked" | "abstained";
+  createdAt: string;
+}
+
+export interface AgentFeedbackRecord {
+  id: string;
+  targetId: string;
+  flag: string;
+  rating: "up" | "down";
+  note?: string;
+  pattern?: string;
+  actor: string;
+  createdAt: string;
+}
 
 export interface IntakeFunctionProposal {
   filePath: string;
@@ -87,6 +152,10 @@ export interface AgentProposal {
   fixFiles?: Array<{ path: string; content: string; checksPassed: boolean; checkOutput?: string }>;
   aiSummary?: string | null;
   aiLabel?: string;
+  confidence?: ProposalConfidence;
+  investigationBoard?: CauseInvestigationBoard;
+  feedback?: "up" | "down";
+  prReviewMarkdown?: string;
   createdAt: string;
   resolvedAt?: string;
   resolvedBy?: string;
@@ -103,6 +172,8 @@ export interface AgentActivityEntry {
   flagsmithCliCommand?: string;
   actor: string;
   budgetStatus?: "inside_budget" | "needs_human" | "lower_risk";
+  runId?: string;
+  feedback?: "up" | "down";
   model?: string | null;
   cached?: boolean;
   tokensEstimate?: number;
@@ -120,6 +191,9 @@ export interface AgentStateStore {
   plans: AgentPlanCard[];
   proposals: AgentProposal[];
   activity: AgentActivityEntry[];
+  runs?: JumpmasterRunRecord[];
+  learnings?: RepoLearningRule[];
+  feedbackLog?: AgentFeedbackRecord[];
   humanClicksByFlag: Record<string, number>;
   releasedAtByFlag: Record<string, string>;
   aiCallsByFlag: Record<string, number>;

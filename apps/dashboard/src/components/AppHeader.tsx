@@ -74,6 +74,8 @@ export function AppHeader() {
 
   const navItems = [
     { href: "/", label: "Overview" },
+    { href: "/runs", label: "Jumpmaster runs" },
+    { href: "/explain-user", label: "Explain user" },
     { href: "/setup", label: "Connect" },
     { href: "/settings", label: "Project Settings" },
     { href: "/audit", label: "Audit Log" },

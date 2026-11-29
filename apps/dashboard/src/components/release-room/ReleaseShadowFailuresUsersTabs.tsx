@@ -252,6 +252,7 @@ export function ReleaseShadowTab({
 export function ReleaseFailuresTab({
   fingerprints,
   capturedCases = [],
+  investigationBoard = null,
   metrics,
 }: {
   fingerprints: Array<{
@@ -272,6 +273,17 @@ export function ReleaseFailuresTab({
     currentResult?: unknown;
     nextResult?: unknown;
   }>;
+  investigationBoard?: {
+    primaryCauseId: string;
+    summary: string;
+    hypotheses: Array<{
+      id: string;
+      title: string;
+      verdict: "ruled_in" | "ruled_out" | "inconclusive";
+      confidence: string;
+      evidence: string;
+    }>;
+  } | null;
   metrics: {
     postCommitCount: number;
     asyncPostReturnCount: number;
@@ -315,6 +327,43 @@ export function ReleaseFailuresTab({
           </CardContent>
         </Card>
       </div>
+
+      {investigationBoard && (
+        <Card data-testid="cause-investigation-board">
+          <CardHeader>
+            <CardTitle>Cause Investigation Board ({investigationBoard.summary})</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 text-xs">
+            {investigationBoard.hypotheses.map((h) => (
+              <div
+                key={h.id}
+                className="rounded-xl border border-zinc-200/80 dark:border-slate-800 p-3 flex flex-col gap-1"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-zinc-950 dark:text-white">{h.title}</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-slate-800 font-mono">
+                      {h.confidence}
+                    </span>
+                    <span
+                      className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase ${
+                        h.verdict === "ruled_in"
+                          ? "bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-300"
+                          : h.verdict === "ruled_out"
+                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                            : "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                      }`}
+                    >
+                      {h.verdict.replace("_", " ")}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-zinc-600 dark:text-slate-400">{h.evidence}</p>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>

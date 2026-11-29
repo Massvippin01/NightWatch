@@ -627,7 +627,7 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
       },
     });
 
-    // 10 live executions + 2 async_post_return_error (20% > 10%, minRateSamples=10)
+    // 10 live executions + 2 async_post_return_error (2/12 = 16.7%): anytime-valid SPRT avoids false alarm at n=12, k=2!
     const events: any[] = [];
     for (let i = 0; i < 10; i++) {
       events.push({ flag: "async_flag", kind: "execution", mode: "live", identity: `ex-${i}` });
@@ -652,10 +652,28 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
       body: { events },
     });
     expect(ingestRes.status).toBe(200);
-    expect(ingestRes.body.escalatedFlags).toContain("async_flag");
+    expect(ingestRes.body.escalatedFlags).not.toContain("async_flag");
+
+    // Adding sustained failures pushes Mixture SPRT E-value >= 100 and triggers anytime-valid rate escalation cleanly
+    const burstEvents: any[] = [];
+    for (let i = 3; i <= 14; i++) {
+      burstEvents.push({
+        flag: "async_flag",
+        kind: "async_post_return_error",
+        mode: "live",
+        identity: `a${i}`,
+        errorMessage: "background queue error",
+      });
+    }
+    const burstRes = await httpJson(port, "POST", "/api/parachute/ingest", {
+      key: ingestKey,
+      body: { events: burstEvents },
+    });
+    expect(burstRes.status).toBe(200);
+    expect(burstRes.body.escalatedFlags).toContain("async_flag");
 
     let rel = (await httpJson(port, "GET", "/api/parachute/releases/async_flag")).body.release;
-    expect(rel.metrics.asyncPostReturnCount).toBe(2);
+    expect(rel.metrics.asyncPostReturnCount).toBe(14);
     expect(rel.settings.mode).toBe("shadow"); // lowered live -> shadow due to rate rule
     expect(rel.healthStatus).toBe("unhealthy");
 

@@ -12,6 +12,8 @@ import {
   ShieldAlert,
   Sparkles,
   Terminal,
+  ThumbsDown,
+  ThumbsUp,
   XCircle,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/primitives";
@@ -22,14 +24,14 @@ interface AgentProposalView {
   id: string;
   flag: string;
   kind:
-    | "setup_shadow"
-    | "mark_noise"
-    | "draft_fix"
-    | "go_live"
-    | "release"
-    | "cleanup_pr"
-    | "budget_request"
-    | "raise_exposure";
+  | "setup_shadow"
+  | "mark_noise"
+  | "draft_fix"
+  | "go_live"
+  | "release"
+  | "cleanup_pr"
+  | "budget_request"
+  | "raise_exposure";
   title: string;
   reason: string;
   evidenceSummary: string;
@@ -41,6 +43,12 @@ interface AgentProposalView {
   approvalUrl?: string;
   aiSummary?: string;
   aiLabel?: string;
+  confidence?: {
+    level: "certain" | "statistical" | "abstain";
+    basis: string;
+    sampleSize: number;
+  };
+  feedback?: "up" | "down";
   createdAt: string;
   resolvedAt?: string;
   resolvedBy?: string;
@@ -62,6 +70,12 @@ interface AgentPlanCardView {
   status: string;
   aiSummary?: string;
   aiLabel?: string;
+  confidence?: {
+    level: "certain" | "statistical" | "abstain";
+    basis: string;
+    sampleSize: number;
+  };
+  feedback?: "up" | "down";
   createdAt: string;
 }
 
@@ -78,6 +92,7 @@ interface AgentActivityView {
   model?: string;
   cached?: boolean;
   budgetStatus?: "inside_budget" | "needs_human" | "lower_risk";
+  feedback?: "up" | "down";
 }
 
 interface AgentTimeSavedView {
@@ -92,6 +107,7 @@ interface AgentInboxResponse {
   plans: AgentPlanCardView[];
   proposals: AgentProposalView[];
   activity: AgentActivityView[];
+  aiUsageSummary?: { totalCalls: number; totalTokensEstimate: number; estimatedCostUsd: number };
   timeSaved: AgentTimeSavedView;
   lastLlmUsed?: { model: string | null; provider: string | null; cached: boolean; label: string } | null;
 }
@@ -189,20 +205,20 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
       const req: StepUpRequest =
         prop.kind === "setup_shadow"
           ? {
-              flag: prop.flag,
-              action: "setup_shadow",
-              targetMode: "shadow",
-              title: `Approve Setup Shadow · ${prop.flag}`,
-              previewSummary: prop.evidenceSummary || prop.reason,
-            }
+            flag: prop.flag,
+            action: "setup_shadow",
+            targetMode: "shadow",
+            title: `Approve Setup Shadow · ${prop.flag}`,
+            previewSummary: prop.evidenceSummary || prop.reason,
+          }
           : {
-              flag: prop.flag,
-              action: "settings_patch",
-              targetMode,
-              settings: { mode: targetMode },
-              title: `Passkey Approve · ${prop.title}`,
-              previewSummary: prop.evidenceSummary || prop.reason,
-            };
+            flag: prop.flag,
+            action: "settings_patch",
+            targetMode,
+            settings: { mode: targetMode },
+            title: `Passkey Approve · ${prop.title}`,
+            previewSummary: prop.evidenceSummary || prop.reason,
+          };
       setStepUpState({ proposal: prop, request: req });
       return;
     }
@@ -286,6 +302,19 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
     }
   };
 
+  const handleFeedback = async (targetId: string, itemFlag: string, rating: "up" | "down", note?: string) => {
+    setError(null);
+    try {
+      const res = await parachuteFetch("/api/parachute/agent/feedback", {
+        method: "POST",
+        body: JSON.stringify({ targetId, flag: itemFlag, rating, ...(note ? { note } : {}) }),
+      });
+      if (res.ok) await load();
+    } catch {
+      // ignore transient feedback errors cleanly
+    }
+  };
+
   const pendingProposals = (data?.proposals ?? []).filter((p) => p.status === "pending");
   const resolvedProposals = (data?.proposals ?? []).filter((p) => p.status !== "pending").slice(0, 5);
   const plans = data?.plans ?? [];
@@ -322,6 +351,14 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-zinc-100 text-zinc-700 dark:bg-slate-800 dark:text-slate-300">
                 <Sparkles className="h-3 w-3" />
                 {data.lastLlmUsed.model || data.lastLlmUsed.provider || data.lastLlmUsed.label}
+              </span>
+            )}
+            {data?.aiUsageSummary && (
+              <span
+                data-testid="agent-ai-usage-badge"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono bg-zinc-100 text-zinc-700 dark:bg-slate-800 dark:text-slate-300"
+              >
+                {data.aiUsageSummary.totalCalls} AI calls · {data.aiUsageSummary.totalTokensEstimate} tok · $0.00
               </span>
             )}
             {flag && (
@@ -395,6 +432,21 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
                       {prop.requiresConfirmationToken && (
                         <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
                           Human token required
+                        </span>
+                      )}
+                      {prop.confidence && (
+                        <span
+                          data-testid={`proposal-confidence-${prop.confidence.level}`}
+                          title={prop.confidence.basis}
+                          className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full ${
+                            prop.confidence.level === "certain"
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                              : prop.confidence.level === "statistical"
+                                ? "bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300"
+                                : "bg-zinc-200 text-zinc-800 dark:bg-slate-800 dark:text-slate-300"
+                          }`}
+                        >
+                          {prop.confidence.level} (n={prop.confidence.sampleSize})
                         </span>
                       )}
                     </div>
@@ -521,11 +573,10 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
               {chatHistory.slice(0, 4).map((turn) => (
                 <div
                   key={turn.id}
-                  className={`rounded-xl border p-3 text-xs space-y-1 ${
-                    turn.blockedRaiseRisk
-                      ? "border-amber-300 bg-amber-50/70 dark:border-amber-500/40 dark:bg-amber-500/10"
-                      : "border-zinc-200 dark:border-slate-800 bg-zinc-50/70 dark:bg-slate-900/50"
-                  }`}
+                  className={`rounded-xl border p-3 text-xs space-y-1 ${turn.blockedRaiseRisk
+                    ? "border-amber-300 bg-amber-50/70 dark:border-amber-500/40 dark:bg-amber-500/10"
+                    : "border-zinc-200 dark:border-slate-800 bg-zinc-50/70 dark:bg-slate-900/50"
+                    }`}
                 >
                   <div className="font-semibold text-zinc-900 dark:text-white">
                     You: {turn.question}
@@ -609,7 +660,27 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
                         </span>
                       )}
                     </div>
-                    <span className="text-[11px] text-zinc-400 tabular-nums">
+                    <span className="text-[11px] text-zinc-400 tabular-nums flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-label="Helpful"
+                        onClick={() => handleFeedback(entry.id, entry.flag, "up", entry.what)}
+                        className={`p-1 rounded hover:bg-zinc-100 dark:hover:bg-slate-800 ${
+                          entry.feedback === "up" ? "text-emerald-600" : ""
+                        }`}
+                      >
+                        <ThumbsUp className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Not helpful"
+                        onClick={() => handleFeedback(entry.id, entry.flag, "down", entry.what)}
+                        className={`p-1 rounded hover:bg-zinc-100 dark:hover:bg-slate-800 ${
+                          entry.feedback === "down" ? "text-red-600" : ""
+                        }`}
+                      >
+                        <ThumbsDown className="h-3 w-3" />
+                      </button>
                       {new Date(entry.timestamp).toLocaleTimeString()}
                     </span>
                   </div>

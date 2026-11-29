@@ -28,6 +28,9 @@ import {
   requestExposure,
   signAutonomyBudget,
 } from "./budget.js";
+import { explainUserAcrossFlags } from "./explain_user.js";
+import { enforceUnifiedExposurePolicy } from "./exposure_policy.js";
+import { reviewPublicPullRequestReadOnly } from "./judge_pr.js";
 import { computeWhoMovesPreview } from "./who_moves.js";
 import { loadFunctionMap } from "./function_map.js";
 import {
@@ -49,10 +52,12 @@ import {
   approveAgentProposal,
   buildAgentInboxView,
   recordAgentActivity,
+  recordAgentFeedback,
   recordHumanClick,
   runAgentCleanupCheck,
   runAgentIntake,
   runAgentWatchAndExplain,
+  upsertRepoLearningRule,
   type AgentRuntimeOptions,
 } from "./agent/core.js";
 import type { ParachuteKeyScope, ParachuteMode, UserAccountRecord } from "./types.js";
@@ -244,6 +249,42 @@ export async function handleParachuteRoutes(
       const reqUrl = new URL(req.url || urlPath, "http://localhost");
       const flagFilter = reqUrl.searchParams.get("flag") || undefined;
       sendJson(res, 200, buildAgentInboxView(db, flagFilter));
+      return true;
+    }
+
+    if (method === "GET" && urlPath === "/api/parachute/agent/runs") {
+      const reqUrl = new URL(req.url || urlPath, "http://localhost");
+      const flagFilter = reqUrl.searchParams.get("flag") || undefined;
+      const inbox = buildAgentInboxView(db, flagFilter);
+      sendJson(res, 200, {
+        runs: inbox.runs,
+        aiUsageSummary: inbox.aiUsageSummary,
+      });
+      return true;
+    }
+
+    if (method === "GET" && urlPath === "/api/parachute/agent/learnings") {
+      sendJson(res, 200, { learnings: ensureAgentState(db).learnings ?? [] });
+      return true;
+    }
+
+    if (method === "GET" && urlPath === "/api/parachute/explain-user") {
+      const reqUrl = new URL(req.url || urlPath, "http://localhost");
+      const identity = (reqUrl.searchParams.get("identity") || "").trim();
+      if (!identity) {
+        sendJson(res, 400, { error: "identity query parameter is required." });
+        return true;
+      }
+      let traits: Record<string, string | number | boolean> = {};
+      const rawTraits = reqUrl.searchParams.get("traits");
+      if (rawTraits) {
+        try {
+          traits = JSON.parse(rawTraits);
+        } catch {
+          // ignore malformed optional traits json
+        }
+      }
+      sendJson(res, 200, explainUserAcrossFlags({ db, identity, traits }));
       return true;
     }
 
@@ -920,8 +961,8 @@ export async function handleParachuteRoutes(
         }
         const role =
           body.member.role === "owner" ||
-          body.member.role === "approver" ||
-          body.member.role === "viewer"
+            body.member.role === "approver" ||
+            body.member.role === "viewer"
             ? body.member.role
             : "viewer";
         const newUser: UserAccountRecord = {
@@ -1141,7 +1182,12 @@ export async function handleParachuteRoutes(
         if (keyRecord) {
           assertKeyOwnsFlag(keyRecord, flag, db.releases[flag]?.projectId);
         }
-        const expRes = await requestExposure({
+        const policyInterface =
+          keyRecord?.name?.toLowerCase().includes("github") || keyRecord?.name?.toLowerCase().includes("action")
+            ? ("github_action" as const)
+            : ("dashboard" as const);
+        const policyRes = await enforceUnifiedExposurePolicy({
+          interfaceName: policyInterface,
           db,
           sync: syncAdapter,
           flag,
@@ -1154,12 +1200,21 @@ export async function handleParachuteRoutes(
           passkeyAssertion: body?.passkeyAssertion,
           overrideReason: typeof body?.overrideReason === "string" ? body.overrideReason : undefined,
           dashboardBaseUrl: agentOpts.dashboardBaseUrl,
-          source: "http",
         });
         saveParachuteDb(db);
-        sendJson(res, expRes.applied ? 200 : 403, {
-          ok: expRes.applied,
-          ...expRes,
+        const expRes = policyRes.exposureResult;
+        sendJson(res, policyRes.applied ? 200 : 403, {
+          ok: policyRes.applied,
+          applied: policyRes.applied,
+          status: policyRes.status,
+          flag,
+          fromPct: expRes?.fromPct ?? policyRes.exposurePct,
+          toPct: expRes?.toPct ?? policyRes.exposurePct,
+          reason: policyRes.reason,
+          approvalUrl: policyRes.approvalUrl,
+          budget: expRes?.budget,
+          whoMoves: expRes?.whoMoves,
+          verification: expRes?.verification,
           release: db.releases[flag] ? buildReleaseApiView(db.releases[flag], db) : null,
         });
         return true;
@@ -1331,8 +1386,8 @@ export async function handleParachuteRoutes(
       const files = Array.isArray(body?.files)
         ? body.files
         : typeof body?.patch === "string"
-        ? [{ path: String(body?.filePath || "diff.ts"), patch: body.patch }]
-        : [];
+          ? [{ path: String(body?.filePath || "diff.ts"), patch: body.patch }]
+          : [];
       const result = await runAgentIntake(
         db,
         {
@@ -1346,6 +1401,79 @@ export async function handleParachuteRoutes(
       );
       saveParachuteDb(db);
       sendJson(res, 201, { ok: true, ...result });
+      return true;
+    }
+
+    if (urlPath === "/api/parachute/agent/feedback") {
+      const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["agent", "admin"]) : null;
+      const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: true }) : null;
+      if (!keyRecord && !sess) {
+        sendJson(res, 401, { error: "Human login session or API key required to submit feedback." });
+        return true;
+      }
+      const rating = body?.rating === "up" || body?.rating === "down" ? body.rating : null;
+      const targetId = typeof body?.targetId === "string" ? body.targetId.trim() : "";
+      const flag = typeof body?.flag === "string" ? body.flag.trim() : "general";
+      if (!rating || !targetId) {
+        sendJson(res, 400, { error: "targetId and rating ('up'|'down') are required." });
+        return true;
+      }
+      const actor = sess?.user.username || keyRecord?.name || "human";
+      const out = recordAgentFeedback(db, {
+        targetId,
+        flag,
+        rating,
+        note: typeof body?.note === "string" ? body.note : undefined,
+        pattern: typeof body?.pattern === "string" ? body.pattern : undefined,
+        actor,
+      });
+      saveParachuteDb(db);
+      sendJson(res, 200, { ok: true, ...out, learnings: ensureAgentState(db).learnings ?? [] });
+      return true;
+    }
+
+    if (urlPath === "/api/parachute/agent/learnings") {
+      const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["admin", "agent"]) : null;
+      const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: true }) : null;
+      if (!keyRecord && !sess) {
+        sendJson(res, 401, { error: "Human login session or admin API key required to edit repo learnings." });
+        return true;
+      }
+      const pattern = typeof body?.pattern === "string" ? body.pattern.trim() : "";
+      if (!pattern) {
+        sendJson(res, 400, { error: "pattern is required." });
+        return true;
+      }
+      const rule = upsertRepoLearningRule(db, {
+        id: typeof body?.id === "string" ? body.id : undefined,
+        pattern,
+        kind: body?.kind,
+        reason: typeof body?.reason === "string" ? body.reason : undefined,
+        active: typeof body?.active === "boolean" ? body.active : true,
+        updatedBy: sess?.user.username || keyRecord?.name || "human",
+      });
+      saveParachuteDb(db);
+      sendJson(res, 200, { ok: true, rule, learnings: ensureAgentState(db).learnings ?? [] });
+      return true;
+    }
+
+    if (urlPath === "/api/parachute/judge/review-pr") {
+      const prUrl = typeof body?.prUrl === "string" ? body.prUrl.trim() : "";
+      if (!prUrl) {
+        sendJson(res, 400, { error: "prUrl is required (e.g. https://github.com/owner/repo/pull/123)." });
+        return true;
+      }
+      const xff = req.headers["x-forwarded-for"];
+      const visitorIp =
+        (Array.isArray(xff) ? xff[0] : xff)?.split(",")[0]?.trim() ||
+        req.socket?.remoteAddress ||
+        "anonymous";
+      const result = await reviewPublicPullRequestReadOnly({
+        prUrl,
+        visitorIp,
+        aiDeps: agentOpts.aiDeps,
+      });
+      sendJson(res, 200, { ok: true, ...result });
       return true;
     }
 
