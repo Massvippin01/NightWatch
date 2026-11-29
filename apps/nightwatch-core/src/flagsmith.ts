@@ -395,11 +395,22 @@ export async function setIdentityFeatureConfig(
   }
 
   if (existing) {
-    const updated = flagsmithCliApi<{ id: number }>(
-      `/api/v1/environments/${encodeURIComponent(envApiKey)}/identities/${identityId}/featurestates/${existing.id}/`,
-      { ...cliOpts, method: "PUT", body: payload }
-    );
-    return { identityId, featureStateId: updated?.id ?? existing.id };
+    try {
+      const updated = flagsmithCliApi<{ id: number }>(
+        `/api/v1/environments/${encodeURIComponent(envApiKey)}/identities/${identityId}/featurestates/${existing.id}/`,
+        { ...cliOpts, method: "PUT", body: payload }
+      );
+      return { identityId, featureStateId: updated?.id ?? existing.id };
+    } catch (err) {
+      // Re-sending the multivariate values of an existing override is rejected; update the value alone.
+      if (!/already exists/i.test(String((err as Error)?.message ?? err))) throw err;
+      const { multivariate_feature_state_values: _mv, ...rest } = payload as Record<string, unknown>;
+      flagsmithCliApi(
+        `/api/v1/environments/${encodeURIComponent(envApiKey)}/identities/${identityId}/featurestates/${existing.id}/`,
+        { ...cliOpts, method: "PATCH", body: rest }
+      );
+      return { identityId, featureStateId: existing.id };
+    }
   }
 
   const created = flagsmithCliApi<{ id: number }>(
