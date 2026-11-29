@@ -422,13 +422,13 @@ export function ReleaseSettingsTab({
           {/* Preview: What changes for whom */}
           <div
             data-testid="settings-what-changes-preview"
-            className="rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-500/10 p-3.5 space-y-1"
+            className="rounded-xl border border-sky-200 dark:border-sky-500/30 bg-sky-50/70 dark:bg-sky-500/10 p-3.5 space-y-1"
           >
-            <div className="font-semibold text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
+            <div className="font-semibold text-sky-950 dark:text-sky-200 flex items-center gap-1.5">
               <Info className="h-3.5 w-3.5" />
               Preview — What changes, for whom {isRaisingRisk ? "(Requires Approver Confirmation)" : "(Lower/Same Risk)"}
             </div>
-            <div className="text-indigo-900 dark:text-indigo-300">{previewText}</div>
+            <div className="text-sky-900 dark:text-sky-300">{previewText}</div>
           </div>
 
           {validationError && (
@@ -511,7 +511,7 @@ export function ReleaseSettingsTab({
                 <option value="live">live (next + fallback)</option>
                 <option value="released">released (100% next)</option>
               </select>
-              <p className="text-[11px] text-zinc-500 dark:text-slate-400">Controls execution &amp; fallback scope.</p>
+              <p className="text-[11px] text-zinc-600 dark:text-slate-400">Controls execution &amp; fallback scope.</p>
             </div>
 
             <div className="space-y-1">
@@ -525,7 +525,7 @@ export function ReleaseSettingsTab({
                 onChange={(e) => setTimeoutMs(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
               />
-              <p className="text-[11px] text-zinc-500 dark:text-slate-400">Aborts slow next() &amp; falls back.</p>
+              <p className="text-[11px] text-zinc-600 dark:text-slate-400">Aborts slow next() &amp; falls back.</p>
             </div>
 
             <div className="space-y-1">
@@ -541,7 +541,7 @@ export function ReleaseSettingsTab({
                 <option value="refactor">refactor (strict output diff)</option>
                 <option value="behaviour_change">behaviour_change (contract parity)</option>
               </select>
-              <p className="text-[11px] text-zinc-500 dark:text-slate-400">Strict values vs schema parity.</p>
+              <p className="text-[11px] text-zinc-600 dark:text-slate-400">Strict values vs schema parity.</p>
             </div>
 
             <div className="space-y-1">
@@ -556,7 +556,7 @@ export function ReleaseSettingsTab({
                 onChange={(e) => setShadowSample(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
               />
-              <p className="text-[11px] text-zinc-500 dark:text-slate-400">Fraction sampled in shadow mode.</p>
+              <p className="text-[11px] text-zinc-600 dark:text-slate-400">Fraction sampled in shadow mode.</p>
             </div>
           </div>
 
@@ -574,7 +574,7 @@ export function ReleaseSettingsTab({
                 onChange={(e) => setIgnorePathsCsv(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-zinc-900 dark:text-white"
               />
-              <p className="text-[11px] text-zinc-500 dark:text-slate-400">Fields excluded from shadow diffs.</p>
+              <p className="text-[11px] text-zinc-600 dark:text-slate-400">Fields excluded from shadow diffs.</p>
             </div>
 
             <div className="space-y-1">
@@ -599,7 +599,7 @@ export function ReleaseSettingsTab({
                   className="w-1/2 px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
                 />
               </div>
-              <p className="text-[11px] text-zinc-500 dark:text-slate-400">Float epsilon &amp; calibration ratio.</p>
+              <p className="text-[11px] text-zinc-600 dark:text-slate-400">Float epsilon &amp; calibration ratio.</p>
             </div>
 
             <div className="flex items-center pt-5">
@@ -851,7 +851,7 @@ export function ReleaseSettingsTab({
               type="submit"
               disabled={Boolean(validationError) || saving}
               data-testid="settings-save-btn"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
             >
               <Save className="h-4 w-4" />
               {saving ? "Pushing to Flagsmith..." : "Save & Push to Flagsmith"}

@@ -12,6 +12,7 @@ export function ConnectFlagCard() {
   const [copied, setCopied] = useState(false);
   const [firstEventSeen, setFirstEventSeen] = useState<{ count: number; mode: string; time?: string } | null>(null);
   const [probing, setProbing] = useState(false);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
 
   useEffect(() => {
     let active = true;
@@ -19,13 +20,13 @@ export function ConnectFlagCard() {
       const f = flag.trim();
       if (!f) return;
       try {
-        const res = await fetch(`/api/parachute/releases/${encodeURIComponent(f)}`, { cache: "no-store" });
+        const res = await fetch("/api/parachute/releases", { cache: "no-store" });
         if (!res.ok) {
           if (active) setFirstEventSeen(null);
           return;
         }
         const json = await res.json();
-        const rel = json.release;
+        const rel = (json.releases ?? []).find((r: { flag: string }) => r.flag === f);
         if (active && rel) {
           const total =
             (rel.metrics?.usersSaved || 0) +
@@ -123,13 +124,13 @@ result = parachute.release(
   };
 
   return (
-    <Card className="border-emerald-200/80 dark:border-emerald-500/30">
+    <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-3 w-full">
           <div>
             <CardTitle>2-Minute Flag Connect &amp; Snippet Generator</CardTitle>
             <p className="text-xs text-zinc-600 dark:text-slate-400 mt-0.5">
-              Pick a Flagsmith flag name, copy the generated snippet, and verify the first live event arrives.
+              Three steps: name the flag, wrap your code, and watch the first live event arrive.
             </p>
           </div>
           {firstEventSeen ? (
@@ -153,6 +154,26 @@ result = parachute.release(
       </CardHeader>
 
       <CardContent className="space-y-4">
+        <ol className="flex items-center gap-2 text-xs font-semibold" aria-label="Connect steps" data-testid="connect-steps">
+          {["Name the flag", "Wrap your code", "See the first event"].map((label, i) => (
+            <li
+              key={label}
+              aria-current={step === i + 1 ? "step" : undefined}
+              className={`flex flex-1 items-center gap-2 rounded-lg border px-2.5 py-1.5 ${
+                step === i + 1
+                  ? "border-sky-500/50 bg-sky-500/10 text-sky-900 dark:text-sky-200"
+                  : step > i + 1
+                    ? "border-emerald-500/30 text-emerald-800 dark:text-emerald-300"
+                    : "border-[var(--sky-border)] text-[var(--sky-muted)]"
+              }`}
+            >
+              <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-current/15 text-[11px]">{step > i + 1 ? "✓" : i + 1}</span>
+              <span className="hidden sm:inline">{label}</span>
+            </li>
+          ))}
+        </ol>
+
+        {step === 1 && (
         <div className="flex flex-wrap items-end gap-3">
           <div className="space-y-1 flex-1 min-w-[200px]">
             <label htmlFor="connect-flag-input" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
@@ -164,7 +185,7 @@ result = parachute.release(
               value={flag}
               onChange={(e) => setFlag(e.target.value)}
               placeholder="e.g. pricing_v2"
-              className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-sm text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+              className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-sm text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
             />
           </div>
 
@@ -183,7 +204,7 @@ result = parachute.release(
                 aria-selected={lang === t.id}
                 onClick={() => setLang(t.id)}
                 className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${lang === t.id
-                    ? "bg-zinc-900 text-white border-zinc-900 dark:bg-white dark:text-zinc-900"
+                    ? "bg-sky-700 text-white border-sky-600 dark:bg-sky-400 dark:text-slate-950 dark:border-sky-400"
                     : "border-zinc-200 dark:border-slate-700 text-zinc-700 dark:text-slate-300 hover:bg-zinc-50 dark:hover:bg-slate-800"
                   }`}
               >
@@ -193,6 +214,9 @@ result = parachute.release(
           </div>
         </div>
 
+        )}
+
+        {step === 2 && (
         <div className="relative">
           <pre
             data-testid="connect-snippet-code"
@@ -209,13 +233,15 @@ result = parachute.release(
             {copied ? "Copied" : "Copy"}
           </button>
         </div>
+        )}
 
+        {step === 3 && (
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <button
             type="button"
             disabled={probing}
             onClick={sendProbe}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold transition-colors"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs sm:text-sm font-semibold transition-colors"
           >
             {probing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
             {probing ? "Sending live event..." : "Send Live First-Event Check"}
@@ -229,6 +255,29 @@ result = parachute.release(
               Open {cleanFlag} Release Room
               <ArrowRight className="h-4 w-4" />
             </Link>
+          )}
+        </div>
+        )}
+
+        <div className="flex items-center justify-between border-t border-[var(--sky-border)] pt-3">
+          <button
+            type="button"
+            disabled={step === 1}
+            onClick={() => setStep((s) => (s - 1) as 1 | 2 | 3)}
+            className="rounded-xl px-3 py-1.5 text-xs font-semibold text-[var(--sky-muted)] hover:bg-[var(--sky-surface-muted)] disabled:opacity-40"
+          >
+            Back
+          </button>
+          {step < 3 && (
+            <button
+              type="button"
+              data-testid="connect-next"
+              disabled={!flag.trim()}
+              onClick={() => setStep((s) => (s + 1) as 1 | 2 | 3)}
+              className="rounded-xl bg-sky-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
+            >
+              Next
+            </button>
           )}
         </div>
       </CardContent>

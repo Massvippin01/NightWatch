@@ -89,7 +89,7 @@ export default function AuditLogPage() {
         </div>
 
         <div className="relative min-w-[240px]">
-          <Search className="h-3.5 w-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="h-3.5 w-3.5 text-zinc-600 dark:text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="search"
             aria-label="Search audit log"
@@ -122,7 +122,7 @@ export default function AuditLogPage() {
           <CardContent className="p-0 overflow-x-auto">
             <table className="w-full text-xs text-left border-collapse">
               <thead>
-                <tr className="border-b border-zinc-200 dark:border-slate-800 text-zinc-500 dark:text-slate-400 bg-zinc-50/70 dark:bg-slate-900/50">
+                <tr className="border-b border-zinc-200 dark:border-slate-800 text-zinc-600 dark:text-slate-400 bg-zinc-50/70 dark:bg-slate-900/50">
                   <th className="py-3 px-4 font-semibold">Timestamp</th>
                   <th className="py-3 px-4 font-semibold">Category</th>
                   <th className="py-3 px-4 font-semibold">Flag</th>
@@ -133,7 +133,7 @@ export default function AuditLogPage() {
               <tbody className="divide-y divide-zinc-100 dark:divide-slate-800/80">
                 {visible.map((item) => (
                   <tr key={item.id} className="hover:bg-zinc-50/60 dark:hover:bg-slate-900/40">
-                    <td className="py-3 px-4 whitespace-nowrap tabular-nums text-zinc-500 dark:text-slate-400">
+                    <td className="py-3 px-4 whitespace-nowrap tabular-nums text-zinc-600 dark:text-slate-400">
                       {new Date(item.timestamp).toLocaleString()}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
@@ -145,12 +145,12 @@ export default function AuditLogPage() {
                       {item.flag ? (
                         <Link
                           href={`/releases/${encodeURIComponent(item.flag)}`}
-                          className="text-indigo-600 dark:text-indigo-400 hover:underline font-semibold"
+                          className="text-sky-700 dark:text-sky-400 hover:underline font-semibold"
                         >
                           {item.flag}
                         </Link>
                       ) : (
-                        <span className="text-zinc-400">—</span>
+                        <span className="text-zinc-600 dark:text-slate-400">—</span>
                       )}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap text-zinc-800 dark:text-slate-200">

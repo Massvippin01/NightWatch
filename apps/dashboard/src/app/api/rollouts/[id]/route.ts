@@ -11,6 +11,8 @@ export async function GET(
     const res = await fetch(`${coreUrl}/api/rollouts/${encodeURIComponent(context.params.id)}`, {
       cache: "no-store",
     });
+    // A Parachute-only flag has no legacy rollout: answer 200 {rollout:null} so the browser console stays clean.
+    if (res.status === 404) return NextResponse.json({ rollout: null });
     const data = await res.json();
     return NextResponse.json(data, { status: res.status });
   } catch (err: any) {

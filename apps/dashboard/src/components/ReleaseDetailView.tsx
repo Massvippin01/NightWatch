@@ -17,17 +17,22 @@ import { PasskeyStepUpModal, type StepUpRequest } from "./PasskeyStepUpModal";
 import { BudgetBar, BudgetComposerModal, type SignedAutonomyBudgetView } from "./BudgetComposer";
 import { fetchParachuteSession, parachuteFetch, type ParachuteSessionUser } from "@/lib/parachuteAuth";
 import { formatFeatureTitle, PlainRolloutDetail } from "@/lib/plain";
+import { statusFromRelease } from "@/lib/statusModel";
+import { SkyCard, SkyStageBar, SkyTabs, UnifiedStatusPill } from "@/components/ui/sky";
+import { HealthLine, SegmentHeat, UserRiver } from "@/components/viz/FlightViz";
+import { ReleaseProofTab, type ProofView } from "./release-room/ReleaseProofTab";
 
-type ReleaseRoomTab = "live" | "shadow" | "failures" | "users" | "settings" | "history" | "agent";
+type ReleaseRoomTab = "live" | "proof" | "shadow" | "failures" | "users" | "settings" | "history" | "agent";
 
 const ROOM_TABS: Array<{ id: ReleaseRoomTab; label: string; keyHint: string }> = [
   { id: "live", label: "Live", keyHint: "1" },
-  { id: "shadow", label: "Shadow", keyHint: "2" },
-  { id: "failures", label: "Failures", keyHint: "3" },
-  { id: "users", label: "Users", keyHint: "4" },
-  { id: "settings", label: "Settings", keyHint: "5" },
-  { id: "history", label: "History", keyHint: "6" },
-  { id: "agent", label: "Agent", keyHint: "7" },
+  { id: "proof", label: "Proof", keyHint: "2" },
+  { id: "shadow", label: "Shadow diff", keyHint: "3" },
+  { id: "failures", label: "Failures", keyHint: "4" },
+  { id: "users", label: "Users", keyHint: "5" },
+  { id: "settings", label: "Settings", keyHint: "6" },
+  { id: "history", label: "History", keyHint: "7" },
+  { id: "agent", label: "Jumpmaster", keyHint: "8" },
 ];
 
 interface ParachuteReleaseDetail {
@@ -65,6 +70,14 @@ interface ParachuteReleaseDetail {
     summaryText: string;
     createdAt: string;
   } | null;
+  recentStreamEvents?: Array<{
+    id: string;
+    timestamp: string;
+    kind: string;
+    parachuteOpened?: boolean;
+    traits?: Record<string, string | number | boolean>;
+  }>;
+  proofHistory?: ProofView[];
   quarantines: Array<{
     identity: string;
     reason: string;
@@ -127,9 +140,18 @@ export function ReleaseDetailView({ id }: { id: string }) {
   const [sessionUser, setSessionUser] = useState<ParachuteSessionUser | null>(null);
   const [stepUpRequest, setStepUpRequest] = useState<StepUpRequest | null>(null);
   const [budgetComposerOpen, setBudgetComposerOpen] = useState(false);
+  const [hasPendingDecision, setHasPendingDecision] = useState(false);
 
   const load = useCallback(async () => {
     try {
+      fetch(`/api/parachute/agent/inbox?flag=${encodeURIComponent(id)}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) =>
+          setHasPendingDecision(
+            Boolean(j?.proposals?.some((p: any) => p.status === "pending" && (!p.flag || p.flag === id)))
+          )
+        )
+        .catch(() => {});
       const [rRes, pRes, cRes] = await Promise.all([
         fetch(`/api/rollouts/${encodeURIComponent(id)}`, { cache: "no-store" }),
         fetch(`/api/parachute/releases/${encodeURIComponent(id)}`, { cache: "no-store" }),
@@ -226,11 +248,11 @@ export function ReleaseDetailView({ id }: { id: string }) {
     return (
       <div className="space-y-6">
         <Link
-          href="/"
+          href="/releases"
           className="inline-flex items-center gap-2 text-sm font-medium text-zinc-600 hover:text-zinc-950 dark:text-slate-400 dark:hover:text-white"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to Overview
+          Back to Releases
         </Link>
         <Card>
           <CardContent className="py-16 text-center space-y-3">
@@ -252,12 +274,21 @@ export function ReleaseDetailView({ id }: { id: string }) {
 
   const flagName = parachuteRel?.flag || rollout?.featureName || id;
   const rel = parachuteRel;
-  const isHealthy = rel ? rel.healthStatus === "healthy" : rollout?.health === "healthy";
+  const presentation = statusFromRelease(
+    rel ?? { settings: { mode: "off" }, healthStatus: rollout?.health === "healthy" ? "healthy" : "unhealthy" },
+    hasPendingDecision
+  );
+  const vizEvents = rel?.recentStreamEvents ?? [];
+  const exposureSteps = rel
+    ? [...(rel.settingsHistory ?? []), rel.settings]
+        .filter((v: any) => typeof v.exposurePct === "number")
+        .map((v: any) => ({ t: new Date(v.updatedAt).getTime(), pct: v.exposurePct as number }))
+    : [];
 
   return (
     <div className="space-y-6">
       <Link
-        href="/"
+        href="/releases"
         className="inline-flex items-center gap-1.5 text-sm font-medium text-zinc-600 hover:text-zinc-950 dark:text-slate-400 dark:hover:text-white transition-colors"
       >
         <ArrowLeft className="h-4 w-4" />
@@ -268,24 +299,10 @@ export function ReleaseDetailView({ id }: { id: string }) {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-3xl font-bold tracking-tight text-zinc-950 dark:text-white font-mono">
-              {flagName}
+            <h1 className="text-3xl font-bold tracking-tight">
+              {formatFeatureTitle(flagName)}
             </h1>
-            <StatusPill
-              label={isHealthy ? "Healthy" : "Stopped"}
-              tone={isHealthy ? "green" : "red"}
-            />
-            {rel && (
-              <span className="text-xs px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-slate-800 font-semibold text-zinc-800 dark:text-slate-200">
-                mode: {rel.settings.mode} (v{rel.settings.version})
-              </span>
-            )}
-            {rel?.flagsmithSyncStatus?.liveInFlagsmith && (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Live in Flagsmith ✓
-              </span>
-            )}
+            <UnifiedStatusPill presentation={presentation} />
             {rel?.latestProof && (
               <span
                 data-testid="release-proof-badge"
@@ -298,9 +315,17 @@ export function ReleaseDetailView({ id }: { id: string }) {
               </span>
             )}
           </div>
-          <p className="text-sm text-zinc-600 dark:text-slate-400">
-            {rel?.healthReason || `${formatFeatureTitle(flagName)} protected by Parachute`}
+          <p data-testid="release-status-sentence" className="text-sm text-[var(--sky-muted)]">
+            {rel?.healthReason || presentation.headline}
           </p>
+          <details className="text-xs text-[var(--sky-muted)]" data-testid="release-details">
+            <summary className="cursor-pointer select-none font-medium hover:text-[var(--sky-ink)]">Details</summary>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="font-mono">flag: {flagName}</span>
+              {rel && <span className="font-mono">mode: {rel.settings.mode} (v{rel.settings.version})</span>}
+              {rel?.flagsmithSyncStatus?.liveInFlagsmith && <span>Live in Flagsmith ✓</span>}
+            </div>
+          </details>
         </div>
 
         {rollout?.issueUrl && (
@@ -328,35 +353,47 @@ export function ReleaseDetailView({ id }: { id: string }) {
         />
       )}
 
-      {/* 6+1 Release Room Tab Bar */}
-      <div
-        role="tablist"
-        aria-label="Release room sections"
-        className="flex flex-wrap items-center gap-1.5 border-b border-zinc-200 dark:border-slate-800 pb-3"
-      >
-        {ROOM_TABS.map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              data-testid={`release-tab-${tab.id}`}
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${isActive
-                ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
-                : "text-zinc-700 dark:text-slate-300 hover:bg-zinc-100 dark:hover:bg-slate-800"
-                }`}
-            >
-              <span>{tab.label}</span>
-              <span className="text-[10px] opacity-60 font-mono">{tab.keyHint}</span>
-            </button>
-          );
-        })}
-      </div>
+      {rel && (
+        <SkyStageBar
+          mode={rel.settings.mode}
+          hasPassingProof={Boolean(rel.latestProof?.passed)}
+          contained={presentation.status === "Contained"}
+          exposurePct={rel.exposurePct}
+        />
+      )}
+
+      {/* Release Room Tab Bar */}
+      <SkyTabs
+        label="Release room sections"
+        testIdPrefix="release-tab-"
+        activeId={activeTab}
+        onSelect={(id) => setActiveTab(id as ReleaseRoomTab)}
+        tabs={ROOM_TABS.map((t) => ({
+          id: t.id,
+          label: t.label,
+          badge: <span className="text-[10px] font-mono opacity-60">{t.keyHint}</span>,
+        }))}
+      />
 
       {/* Tab Content */}
+      {activeTab === "live" && rel && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <SkyCard className="p-5 space-y-3 lg:col-span-2">
+            <h2 className="text-sm font-semibold">User river</h2>
+            <p className="text-xs text-[var(--sky-muted)]">Each dot is a recent user. Red means the new code failed; the canopy opens and they land safely on the current version.</p>
+            <UserRiver events={vizEvents} />
+          </SkyCard>
+          <SkyCard className="p-5 space-y-3">
+            <h2 className="text-sm font-semibold">Health</h2>
+            <HealthLine events={vizEvents} exposureSteps={exposureSteps} />
+          </SkyCard>
+          <SkyCard className="p-5 space-y-3">
+            <h2 className="text-sm font-semibold">Who is affected</h2>
+            <SegmentHeat events={vizEvents} stops={rel.segmentStops ?? []} />
+          </SkyCard>
+        </div>
+      )}
+
       {activeTab === "live" && (
         <ReleaseLiveTab
           flag={flagName}
@@ -368,6 +405,15 @@ export function ReleaseDetailView({ id }: { id: string }) {
             nextExecutions: rel?.metrics.nextExecutions ?? 0,
           }}
           onReload={load}
+        />
+      )}
+
+      {activeTab === "proof" && (
+        <ReleaseProofTab
+          flag={flagName}
+          latestProof={rel?.latestProof as ProofView | null | undefined}
+          proofHistory={rel?.proofHistory ?? []}
+          cases={capturedCases}
         />
       )}
 
@@ -434,9 +480,9 @@ export function ReleaseDetailView({ id }: { id: string }) {
                         v{v.version} — mode=<span className="font-mono">{v.mode}</span> · timeout=
                         {v.timeoutMs}ms · shadowSample={v.shadowSample}
                       </div>
-                      <div className="text-zinc-500 dark:text-slate-400">Updated by {v.updatedBy}</div>
+                      <div className="text-zinc-600 dark:text-slate-400">Updated by {v.updatedBy}</div>
                     </div>
-                    <span className="text-zinc-500 dark:text-slate-400 tabular-nums">
+                    <span className="text-zinc-600 dark:text-slate-400 tabular-nums">
                       {new Date(v.updatedAt).toLocaleString()}
                     </span>
                   </div>
@@ -450,7 +496,7 @@ export function ReleaseDetailView({ id }: { id: string }) {
             </CardHeader>
             <CardContent className="divide-y divide-zinc-100 dark:divide-slate-800/80 text-xs">
               {(rel?.escalations ?? []).length === 0 ? (
-                <p className="text-zinc-500 dark:text-slate-400">No escalations recorded yet.</p>
+                <p className="text-zinc-600 dark:text-slate-400">No escalations recorded yet.</p>
               ) : (
                 (rel?.escalations ?? [])
                   .slice()
@@ -463,7 +509,7 @@ export function ReleaseDetailView({ id }: { id: string }) {
                         </span>
                         <span className="text-zinc-700 dark:text-slate-300">{e.reason}</span>
                       </div>
-                      <span className="text-zinc-500 dark:text-slate-400">
+                      <span className="text-zinc-600 dark:text-slate-400">
                         {e.actor} · {new Date(e.timestamp).toLocaleTimeString()}
                       </span>
                     </div>

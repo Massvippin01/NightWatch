@@ -330,7 +330,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
               </Link>
               <Link
                 href="/"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold transition-colors"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs sm:text-sm font-semibold transition-colors"
               >
                 Overview
                 <ArrowRight className="h-4 w-4" />
@@ -385,13 +385,13 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                   One-time setup code
                 </label>
                 <div className="relative">
-                  <KeyRound className="h-4 w-4 text-zinc-400 absolute left-3.5 top-3" />
+                  <KeyRound className="h-4 w-4 text-zinc-600 dark:text-slate-400 absolute left-3.5 top-3" />
                   <input
                     type="text"
                     value={setupCode}
                     onChange={(e) => setSetupCode(e.target.value)}
                     placeholder="NW-XXXX-XXXX (from docker compose logs nightwatch-core)"
-                    className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-10 pr-4 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-10 pr-4 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
               </div>
@@ -408,7 +408,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                       setFlagsmithUrl(e.target.value);
                       setFlagsmithOk(false);
                     }}
-                    className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
                 <div>
@@ -422,7 +422,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                       setFlagName(e.target.value);
                       setFlagsmithOk(false);
                     }}
-                    className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
               </div>
@@ -439,7 +439,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                     setFlagsmithOk(false);
                   }}
                   placeholder="Paste your Flagsmith Organisation Master API Key"
-                  className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                 />
               </div>
 
@@ -472,7 +472,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 type="button"
                 disabled={!flagsmithOk}
                 onClick={() => setStep(2)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition-colors disabled:opacity-40"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-sm font-semibold transition-colors disabled:opacity-40"
               >
                 Next
                 <ArrowRight className="h-4 w-4" />
@@ -508,7 +508,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                     setGithubOk(false);
                   }}
                   placeholder="your-org/your-app"
-                  className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                 />
               </div>
 
@@ -524,7 +524,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                     setGithubOk(false);
                   }}
                   placeholder="github_pat_..."
-                  className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                 />
               </div>
 
@@ -554,7 +554,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 type="button"
                 disabled={!githubOk}
                 onClick={() => setStep(3)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition-colors disabled:opacity-40"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-sm font-semibold transition-colors disabled:opacity-40"
               >
                 Next
                 <ArrowRight className="h-4 w-4" />
@@ -674,7 +674,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 type="button"
                 disabled={!eventsReceived}
                 onClick={() => setStep(4)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition-colors disabled:opacity-40"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-sm font-semibold transition-colors disabled:opacity-40"
               >
                 Next
                 <ArrowRight className="h-4 w-4" />
@@ -733,7 +733,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                   type="checkbox"
                   checked={ship === "auto"}
                   onChange={(e) => setShip(e.target.checked ? "auto" : "ask")}
-                  className="h-4 w-4 rounded border-zinc-300 text-emerald-600 focus:ring-emerald-500"
+                  className="h-4 w-4 rounded border-zinc-300 text-emerald-600 focus:ring-sky-500"
                 />
                 <span>Also ship automatically to 100% after Step 3 holds cleanly</span>
               </label>
@@ -777,7 +777,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 type="button"
                 disabled={saving}
                 onClick={handleSaveAndFinishStep4}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition-colors disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-sm font-semibold transition-colors disabled:opacity-50"
               >
                 {saving && <Loader2 className="h-4 w-4 animate-spin" />}
                 Save & continue
@@ -809,7 +809,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 type="button"
                 disabled={startingRelease}
                 onClick={handleStartFirstRelease}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-base font-semibold transition-colors shadow-sm disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-base font-semibold transition-colors shadow-sm disabled:opacity-50"
               >
                 {startingRelease && <Loader2 className="h-4 w-4 animate-spin" />}
                 Start your first guarded release

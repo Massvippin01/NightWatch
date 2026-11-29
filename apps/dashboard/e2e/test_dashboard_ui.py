@@ -131,8 +131,8 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             page.goto(f"{DASH_URL}/", wait_until="networkidle")
             expect(page.get_by_test_id("demo-mode-banner")).to_be_visible()
             expect(page.locator("#session-member-select")).to_have_count(0)
-            expect(page.get_by_text("pricing_v2").first).to_be_visible()
-            expect(page.get_by_text("Live in Flagsmith ✓").first).to_be_visible()
+            expect(page.get_by_test_id("zero-harm-hero")).to_contain_text("Zero-harm releases")
+            expect(page.get_by_role("link", name="Pricing V2").first).to_be_visible()
 
             # Light/Dark toggle & Keyboard shortcuts modal ('?')
             theme_btn = page.get_by_role("button", name="Switch to light mode")
@@ -161,7 +161,7 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             expect(page.get_by_test_id("login-status-msg")).to_contain_text("registered ✓", timeout=8000)
 
             # 3) Create viewer account (Bob) in Project Settings, test Viewer block, then sign back in via Passkey as Alice
-            page.get_by_role("link", name="Project Settings").click()
+            page.get_by_role("link", name="Settings", exact=True).click()
             page.wait_for_url(f"{DASH_URL}/settings")
             page.get_by_placeholder("Username (e.g. bob)").fill("bob")
             page.get_by_placeholder("Display Name (e.g. Bob)").fill("Bob Viewer")
@@ -197,9 +197,11 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             page.wait_for_url(f"{DASH_URL}/setup")
             expect(page.get_by_text("2-Minute Flag Connect & Snippet Generator")).to_be_visible()
             page.get_by_label("Flagsmith feature flag name").fill("checkout_wizard_flag")
-            expect(page.get_by_test_id("connect-snippet-code")).to_contain_text("checkout_wizard_flag")
             page.get_by_role("tab", name="Python SDK").click()
+            page.get_by_test_id("connect-next").click()
+            expect(page.get_by_test_id("connect-snippet-code")).to_contain_text("checkout_wizard_flag")
             expect(page.get_by_test_id("connect-snippet-code")).to_contain_text("from parachute_sdk import")
+            page.get_by_test_id("connect-next").click()
             page.get_by_role("button", name="Send Live First-Event Check").click()
             expect(page.get_by_test_id("connect-first-event-ok")).to_be_visible(timeout=10000)
             page.screenshot(path=str(DOCS_DIR / "page-connect-wizard.png"), full_page=True)
@@ -240,8 +242,10 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             page.screenshot(path=str(DOCS_DIR / "page-release-live.png"), full_page=True)
 
             # Lower mode live -> shadow in 1 click, then raise shadow -> live using WebAuthn Passkey Step-Up (record passkey-approve.gif!)
+            page.get_by_test_id("release-details").locator("summary").click()
             page.get_by_test_id("mode-switch-shadow").click()
             expect(page.get_by_text("mode: shadow").first).to_be_visible(timeout=8000)
+            expect(page.get_by_test_id("unified-status")).to_contain_text("Contained")  # seeded regressions marked this release unhealthy
 
             pk_frames: list[Path] = []
             pk0 = frames_dir / "pk_0.png"
@@ -279,7 +283,7 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
 
             # 7) Failures Tab
             page.get_by_test_id("release-tab-failures").click()
-            expect(page.get_by_text("Cannot read properties of undefined")).to_be_visible()
+            expect(page.get_by_text("Cannot read properties of undefined").first).to_be_visible()
             page.screenshot(path=str(DOCS_DIR / "page-release-failures.png"), full_page=True)
 
             # 8) Users Tab + Passkey Unquarantine
@@ -327,7 +331,7 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             page.screenshot(path=str(DOCS_DIR / "page-release-history.png"), full_page=True)
 
             # 11) Project Settings (/settings)
-            page.get_by_role("link", name="Project Settings").click()
+            page.get_by_role("link", name="Settings", exact=True).click()
             page.wait_for_url(f"{DASH_URL}/settings")
             page.get_by_label("Key label", exact=True).fill("playwright-browser-key")
             page.get_by_label("Scope").select_option("browser")

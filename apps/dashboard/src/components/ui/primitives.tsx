@@ -12,7 +12,7 @@ export function Card({
   return (
     <section
       {...rest}
-      className={`rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-slate-800 dark:bg-[#101622] dark:shadow-none ${className}`}
+      className={`rounded-2xl border border-[var(--sky-border)] bg-[var(--sky-surface)] shadow-sm dark:shadow-none ${className}`}
     >
       {children}
     </section>
@@ -138,13 +138,13 @@ export function RolloutRail({
 
   return (
     <div className="flex items-center gap-1.5 flex-wrap" aria-label="Rollout stage">
-      <span className="text-xs font-medium text-zinc-500 dark:text-slate-400 mr-1">Rollout</span>
+      <span className="text-xs font-medium text-zinc-600 dark:text-slate-400 mr-1">Rollout</span>
       {ROLLOUT_STAGES.map((stage, idx) => {
         const active = effectiveStep === stage.step;
         const passed = effectiveStep > stage.step;
 
         let pill =
-          "bg-zinc-100 text-zinc-500 border-zinc-200 dark:bg-slate-800/70 dark:text-slate-400 dark:border-slate-700";
+          "bg-zinc-100 text-zinc-600 border-zinc-200 dark:bg-slate-800/70 dark:text-slate-400 dark:border-slate-700";
         if (active && isStopped) {
           pill =
             "bg-red-50 text-red-700 border-red-300 dark:bg-red-500/20 dark:text-red-300 dark:border-red-500/50";

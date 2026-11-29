@@ -25,10 +25,10 @@ export function ThemeToggle() {
       type="button"
       onClick={toggle}
       aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
-      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-slate-200 hover:bg-zinc-100 dark:hover:bg-slate-800 transition-colors"
+      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--sky-border)] bg-[var(--sky-surface)] px-2 py-2 sm:px-3 sm:py-1.5 text-xs font-medium text-[var(--sky-ink)] hover:bg-[var(--sky-surface-muted)] transition-colors"
     >
       {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-      <span>{dark ? "Light" : "Dark"}</span>
+      <span className="hidden sm:inline">{dark ? "Light" : "Dark"}</span>
     </button>
   );
 }

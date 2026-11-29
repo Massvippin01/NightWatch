@@ -228,13 +228,13 @@ export default function LoginPage() {
           <CardContent className="space-y-5 text-sm">
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="rounded-xl border border-zinc-200 dark:border-slate-800 p-3">
-                <div className="text-zinc-500 dark:text-slate-400">Role</div>
+                <div className="text-zinc-600 dark:text-slate-400">Role</div>
                 <div className="font-mono font-bold text-zinc-950 dark:text-white mt-0.5">
                   {session.user.role}
                 </div>
               </div>
               <div className="rounded-xl border border-zinc-200 dark:border-slate-800 p-3">
-                <div className="text-zinc-500 dark:text-slate-400">Registered Passkeys</div>
+                <div className="text-zinc-600 dark:text-slate-400">Registered Passkeys</div>
                 <div className="font-bold text-zinc-950 dark:text-white mt-0.5">
                   {session.user.passkeys.length}
                 </div>
@@ -259,7 +259,7 @@ export default function LoginPage() {
                   disabled={busy}
                   onClick={handleRegisterPasskey}
                   data-testid="register-passkey-btn"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold"
                 >
                   <Fingerprint className="h-3.5 w-3.5" />
                   Register Passkey
@@ -356,7 +356,7 @@ export default function LoginPage() {
                 type="submit"
                 disabled={busy}
                 data-testid="bootstrap-submit-btn"
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-sm font-semibold"
               >
                 <UserPlus className="h-4 w-4" />
                 {busy ? "Creating owner..." : "Create Owner Account & Sign In"}
@@ -414,7 +414,7 @@ export default function LoginPage() {
 
             <div className="relative flex items-center py-1">
               <div className="flex-grow border-t border-zinc-200 dark:border-slate-800" />
-              <span className="mx-3 text-[11px] uppercase text-zinc-500">or</span>
+              <span className="mx-3 text-[11px] uppercase text-zinc-600 dark:text-slate-400">or</span>
               <div className="flex-grow border-t border-zinc-200 dark:border-slate-800" />
             </div>
 

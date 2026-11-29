@@ -77,7 +77,7 @@ export default function ExplainUserPage() {
     <div className="space-y-6">
       <div className="space-y-1">
         <h1 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white flex items-center gap-2.5">
-          <Users className="h-6 w-6 text-sky-600 dark:text-sky-400" />
+          <Users className="h-6 w-6 text-sky-700 dark:text-sky-400" />
           Explain User
         </h1>
         <p className="text-sm text-zinc-600 dark:text-slate-400">
@@ -119,7 +119,7 @@ export default function ExplainUserPage() {
               type="submit"
               data-testid="explain-user-submit-btn"
               disabled={loading || !identity.trim()}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-semibold"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 disabled:bg-slate-200 disabled:text-slate-800 dark:disabled:bg-slate-700 dark:disabled:text-slate-100 text-white text-xs font-semibold"
             >
               <Search className="h-3.5 w-3.5" />
               {loading ? "Inspecting..." : "Explain Identity"}
@@ -143,7 +143,7 @@ export default function ExplainUserPage() {
 
           {report.flags.length === 0 ? (
             <Card>
-              <CardContent className="p-8 text-center text-xs text-zinc-500 dark:text-slate-400">
+              <CardContent className="p-8 text-center text-xs text-zinc-600 dark:text-slate-400">
                 No releases tracked yet in Core.
               </CardContent>
             </Card>
@@ -155,7 +155,7 @@ export default function ExplainUserPage() {
                     <div className="flex flex-wrap items-center gap-2.5">
                       <Link
                         href={`/releases/${encodeURIComponent(item.flag)}`}
-                        className="font-mono text-sm font-bold text-sky-600 dark:text-sky-400 hover:underline"
+                        className="font-mono text-sm font-bold text-sky-700 dark:text-sky-400 hover:underline"
                       >
                         {item.companionFlag}
                       </Link>
@@ -172,7 +172,7 @@ export default function ExplainUserPage() {
                         {item.variantReceived === "next" ? "Receives Next" : "Receives Current"}
                       </span>
                     </div>
-                    <span className="font-mono text-[11px] text-zinc-500 dark:text-slate-400">
+                    <span className="font-mono text-[11px] text-zinc-600 dark:text-slate-400">
                       bucket={item.budgetBucket.bucketPct}% · exposure={item.budgetBucket.exposurePct}%
                       {item.budgetBucket.activeBudgetMaxPct !== null
                         ? ` (budget cap ${item.budgetBucket.activeBudgetMaxPct}%)`
@@ -215,7 +215,7 @@ export default function ExplainUserPage() {
                               <CheckCircle2 className="inline h-3 w-3 mr-1 text-sky-500" />
                               {ev.kind} (mode={ev.mode}){ev.errorMessage ? ` — ${ev.errorMessage}` : ""}
                             </span>
-                            <span className="text-zinc-400">{new Date(ev.timestamp).toLocaleTimeString()}</span>
+                            <span className="text-zinc-600 dark:text-slate-400">{new Date(ev.timestamp).toLocaleTimeString()}</span>
                           </div>
                         ))}
                       </div>

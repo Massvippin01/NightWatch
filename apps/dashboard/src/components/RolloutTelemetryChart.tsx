@@ -38,7 +38,7 @@ function CustomTooltip({ active, payload, label }: any) {
     <div className="rounded-xl border border-zinc-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 shadow-lg text-xs space-y-1.5">
       <div className="flex items-center justify-between gap-4 border-b border-zinc-100 dark:border-slate-800 pb-1">
         <span className="font-semibold text-zinc-900 dark:text-slate-100 tabular-nums">{label}</span>
-        <span className="text-zinc-500 dark:text-slate-400">Step {row?.step ?? 0}</span>
+        <span className="text-zinc-600 dark:text-slate-400">Step {row?.step ?? 0}</span>
       </div>
       <div className="flex items-center justify-between gap-6">
         <span className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
@@ -136,7 +136,7 @@ export function RolloutTelemetryChart({ timeseries }: { timeseries: TimeseriesPo
       </CardHeader>
       <CardContent>
         {chartData.length === 0 ? (
-          <div className="h-60 flex items-center justify-center rounded-xl border border-dashed border-zinc-200 dark:border-slate-800 text-sm text-zinc-500 dark:text-slate-400">
+          <div className="h-60 flex items-center justify-center rounded-xl border border-dashed border-zinc-200 dark:border-slate-800 text-sm text-zinc-600 dark:text-slate-400">
             Waiting for live error data from your app...
           </div>
         ) : (

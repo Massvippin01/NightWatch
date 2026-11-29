@@ -161,7 +161,7 @@ export function PasskeyStepUpModal({
               <h2 id="passkey-stepup-title" className="text-sm font-bold text-zinc-950 dark:text-white">
                 {request.title || "Passkey Step-Up Verification Required"}
               </h2>
-              <p className="text-[11px] text-zinc-500 dark:text-slate-400 font-mono">
+              <p className="text-[11px] text-zinc-600 dark:text-slate-400 font-mono">
                 flag={request.flag} · bound challenge (single-use, 2 min expiry)
               </p>
             </div>
@@ -170,7 +170,7 @@ export function PasskeyStepUpModal({
             type="button"
             onClick={onClose}
             aria-label="Close verification modal"
-            className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-slate-800"
+            className="p-1.5 rounded-lg text-zinc-600 dark:text-slate-400 hover:bg-zinc-100 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
           </button>
@@ -193,7 +193,7 @@ export function PasskeyStepUpModal({
 
           <div className="rounded-xl border border-zinc-200 dark:border-slate-800 bg-zinc-50 dark:bg-slate-950/60 p-3.5 flex items-center justify-between text-xs">
             <div>
-              <div className="text-zinc-500 dark:text-slate-400">Logged-in Approver</div>
+              <div className="text-zinc-600 dark:text-slate-400">Logged-in Approver</div>
               <div className="font-semibold text-zinc-900 dark:text-white mt-0.5">
                 {user ? `${user.displayName} (@${user.username}) · ${user.role}` : "Not signed in"}
               </div>
@@ -303,7 +303,7 @@ export function PasskeyStepUpModal({
               disabled={busy || !user || !isRoleAllowed || !hasPasskey || proofBlocked}
               onClick={handleVerifyAndApply}
               data-testid="passkey-stepup-confirm-btn"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
             >
               <ShieldCheck className="h-4 w-4" />
               {busy ? "Verifying passkey..." : "Verify with Passkey & Push Change"}

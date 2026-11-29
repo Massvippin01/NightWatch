@@ -47,7 +47,7 @@ export function AudiencePlanCard({ rollout }: { rollout: PlainRolloutDetail }) {
     <Card>
       <CardHeader>
         <CardTitle className="text-lg">Audience plan</CardTitle>
-        <span className="text-xs sm:text-sm text-zinc-500 dark:text-slate-400">
+        <span className="text-xs sm:text-sm text-zinc-600 dark:text-slate-400">
           {whereNow}
         </span>
       </CardHeader>
@@ -77,7 +77,7 @@ export function AudiencePlanCard({ rollout }: { rollout: PlainRolloutDetail }) {
                     ) : isCurrent ? (
                       <CircleDot className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     ) : (
-                      <Clock className="h-4 w-4 text-zinc-400 dark:text-slate-500 shrink-0" />
+                      <Clock className="h-4 w-4 text-zinc-600 dark:text-slate-400 shrink-0" />
                     )}
                   </div>
                   <div className="mt-1 text-xs text-zinc-600 dark:text-slate-300">
@@ -85,7 +85,7 @@ export function AudiencePlanCard({ rollout }: { rollout: PlainRolloutDetail }) {
                       ? st.segment || `${st.trait} = ${st.value}`
                       : `${st.percentage}% (${Math.round((st.percentage ?? 0) / 2)}% new)`}
                   </div>
-                  <div className="mt-2 flex items-center gap-2 text-[11px] text-zinc-500 dark:text-slate-400">
+                  <div className="mt-2 flex items-center gap-2 text-[11px] text-zinc-600 dark:text-slate-400">
                     <span>{st.holdMinutes}m hold</span>
                     <span>·</span>
                     <span>{st.approval === "auto" ? "auto" : "asks human"}</span>
@@ -120,7 +120,7 @@ export function AudiencePlanCard({ rollout }: { rollout: PlainRolloutDetail }) {
             {(excludedIds.length > 0 || excludedSegs.length > 0) && (
               <div className="rounded-xl border border-zinc-200 dark:border-slate-800 bg-zinc-50/70 dark:bg-slate-900/50 p-3.5">
                 <div className="flex items-center gap-1.5 font-semibold text-zinc-900 dark:text-slate-100">
-                  <ShieldOff className="h-4 w-4 text-zinc-500 dark:text-slate-400" />
+                  <ShieldOff className="h-4 w-4 text-zinc-600 dark:text-slate-400" />
                   Always on current version (never in stats)
                 </div>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">

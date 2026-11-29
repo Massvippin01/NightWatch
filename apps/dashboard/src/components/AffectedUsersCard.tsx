@@ -74,7 +74,7 @@ export function AffectedUsersCard({ rolloutId }: { rolloutId: string }) {
     <Card>
       <CardHeader>
         <div className="flex items-center gap-2">
-          <Users className="h-5 w-5 text-zinc-500 dark:text-slate-400" />
+          <Users className="h-5 w-5 text-zinc-600 dark:text-slate-400" />
           <CardTitle className="text-lg">Affected users</CardTitle>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -113,9 +113,9 @@ export function AffectedUsersCard({ rolloutId }: { rolloutId: string }) {
       </CardHeader>
       <CardContent className="space-y-4">
         {loading && !data ? (
-          <p className="text-sm text-zinc-500 dark:text-slate-400">Loading affected users...</p>
+          <p className="text-sm text-zinc-600 dark:text-slate-400">Loading affected users...</p>
         ) : errMsg && !data ? (
-          <p className="text-sm text-zinc-500 dark:text-slate-400">{errMsg}</p>
+          <p className="text-sm text-zinc-600 dark:text-slate-400">{errMsg}</p>
         ) : data && (
           <>
             {data.bySegment.length > 0 && (
@@ -140,7 +140,7 @@ export function AffectedUsersCard({ rolloutId }: { rolloutId: string }) {
             )}
 
             {rows.length === 0 ? (
-              <p className="text-sm text-zinc-500 dark:text-slate-400">
+              <p className="text-sm text-zinc-600 dark:text-slate-400">
                 {filterMode === "errors"
                   ? "No users hit an error on the new version."
                   : "No users have seen the new version yet."}
@@ -149,7 +149,7 @@ export function AffectedUsersCard({ rolloutId }: { rolloutId: string }) {
               <div className="overflow-x-auto">
                 <table className="w-full text-xs sm:text-sm text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-zinc-200 dark:border-slate-800 text-zinc-500 dark:text-slate-400">
+                    <tr className="border-b border-zinc-200 dark:border-slate-800 text-zinc-600 dark:text-slate-400">
                       <th className="py-2 pr-3 font-medium">User ID (masked)</th>
                       <th className="py-2 pr-3 font-medium">Segment</th>
                       <th className="py-2 pr-3 font-medium">Status</th>

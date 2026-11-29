@@ -1,86 +1,78 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { ParachuteApprovePanel } from "@/components/ParachuteApprovePanel";
+import React from "react";
+import Link from "next/link";
+import { ShieldCheck } from "lucide-react";
 import { AgentInboxPanel } from "@/components/AgentInboxPanel";
-import { ParachuteOverviewSection } from "@/components/ParachuteOverviewSection";
+import { ReleasesList, useReleases, type ReleaseRow } from "@/components/ReleasesList";
+import { SkyCard, SkyStat } from "@/components/ui/sky";
 
-export default function ReleasesPage() {
-  const [totalDroppedEvents, setTotalDroppedEvents] = useState(0);
-  const [offline, setOffline] = useState(false);
+/** A release "reached target" when it shipped to everyone or filled its signed budget. */
+function reachedTarget(r: ReleaseRow): boolean {
+  if (r.settings.mode === "released") return true;
+  const cap = r.activeBudget?.spec.maxExposurePct;
+  return r.settings.mode === "live" && cap != null && (r.exposurePct ?? 0) >= cap;
+}
 
-  useEffect(() => {
-    let active = true;
-
-    const load = async () => {
-      try {
-        const res = await fetch("/api/parachute/releases", { cache: "no-store" });
-        if (!res.ok) {
-          if (active) setOffline(true);
-          return;
-        }
-        const data = await res.json();
-        if (!active) return;
-        setTotalDroppedEvents(
-          typeof data.totalDroppedEvents === "number" ? data.totalDroppedEvents : 0
-        );
-        setOffline(false);
-      } catch {
-        if (active) setOffline(true);
-      }
-    };
-    load();
-    const timer = setInterval(load, 2500);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, []);
+export default function InboxPage() {
+  const { releases, pendingFlags, dropped, reload } = useReleases();
+  const list = releases ?? [];
+  const arrived = list.filter(reachedTarget);
+  const zeroHarm = arrived.filter((r) => r.metrics.usersHarmed === 0).length;
+  const saved = list.reduce((s, r) => s + r.metrics.usersSaved, 0);
+  const harmed = list.reduce((s, r) => s + r.metrics.usersHarmed, 0);
+  const quarantined = list.reduce((s, r) => s + r.metrics.quarantined, 0);
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-zinc-950 dark:text-white">
-            Releases
-          </h1>
-          <p className="text-base text-zinc-600 dark:text-slate-400">
-            Rehearse. Release. Rescue. Every Flagsmith flag gets a parachute on companion flag{" "}
-            <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-slate-800">
-              pc_&lt;flag&gt;
-            </code>
-            .
-          </p>
-        </div>
-
-        {offline && (
-          <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/30">
-            Waiting for Parachute Core...
-          </span>
-        )}
+      <div>
+        <h1 className="text-3xl font-bold tracking-tight">Inbox</h1>
+        <p className="text-sm text-[var(--sky-muted)]">What needs you, and how your releases are doing.</p>
       </div>
 
-      {totalDroppedEvents > 0 && (
-        <div
-          role="alert"
-          className="rounded-2xl border border-amber-300 bg-amber-50/90 dark:border-amber-500/40 dark:bg-amber-500/10 px-6 py-4 flex items-center justify-between gap-4"
-        >
-          <div className="space-y-0.5">
-            <div className="text-sm font-semibold text-amber-950 dark:text-amber-200">
-              SDK telemetry queue overflow ({totalDroppedEvents} event{totalDroppedEvents === 1 ? "" : "s"} dropped)
-            </div>
-            <p className="text-sm text-amber-800 dark:text-amber-300/90">
-              Parachute queues overflowed when sending telemetry; &ldquo;users saved&rdquo; counts may be underestimated until queue capacity or flush rate is increased.
-            </p>
-          </div>
+      {dropped > 0 && (
+        <div role="alert" className="rounded-2xl border border-amber-400/50 bg-amber-500/10 px-5 py-3 text-sm text-amber-950 dark:text-amber-200">
+          <strong className="font-semibold">Some telemetry was dropped ({dropped}).</strong> Users saved may be undercounted until the SDK queue is larger or flushes faster.
         </div>
       )}
 
-      <ParachuteOverviewSection />
+      <SkyCard className="p-6 sm:p-8" data-testid="zero-harm-hero">
+        <div className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+              <ShieldCheck className="h-4 w-4" /> North-star
+            </div>
+            <div className="text-3xl font-bold tracking-tight sm:text-4xl" data-testid="zero-harm-count">
+              Zero-harm releases: {zeroHarm} of {arrived.length}
+            </div>
+            <p className="max-w-lg text-sm text-[var(--sky-muted)]">
+              Releases that reached their target exposure without harming a single user.
+              {arrived.length === 0 && " None has reached its target yet, so this starts counting with your first finished release."}
+            </p>
+          </div>
+          <div className="grid grid-cols-3 gap-3 sm:w-80">
+            <SkyStat label="Users saved" value={saved} tone="green" />
+            <SkyStat label="Harmed" value={harmed} tone={harmed > 0 ? "red" : "default"} />
+            <SkyStat label="Quarantined" value={quarantined} />
+          </div>
+        </div>
+      </SkyCard>
 
-      <AgentInboxPanel />
+      <AgentInboxPanel mode="decisions" />
 
-      <ParachuteApprovePanel />
+      <section className="space-y-3" aria-labelledby="releases-heading">
+        <div className="flex items-center justify-between">
+          <h2 id="releases-heading" className="text-lg font-semibold tracking-tight">
+            Your releases
+          </h2>
+          <Link href="/releases" className="text-sm font-semibold text-sky-700 hover:underline dark:text-sky-300">
+            See all
+          </Link>
+        </div>
+        <ReleasesList releases={releases} pendingFlags={pendingFlags} reload={reload} limit={4} />
+      </section>
+
+      <AgentInboxPanel mode="activity" />
     </div>
   );
 }

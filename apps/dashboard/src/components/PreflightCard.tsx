@@ -69,7 +69,7 @@ export function PreflightCard({ preflight }: { preflight?: PlainPreflightResult 
 
         <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-slate-800 bg-white dark:bg-[#0b101b]">
           <table className="w-full text-left text-xs sm:text-sm">
-            <thead className="border-b border-zinc-200 dark:border-slate-800 text-xs text-zinc-500 dark:text-slate-400">
+            <thead className="border-b border-zinc-200 dark:border-slate-800 text-xs text-zinc-600 dark:text-slate-400">
               <tr>
                 <th className="px-3.5 py-2.5 font-medium">Cohort</th>
                 <th className="px-3.5 py-2.5 font-medium">Identities</th>
@@ -85,7 +85,7 @@ export function PreflightCard({ preflight }: { preflight?: PlainPreflightResult 
                   <tr key={`${v.trait}:${v.value}`}>
                     <td className="px-3.5 py-2.5 font-medium text-zinc-900 dark:text-slate-100">
                       {v.label}{" "}
-                      <span className="text-xs font-normal text-zinc-500 dark:text-slate-400">
+                      <span className="text-xs font-normal text-zinc-600 dark:text-slate-400">
                         ({v.trait}={v.value})
                       </span>
                     </td>

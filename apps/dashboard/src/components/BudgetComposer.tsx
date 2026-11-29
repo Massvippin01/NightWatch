@@ -110,7 +110,7 @@ export function BudgetBar({
       <CardContent className="p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
-            <Gauge className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            <Gauge className="h-4 w-4 text-sky-700 dark:text-sky-400" />
             <span className="text-xs sm:text-sm font-bold text-zinc-950 dark:text-white">
               Autonomy Budget · {flag}
             </span>
@@ -156,7 +156,7 @@ export function BudgetBar({
               type="button"
               data-testid="open-budget-composer-btn"
               onClick={onOpenComposer}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-semibold transition-colors"
             >
               <Fingerprint className="h-3.5 w-3.5" />
               {budget?.status === "active" ? "Update Signed Budget" : "Sign Autonomy Budget"}
@@ -393,7 +393,7 @@ export function BudgetComposerModal({
               <h2 className="text-sm font-bold text-zinc-950 dark:text-white">
                 Sign Autonomy Budget (G7) — <span className="font-mono">{flag}</span>
               </h2>
-              <p className="text-[11px] text-zinc-500 dark:text-slate-400">
+              <p className="text-[11px] text-zinc-600 dark:text-slate-400">
                 Bound via passkey to canonical SHA-256 budget hash + Flagsmith Who-Moves preview
               </p>
             </div>
@@ -402,7 +402,7 @@ export function BudgetComposerModal({
             type="button"
             onClick={onClose}
             aria-label="Close budget composer"
-            className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-slate-800"
+            className="p-1.5 rounded-lg text-zinc-600 dark:text-slate-400 hover:bg-zinc-100 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
           </button>
@@ -413,7 +413,7 @@ export function BudgetComposerModal({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between font-semibold text-zinc-900 dark:text-white">
               <label htmlFor="budget-max-pct">Max Autonomous Exposure</label>
-              <span data-testid="budget-slider-value" className="font-mono text-sm text-sky-600 dark:text-sky-400">
+              <span data-testid="budget-slider-value" className="font-mono text-sm text-sky-700 dark:text-sky-400">
                 {maxPct}%
               </span>
             </div>
@@ -463,7 +463,7 @@ export function BudgetComposerModal({
               <div className="font-semibold text-zinc-900 dark:text-white">Duration &amp; Step Policy</div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[11px] text-zinc-500">Duration</label>
+                  <label className="block text-[11px] text-zinc-600 dark:text-slate-400">Duration</label>
                   <select
                     value={durationHours}
                     onChange={(e) => setDurationHours(Number(e.target.value))}
@@ -476,7 +476,7 @@ export function BudgetComposerModal({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] text-zinc-500">Min hold (min)</label>
+                  <label className="block text-[11px] text-zinc-600 dark:text-slate-400">Min hold (min)</label>
                   <input
                     type="number"
                     min={0}
@@ -599,7 +599,7 @@ export function BudgetComposerModal({
               disabled={busySign || !user || !isRoleAllowed || !hasPasskey}
               onClick={handleSignBudget}
               data-testid="budget-sign-passkey-btn"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-semibold"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white font-semibold"
             >
               <ShieldCheck className="h-4 w-4" />
               {busySign ? "Signing with passkey..." : "Sign with passkey"}

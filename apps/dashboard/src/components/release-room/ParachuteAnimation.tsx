@@ -64,7 +64,7 @@ export function ParachuteOpenStage({
           {isOpen ? (
             <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           ) : (
-            <Sparkles className="h-4 w-4 text-zinc-500 dark:text-slate-400" />
+            <Sparkles className="h-4 w-4 text-zinc-600 dark:text-slate-400" />
           )}
           <span className="text-sm font-semibold text-zinc-950 dark:text-white">
             {activeCatch

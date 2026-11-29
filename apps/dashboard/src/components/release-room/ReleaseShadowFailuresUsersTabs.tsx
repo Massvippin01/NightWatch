@@ -119,7 +119,7 @@ export function ReleaseShadowTab({
                     <button
                       type="button"
                       onClick={() => setExpandedGroup(isOpen ? null : grp.traitKey)}
-                      className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                      className="text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline"
                     >
                       {isOpen ? "Hide diffs" : "Show redacted diffs"}
                     </button>
@@ -132,7 +132,7 @@ export function ReleaseShadowTab({
                           key={`${ex.identity}-${idx}`}
                           className="rounded-lg bg-zinc-50 dark:bg-slate-900/70 border border-zinc-200/70 dark:border-slate-800 p-3 text-xs space-y-1.5"
                         >
-                          <div className="flex items-center justify-between text-zinc-500 dark:text-slate-400">
+                          <div className="flex items-center justify-between text-zinc-600 dark:text-slate-400">
                             <span className="font-mono">identity: {ex.identity}</span>
                             <span>{new Date(ex.timestamp).toLocaleTimeString()}</span>
                           </div>
@@ -178,7 +178,7 @@ export function ReleaseShadowTab({
                 Volatile paths detected across current() calibrations:
               </div>
               {noisyPaths.length === 0 ? (
-                <span className="text-zinc-500 dark:text-slate-400">None detected yet.</span>
+                <span className="text-zinc-600 dark:text-slate-400">None detected yet.</span>
               ) : (
                 <div className="flex flex-wrap gap-2">
                   {noisyPaths.map((p) => {
@@ -195,7 +195,7 @@ export function ReleaseShadowTab({
                           <button
                             type="button"
                             onClick={() => onIgnorePath(p)}
-                            className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 font-sans font-semibold hover:underline"
+                            className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-400 font-sans font-semibold hover:underline"
                           >
                             <EyeOff className="h-3 w-3" />
                             Ignore
@@ -222,7 +222,7 @@ export function ReleaseShadowTab({
           </CardHeader>
           <CardContent className="space-y-2 text-xs">
             {!learnedContract || Object.keys(learnedContract.fields || {}).length === 0 ? (
-              <p className="text-zinc-500 dark:text-slate-400">
+              <p className="text-zinc-600 dark:text-slate-400">
                 Observed field types and null rates populate once shadow calibrations execute.
               </p>
             ) : (
@@ -391,7 +391,7 @@ export function ReleaseFailuresTab({
                       {fp.count}x · {fp.distinctUsers.length} user(s)
                     </span>
                   </div>
-                  <div className="text-xs font-mono text-zinc-500 dark:text-slate-400">
+                  <div className="text-xs font-mono text-zinc-600 dark:text-slate-400">
                     Frame: {fp.topFrame}
                   </div>
                 </div>
@@ -421,7 +421,7 @@ export function ReleaseFailuresTab({
                     <span className="font-mono font-semibold px-2 py-0.5 rounded bg-zinc-100 dark:bg-slate-800 text-zinc-800 dark:text-slate-200">
                       {c.kind}
                     </span>
-                    <span className="text-zinc-500 dark:text-slate-400 font-mono">
+                    <span className="text-zinc-600 dark:text-slate-400 font-mono">
                       {new Date(c.timestamp).toLocaleString()}
                     </span>
                   </div>
@@ -477,7 +477,7 @@ export function ReleaseUsersTab({
         </CardHeader>
         <CardContent>
           {segmentStops.length === 0 ? (
-            <p className="text-xs text-zinc-500 dark:text-slate-400">
+            <p className="text-xs text-zinc-600 dark:text-slate-400">
               No segment-level stops active on <code className="font-mono">{flag}</code>. If regressions isolate to a watched trait, Parachute stops only that segment in Flagsmith.
             </p>
           ) : (
@@ -512,7 +512,7 @@ export function ReleaseUsersTab({
         </CardHeader>
         <CardContent>
           {quarantines.length === 0 ? (
-            <p className="text-xs text-zinc-500 dark:text-slate-400">
+            <p className="text-xs text-zinc-600 dark:text-slate-400">
               No identities are currently quarantined to <code className="font-mono">current()</code>.
             </p>
           ) : (
@@ -529,7 +529,7 @@ export function ReleaseUsersTab({
                       </span>
                     </div>
                     <div className="text-zinc-600 dark:text-slate-400">{q.reason}</div>
-                    <div className="text-[11px] text-zinc-500 dark:text-slate-500">
+                    <div className="text-[11px] text-zinc-600 dark:text-slate-400">
                       Expires: {new Date(q.expiresAt).toLocaleString()}
                     </div>
                   </div>

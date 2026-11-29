@@ -21,6 +21,8 @@ export interface StreamEventItem {
   traits?: Record<string, string | number | boolean>;
 }
 
+const MODE_LABEL = { off: "Off", shadow: "Shadow testing", live: "Protecting", released: "Released" } as const;
+
 const MODE_ORDER: Array<"off" | "shadow" | "live" | "released"> = [
   "off",
   "shadow",
@@ -197,7 +199,7 @@ export function ReleaseLiveTab({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4" data-testid="live-four-counters">
         <Card>
           <CardContent className="p-5">
-            <div className="text-xs font-medium text-zinc-600 dark:text-slate-400">Users Saved</div>
+            <div className="text-xs font-medium text-zinc-600 dark:text-slate-400">Users saved</div>
             <div className="mt-1 text-3xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
               <AnimatedNumber value={metrics.usersSaved} />
             </div>
@@ -205,7 +207,7 @@ export function ReleaseLiveTab({
         </Card>
         <Card>
           <CardContent className="p-5">
-            <div className="text-xs font-medium text-zinc-600 dark:text-slate-400">Users Harmed</div>
+            <div className="text-xs font-medium text-zinc-600 dark:text-slate-400">Users harmed</div>
             <div
               className={`mt-1 text-3xl font-bold tabular-nums ${metrics.usersHarmed > 0 ? "text-red-700 dark:text-red-400" : "text-zinc-950 dark:text-white"
                 }`}
@@ -224,7 +226,7 @@ export function ReleaseLiveTab({
         </Card>
         <Card>
           <CardContent className="p-5">
-            <div className="text-xs font-medium text-zinc-600 dark:text-slate-400">Next Executions</div>
+            <div className="text-xs font-medium text-zinc-600 dark:text-slate-400">New-code runs</div>
             <div className="mt-1 text-3xl font-bold tabular-nums text-zinc-950 dark:text-white">
               <AnimatedNumber value={metrics.nextExecutions} />
             </div>
@@ -237,11 +239,11 @@ export function ReleaseLiveTab({
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3 w-full">
             <div>
-              <CardTitle>Mode Switcher (Asymmetric Control)</CardTitle>
+              <CardTitle>Change how it runs</CardTitle>
               <p className="text-xs text-zinc-600 dark:text-slate-400 mt-0.5">
-                Lowering risk applies in 1 click. Raising risk requires a logged-in approver (
+                Lowering risk takes one click. Raising it needs an approver (
                 {sessionUser ? `@${sessionUser.username} · ${sessionUser.role}` : "not signed in"}
-                ) + WebAuthn passkey step-up.
+                ) and a fresh passkey.
               </p>
             </div>
           </div>
@@ -259,15 +261,15 @@ export function ReleaseLiveTab({
                   disabled={isCurrent || busyMode}
                   onClick={() => handleModeClick(m)}
                   data-testid={`mode-switch-${m}`}
-                  className={`px-3.5 py-2.5 rounded-xl border text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${isCurrent
-                      ? "bg-zinc-900 text-white border-zinc-900 dark:bg-white dark:text-zinc-900"
+                  className={`px-3.5 py-2.5 rounded-xl border text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${isCurrent
+                      ? "bg-sky-700 text-white border-sky-600 dark:bg-sky-400 dark:text-slate-950 dark:border-sky-400"
                       : isLower
                         ? "border-emerald-300 dark:border-emerald-500/40 bg-emerald-50/50 dark:bg-emerald-500/10 hover:bg-emerald-100/70 dark:hover:bg-emerald-500/20 text-emerald-950 dark:text-emerald-200"
                         : "border-zinc-200 dark:border-slate-700 hover:bg-zinc-50 dark:hover:bg-slate-800 text-zinc-800 dark:text-slate-200"
                     }`}
                 >
-                  <div className="flex items-center justify-between font-mono text-xs font-bold uppercase">
-                    <span>{m}</span>
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span>{MODE_LABEL[m]}</span>
                     {isLower && <ArrowDownRight className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />}
                     {isRaise && <ArrowUpRight className="h-3.5 w-3.5 text-amber-500" />}
                   </div>
@@ -368,14 +370,14 @@ export function ReleaseLiveTab({
                         {ev.identity}
                       </span>
                     )}
-                    <span className="text-zinc-500 dark:text-slate-400">mode={ev.mode}</span>
+                    <span className="text-zinc-600 dark:text-slate-400">mode={ev.mode}</span>
                     {ev.reason && (
                       <span className="text-zinc-700 dark:text-slate-300 truncate max-w-md">
                         — {ev.reason}
                       </span>
                     )}
                   </div>
-                  <div className="text-[11px] text-zinc-500 dark:text-slate-400 tabular-nums">
+                  <div className="text-[11px] text-zinc-600 dark:text-slate-400 tabular-nums">
                     {ev.latencyMs ? `${ev.latencyMs}ms · ` : ""}
                     {new Date(ev.timestamp).toLocaleTimeString()}
                   </div>

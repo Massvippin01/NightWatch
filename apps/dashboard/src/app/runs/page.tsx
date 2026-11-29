@@ -68,7 +68,7 @@ export default function JumpmasterRunsPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <h1 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white flex items-center gap-2.5">
-            <Bot className="h-6 w-6 text-indigo-600 dark:text-indigo-400" />
+            <Bot className="h-6 w-6 text-sky-700 dark:text-sky-400" />
             Jumpmaster Runs
           </h1>
           <p className="text-sm text-zinc-600 dark:text-slate-400">
@@ -89,7 +89,7 @@ export default function JumpmasterRunsPage() {
 
       {runs.length === 0 ? (
         <Card>
-          <CardContent className="p-8 text-center text-xs text-zinc-500 dark:text-slate-400">
+          <CardContent className="p-8 text-center text-xs text-zinc-600 dark:text-slate-400">
             No Jumpmaster runs recorded yet. Trigger an intake plan or watch inspection first.
           </CardContent>
         </Card>
@@ -106,7 +106,7 @@ export default function JumpmasterRunsPage() {
                 <CardHeader>
                   <div className="flex flex-wrap items-center justify-between gap-3 w-full">
                     <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-300 text-[11px] font-bold uppercase">
+                      <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300 text-[11px] font-bold uppercase">
                         {run.kind}
                       </span>
                       <Link
@@ -119,7 +119,7 @@ export default function JumpmasterRunsPage() {
                         {run.status}
                       </span>
                     </div>
-                    <div className="flex items-center gap-3 text-[11px] font-mono text-zinc-500 dark:text-slate-400">
+                    <div className="flex items-center gap-3 text-[11px] font-mono text-zinc-600 dark:text-slate-400">
                       <span className="inline-flex items-center gap-1">
                         <Clock className="h-3.5 w-3.5" />
                         {run.totalDurationMs} ms
@@ -202,7 +202,7 @@ export default function JumpmasterRunsPage() {
                               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
                               {activeStep.step}
                             </span>
-                            <span className="font-mono text-zinc-400">{activeStep.durationMs} ms</span>
+                            <span className="font-mono text-zinc-600 dark:text-slate-400">{activeStep.durationMs} ms</span>
                           </div>
                           <div>
                             <span className="font-semibold">Decision:</span> {activeStep.decision}

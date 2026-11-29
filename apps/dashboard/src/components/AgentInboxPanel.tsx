@@ -17,6 +17,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/primitives";
+import { DecisionCard, type DecisionRelease } from "@/components/DecisionCard";
 import { PasskeyStepUpModal, type StepUpRequest } from "@/components/PasskeyStepUpModal";
 import { fetchParachuteSession, parachuteFetch, type ParachuteSessionUser } from "@/lib/parachuteAuth";
 
@@ -122,7 +123,15 @@ interface ChatTurn {
   approvalUrl?: string;
 }
 
-export function AgentInboxPanel({ flag }: { flag?: string }) {
+export function AgentInboxPanel({
+  flag,
+  mode = "full",
+}: {
+  flag?: string;
+  /** "decisions": only the pending-approval cards (Inbox); "activity": everything except them; "full": all */
+  mode?: "full" | "decisions" | "activity";
+}) {
+  const [releasesByFlag, setReleasesByFlag] = useState<Record<string, DecisionRelease>>({});
   const [data, setData] = useState<AgentInboxResponse | null>(null);
   const [sessionUser, setSessionUser] = useState<ParachuteSessionUser | null>(null);
   const [stepUpState, setStepUpState] = useState<{
@@ -140,10 +149,15 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
       const endpoint = flag
         ? `/api/parachute/agent/releases/${encodeURIComponent(flag)}`
         : "/api/parachute/agent/inbox";
-      const [res, sess] = await Promise.all([
+      const [res, sess, relRes] = await Promise.all([
         fetch(endpoint, { cache: "no-store" }),
         fetchParachuteSession(),
+        fetch("/api/parachute/releases", { cache: "no-store" }).catch(() => null),
       ]);
+      if (relRes && relRes.ok) {
+        const rj = await relRes.json();
+        setReleasesByFlag(Object.fromEntries((rj.releases ?? []).map((r: DecisionRelease) => [r.flag, r])));
+      }
       setSessionUser(sess.user);
       if (!res.ok) return;
       const json = await res.json();
@@ -321,17 +335,74 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
   const activity = data?.activity ?? [];
   const timeSaved = data?.timeSaved;
 
+  const stepUpModal = (
+    <PasskeyStepUpModal
+      request={stepUpState?.request ?? null}
+      user={sessionUser}
+      onClose={() => setStepUpState(null)}
+      onVerified={async ({ challengeId, response, overrideReason }) => {
+        if (!stepUpState) return;
+        const res = await parachuteFetch(
+          `/api/parachute/agent/releases/${encodeURIComponent(stepUpState.proposal.flag)}/proposals/${encodeURIComponent(stepUpState.proposal.id)}/approve`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              passkeyAssertion: { challengeId, response },
+              ...(overrideReason ? { overrideReason } : {}),
+            }),
+          }
+        );
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Could not execute approved proposal.");
+        await load();
+      }}
+    />
+  );
+
+  if (mode === "decisions") {
+    const n = pendingProposals.length;
+    return (
+      <section aria-labelledby="decisions-heading" className="space-y-3">
+        <h2 id="decisions-heading" data-testid="decisions-heading" className="text-lg font-semibold tracking-tight">
+          {n === 0 ? "Nothing needs you right now" : `${n} decision${n === 1 ? "" : "s"} need${n === 1 ? "s" : ""} you`}
+        </h2>
+        {error && (
+          <div role="alert" className="rounded-lg border border-red-300 bg-red-50 px-4 py-2.5 text-sm text-red-800 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-300">
+            {error}
+          </div>
+        )}
+        {stepUpModal}
+        {n === 0 ? (
+          <p className="rounded-2xl border border-dashed border-[var(--sky-border)] p-6 text-sm text-[var(--sky-muted)]">
+            Jumpmaster is working inside your signed budgets. When a change needs a human, such as raising exposure beyond a budget, it shows up here with the proof and a passkey button.
+          </p>
+        ) : (
+          pendingProposals.map((prop) => (
+            <DecisionCard
+              key={prop.id}
+              proposal={prop}
+              release={releasesByFlag[prop.flag]}
+              busy={busyId === prop.id}
+              onApprove={() => handleApproveClick(prop)}
+              onReject={() => handleReject(prop)}
+            />
+          ))
+        )}
+      </section>
+    );
+  }
+
   return (
-    <Card className="border-indigo-200/80 dark:border-indigo-500/30">
+    <Card className="border-sky-200/80 dark:border-sky-500/30">
       <CardHeader className="border-b border-zinc-100 dark:border-slate-800">
         <div className="flex flex-wrap items-center justify-between gap-4 w-full">
           <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-500/30 flex items-center justify-center">
-              <Bot className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
+            <div className="h-9 w-9 rounded-xl bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 flex items-center justify-center">
+              <Bot className="h-5 w-5 text-sky-700 dark:text-sky-400" />
             </div>
             <div>
-              <CardTitle>{flag ? `Jumpmaster · ${flag}` : "Jumpmaster Inbox"}</CardTitle>
-              <p className="text-xs text-zinc-500 dark:text-slate-400">
+              <CardTitle>{flag ? `Jumpmaster · ${flag}` : "Jumpmaster activity"}</CardTitle>
+              <p className="text-xs text-zinc-600 dark:text-slate-400">
                 Workflow agent backed by Flagsmith CLI — plans, explains, proposes; human passkey approves exposure increases.
               </p>
             </div>
@@ -383,130 +454,26 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
           </div>
         )}
 
-        <PasskeyStepUpModal
-          request={stepUpState?.request ?? null}
-          user={sessionUser}
-          onClose={() => setStepUpState(null)}
-          onVerified={async ({ challengeId, response, overrideReason }) => {
-            if (!stepUpState) return;
-            const res = await parachuteFetch(
-              `/api/parachute/agent/releases/${encodeURIComponent(stepUpState.proposal.flag)}/proposals/${encodeURIComponent(stepUpState.proposal.id)}/approve`,
-              {
-                method: "POST",
-                body: JSON.stringify({
-                  passkeyAssertion: { challengeId, response },
-                  ...(overrideReason ? { overrideReason } : {}),
-                }),
-              }
-            );
-            const json = await res.json();
-            if (!res.ok) throw new Error(json.error || "Could not execute approved proposal.");
-            await load();
-          }}
-        />
+        {stepUpModal}
 
         {/* Pending Proposals & Plan Cards */}
-        {(pendingProposals.length > 0 || plans.length > 0) && (
+        {((mode !== "activity" && pendingProposals.length > 0) || plans.length > 0) && (
           <div className="space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-slate-400">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-slate-400">
               Pending Proposals &amp; Release Plans ({pendingProposals.length})
             </h3>
             <div className="space-y-3">
-              {pendingProposals.map((prop) => (
-                <div
-                  key={prop.id}
-                  data-testid={`agent-proposal-${prop.kind}`}
-                  className="rounded-xl border border-zinc-200 dark:border-slate-800 bg-zinc-50/70 dark:bg-slate-900/60 p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
-                >
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Link
-                        href={`/releases/${encodeURIComponent(prop.flag)}`}
-                        className="font-mono text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
-                      >
-                        {prop.flag}
-                      </Link>
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-300">
-                        {prop.kind}
-                      </span>
-                      {prop.requiresConfirmationToken && (
-                        <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-                          Human token required
-                        </span>
-                      )}
-                      {prop.confidence && (
-                        <span
-                          data-testid={`proposal-confidence-${prop.confidence.level}`}
-                          title={prop.confidence.basis}
-                          className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full ${
-                            prop.confidence.level === "certain"
-                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
-                              : prop.confidence.level === "statistical"
-                                ? "bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300"
-                                : "bg-zinc-200 text-zinc-800 dark:bg-slate-800 dark:text-slate-300"
-                          }`}
-                        >
-                          {prop.confidence.level} (n={prop.confidence.sampleSize})
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-sm font-semibold text-zinc-900 dark:text-white">
-                      {prop.title}
-                    </div>
-                    <p className="text-xs text-zinc-700 dark:text-slate-300">{prop.reason}</p>
-                    <p className="text-xs text-zinc-500 dark:text-slate-400 font-mono break-all">
-                      Evidence: {prop.evidenceSummary}
-                    </p>
-                    {prop.draftPrUrl && (
-                      <div className="text-xs text-indigo-600 dark:text-indigo-400">
-                        Draft PR (never auto-merged):{" "}
-                        <a href={prop.draftPrUrl} target="_blank" rel="noreferrer" className="underline">
-                          {prop.draftPrUrl}
-                        </a>
-                      </div>
-                    )}
-                    {prop.aiSummary && (
-                      <div className="mt-1.5 rounded-lg border border-zinc-200 dark:border-slate-700 bg-white dark:bg-slate-950/70 p-2.5 text-xs text-zinc-700 dark:text-slate-300">
-                        <span className="font-semibold text-amber-700 dark:text-amber-400 mr-1.5">
-                          [{prop.aiLabel || "AI draft, may be wrong"}]
-                        </span>
-                        {prop.aiSummary}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    {prop.kind === "budget_request" ? (
-                      <Link
-                        href={`/releases/${encodeURIComponent(prop.flag)}?approve_budget=1`}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition-colors"
-                      >
-                        <ShieldAlert className="h-3.5 w-3.5" />
-                        Review &amp; Sign Budget
-                      </Link>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={busyId === prop.id}
-                        onClick={() => handleApproveClick(prop)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Approve
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={busyId === prop.id}
-                      onClick={() => handleReject(prop)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-slate-700 hover:bg-zinc-100 dark:hover:bg-slate-800 text-zinc-700 dark:text-slate-300 text-xs font-semibold transition-colors"
-                    >
-                      <XCircle className="h-3.5 w-3.5" />
-                      Reject
-                    </button>
-                  </div>
-                </div>
-              ))}
+              {mode !== "activity" &&
+                pendingProposals.map((prop) => (
+                  <DecisionCard
+                    key={prop.id}
+                    proposal={prop}
+                    release={releasesByFlag[prop.flag]}
+                    busy={busyId === prop.id}
+                    onApprove={() => handleApproveClick(prop)}
+                    onReject={() => handleReject(prop)}
+                  />
+                ))}
 
               {plans.slice(0, 3).map((plan) => (
                 <div
@@ -526,7 +493,7 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
                     {plan.reasons.join(" · ")}
                   </div>
                   {plan.draftPr && (
-                    <div className="text-indigo-600 dark:text-indigo-400">
+                    <div className="text-sky-700 dark:text-sky-400">
                       Wrapper Draft PR #{plan.draftPr.number}: {plan.draftPr.url}
                     </div>
                   )}
@@ -537,7 +504,7 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
         )}
 
         {resolvedProposals.length > 0 && pendingProposals.length === 0 && (
-          <div className="text-xs text-zinc-500 dark:text-slate-400">
+          <div className="text-xs text-zinc-600 dark:text-slate-400">
             Latest proposal decision: <span className="font-semibold">{resolvedProposals[0].title}</span> —{" "}
             {resolvedProposals[0].status} by {resolvedProposals[0].resolvedBy || "human"}
           </div>
@@ -545,7 +512,7 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
 
         {/* Interactive Agent Chat Box */}
         <div className="space-y-2.5 pt-2 border-t border-zinc-100 dark:border-slate-800">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-slate-400">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-slate-400">
             <MessageSquare className="h-3.5 w-3.5" />
             Ask Jumpmaster (grounded in deterministic brain &amp; CLI log)
           </div>
@@ -561,7 +528,7 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
             <button
               type="submit"
               disabled={chatBusy || !chatInput.trim()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
             >
               <Send className="h-3.5 w-3.5" />
               {chatBusy ? "Asking..." : "Ask"}
@@ -603,11 +570,11 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
 
         {/* Agent Activity Feed (what, why, evidence, exact Flagsmith CLI command) */}
         <div className="space-y-2.5 pt-2 border-t border-zinc-100 dark:border-slate-800">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-slate-400">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-slate-400">
             Activity Feed ({activity.length})
           </h3>
           {activity.length === 0 ? (
-            <p className="text-xs text-zinc-500 dark:text-slate-400">
+            <p className="text-xs text-zinc-600 dark:text-slate-400">
               No agent activity recorded yet. Run <code className="font-mono">parachute agent plan</code> or trigger{" "}
               <code className="font-mono">POST /api/parachute/agent/plan</code> to inspect a PR or diff.
             </p>
@@ -625,11 +592,11 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
                       </span>
                       <Link
                         href={`/releases/${encodeURIComponent(entry.flag)}`}
-                        className="font-mono font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                        className="font-mono font-semibold text-sky-700 dark:text-sky-400 hover:underline"
                       >
                         {entry.flag}
                       </Link>
-                      <span className="text-zinc-500 dark:text-slate-400">by {entry.actor}</span>
+                      <span className="text-zinc-600 dark:text-slate-400">by {entry.actor}</span>
                       {entry.model && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 dark:bg-purple-500/20 dark:text-purple-300">
                           {entry.model}{entry.cached ? " (cached)" : ""}
@@ -660,7 +627,7 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
                         </span>
                       )}
                     </div>
-                    <span className="text-[11px] text-zinc-400 tabular-nums flex items-center gap-1.5">
+                    <span className="text-[11px] text-zinc-600 dark:text-slate-400 tabular-nums flex items-center gap-1.5">
                       <button
                         type="button"
                         aria-label="Helpful"

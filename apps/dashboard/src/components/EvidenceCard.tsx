@@ -22,7 +22,7 @@ export function EvidenceCard({ evidence }: { evidence?: PlainEvidenceData }) {
           <AlertCircle className="h-4 w-4" />
           {evidence.detectorName ? `What went wrong · ${evidence.detectorName}` : "What went wrong"}
         </CardTitle>
-        <span className="text-xs text-zinc-500 dark:text-slate-400">
+        <span className="text-xs text-zinc-600 dark:text-slate-400">
           From Flagsmith data · no AI calls
         </span>
       </CardHeader>
@@ -56,7 +56,7 @@ export function EvidenceCard({ evidence }: { evidence?: PlainEvidenceData }) {
 
         <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-zinc-600 dark:text-slate-300 pt-1">
           <span className="inline-flex items-center gap-1.5">
-            <Users className="h-4 w-4 text-zinc-400" />
+            <Users className="h-4 w-4 text-zinc-600 dark:text-slate-400" />
             {evidence.cohortSummary}
           </span>
           <span className="tabular-nums">
