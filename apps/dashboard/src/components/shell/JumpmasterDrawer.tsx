@@ -79,7 +79,7 @@ export function JumpmasterDrawer({ open, onClose }: { open: boolean; onClose: ()
                 {t.question}
               </div>
               <div className="max-w-[95%] rounded-2xl rounded-bl-md border border-[var(--sky-border)] bg-[var(--sky-surface-muted)] px-3 py-2">
-                {t.blocked && <div className="mb-1 font-semibold text-amber-700">Needs your passkey</div>}
+                {t.blocked && <div className="mb-1 font-semibold text-amber-700">Needs a human</div>}
                 <div className="whitespace-pre-wrap">{t.reply}</div>
                 {t.aiLabel && <div className="mt-1 text-[11px] text-[var(--sky-muted)]">{t.aiLabel}</div>}
                 {t.approvalUrl && (
