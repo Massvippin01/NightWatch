@@ -1,8 +1,47 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { Check, Copy, RotateCcw, X } from "lucide-react";
 import type { UnifiedStatusPresentation } from "@/lib/statusModel";
+
+/* Shared motion presets: quick, ease-out, springs without wobble */
+export const SKY_EASE = [0.22, 1, 0.36, 1] as const;
+export const SKY_SPRING = { type: "spring", stiffness: 420, damping: 36, mass: 0.8 } as const;
+
+/* Page header: display title + one-line description, primary action on the right */
+export function PageHeader({
+  title,
+  description,
+  actions,
+  eyebrow,
+}: {
+  title: React.ReactNode;
+  description?: React.ReactNode;
+  actions?: React.ReactNode;
+  eyebrow?: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+      <div className="min-w-0 space-y-2">
+        {eyebrow && <div className="text-xs font-medium text-[var(--sky-muted)]">{eyebrow}</div>}
+        <h1 className="sky-title text-[28px] text-[var(--sky-ink)] sm:text-[34px]">{title}</h1>
+        {description && <p className="max-w-2xl text-sm leading-relaxed text-[var(--sky-muted)]">{description}</p>}
+      </div>
+      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+    </div>
+  );
+}
+
+/* Live status dot: breathes while something is actively running */
+export function SkyLiveDot({ className = "bg-emerald-500 text-emerald-500", live = true }: { className?: string; live?: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`relative inline-block h-1.5 w-1.5 shrink-0 rounded-full ${live ? "sky-breathe" : ""} ${className}`}
+    />
+  );
+}
 
 /* Dialog a11y: focus in, Tab trap, Escape closes, focus restored */
 export function useDialogA11y<T extends HTMLElement>(open: boolean, onClose: () => void) {
@@ -61,25 +100,25 @@ export function SkyButton({
 }) {
   const sizes = {
     sm: "px-2.5 py-1.5 text-xs rounded-lg",
-    md: "px-4 py-2 text-xs sm:text-sm rounded-xl",
-    lg: "px-5 py-2.5 text-sm rounded-xl",
+    md: "px-3.5 py-2 text-xs sm:text-sm rounded-lg",
+    lg: "px-5 py-2.5 text-sm rounded-lg",
   };
   const variants: Record<SkyButtonVariant, string> = {
     primary:
-      "bg-sky-700 hover:bg-sky-800 text-white shadow-sm dark:bg-sky-500 dark:hover:bg-sky-400 dark:text-slate-950",
+      "bg-sky-600 hover:bg-sky-700 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_2px_rgba(37,73,184,0.25),0_4px_12px_-4px_rgba(59,108,246,0.45)]",
     secondary:
-      "border border-[var(--sky-border)] bg-[var(--sky-surface)] hover:bg-[var(--sky-surface-muted)] text-[var(--sky-ink)]",
+      "border border-[var(--sky-border)] bg-[var(--sky-surface)] shadow-[0_1px_2px_rgba(16,24,64,0.05)] hover:border-[var(--sky-border-strong)] hover:bg-[var(--sky-surface-muted)] text-[var(--sky-ink)]",
     ghost:
       "hover:bg-[var(--sky-surface-muted)] text-[var(--sky-muted)] hover:text-[var(--sky-ink)]",
     danger:
       "bg-red-600 hover:bg-red-500 text-white",
     canopy:
-      "bg-orange-500 hover:bg-orange-400 text-slate-950 shadow-sm",
+      "bg-orange-500 hover:bg-orange-400 text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]",
   };
   return (
     <button
       {...rest}
-      className={`inline-flex items-center justify-center gap-1.5 font-semibold transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-50 disabled:cursor-not-allowed ${sizes[size]} ${variants[variant]} ${className}`}
+      className={`sky-press inline-flex items-center justify-center gap-1.5 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--sky-bg)] disabled:opacity-50 disabled:cursor-not-allowed ${sizes[size]} ${variants[variant]} ${className}`}
     >
       {children}
     </button>
@@ -95,12 +134,12 @@ export function SkyStatusPill({
   tone?: "green" | "sky" | "amber" | "orange" | "red" | "neutral";
 }) {
   const styles: Record<string, string> = {
-    green: "bg-emerald-500/12 text-emerald-800 border-emerald-500/30 dark:text-emerald-300",
-    sky: "bg-sky-500/12 text-sky-800 border-sky-500/30 dark:text-sky-300",
-    amber: "bg-amber-500/15 text-amber-900 border-amber-500/35 dark:text-amber-300",
-    orange: "bg-orange-500/15 text-orange-900 border-orange-500/40 dark:text-orange-300",
-    red: "bg-red-500/15 text-red-800 border-red-500/35 dark:text-red-300",
-    neutral: "bg-slate-200/70 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700",
+    green: "bg-emerald-500/10 text-emerald-800 border-emerald-500/25 ",
+    sky: "bg-sky-500/10 text-sky-800 border-sky-500/25 ",
+    amber: "bg-amber-500/12 text-amber-900 border-amber-500/30 ",
+    orange: "bg-orange-500/12 text-orange-900 border-orange-500/35 ",
+    red: "bg-red-500/12 text-red-800 border-red-500/30 ",
+    neutral: "bg-slate-100 text-slate-700 border-slate-200 ",
   };
   const dotColors: Record<string, string> = {
     green: "bg-emerald-500",
@@ -112,7 +151,7 @@ export function SkyStatusPill({
   };
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-xs font-semibold ${styles[tone]}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium ${styles[tone]}`}
     >
       <span className={`h-1.5 w-1.5 rounded-full ${dotColors[tone]}`} />
       {label}
@@ -120,23 +159,29 @@ export function SkyStatusPill({
   );
 }
 
-/* 3. Card */
+/* 3. Card — page panels: 16px radius, hairline + top highlight */
 export function SkyCard({
   children,
   className = "",
   ...rest
 }: React.HTMLAttributes<HTMLElement>) {
   return (
-    <section
-      {...rest}
-      className={`rounded-2xl border border-[var(--sky-border)] bg-[var(--sky-surface)] shadow-sm transition-colors duration-200 ${className}`}
-    >
+    <section {...rest} className={`sky-surface rounded-2xl transition-colors duration-200 ${className}`}>
       {children}
     </section>
   );
 }
 
 /* 4. Stat */
+const STAT_TONES = {
+  default: "text-[var(--sky-ink)]",
+  green: "text-emerald-700 ",
+  orange: "text-orange-700 ",
+  amber: "text-amber-700 ",
+  red: "text-red-700 ",
+};
+export type SkyStatTone = keyof typeof STAT_TONES;
+
 export function SkyStat({
   label,
   value,
@@ -146,27 +191,43 @@ export function SkyStat({
   label: string;
   value: React.ReactNode;
   hint?: string;
-  tone?: "default" | "green" | "orange" | "amber" | "red";
+  tone?: SkyStatTone;
 }) {
-  const colorMap = {
-    default: "text-[var(--sky-ink)]",
-    green: "text-emerald-600 dark:text-emerald-400",
-    orange: "text-orange-600 dark:text-orange-400",
-    amber: "text-amber-600 dark:text-amber-400",
-    red: "text-red-600 dark:text-red-400",
-  };
   return (
-    <div className="rounded-2xl border border-[var(--sky-border)] bg-[var(--sky-surface)] p-4 sm:p-5 space-y-1">
+    <div className="space-y-1 p-4 sm:p-5">
       <div className="text-xs font-medium text-[var(--sky-muted)]">{label}</div>
-      <div className={`text-2xl sm:text-3xl font-bold tracking-tight tabular-nums ${colorMap[tone]}`}>
-        {value}
-      </div>
+      <div className={`sky-title text-2xl tabular-nums sm:text-3xl ${STAT_TONES[tone]}`}>{value}</div>
       {hint && <div className="text-[11px] text-[var(--sky-muted)]">{hint}</div>}
     </div>
   );
 }
 
-/* 5. Tabs */
+/* 4b. Stat group: one panel, stats split by hairline dividers (not a row of identical boxes) */
+export function SkyStatGroup({
+  items,
+  className = "",
+  columns = "grid-cols-2 lg:grid-cols-4",
+  ...rest
+}: {
+  items: Array<{ label: string; value: React.ReactNode; hint?: string; tone?: SkyStatTone }>;
+  className?: string;
+  columns?: string;
+} & React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div
+      {...rest}
+      className={`grid gap-px overflow-hidden rounded-2xl border border-[var(--sky-border)] bg-[var(--sky-border)] shadow-card ${columns} ${className}`}
+    >
+      {items.map((it) => (
+        <div key={it.label} className="bg-[var(--sky-surface)]">
+          <SkyStat {...it} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* 5. Tabs — sliding indicator shared via layoutId */
 export function SkyTabs({
   tabs,
   activeId,
@@ -180,11 +241,12 @@ export function SkyTabs({
   label?: string;
   testIdPrefix?: string;
 }) {
+  const indicatorId = `sky-tabs-${label ?? testIdPrefix ?? "tabs"}`;
   return (
     <div
       role="tablist"
       aria-label={label}
-      className="flex flex-wrap items-center gap-1.5 border-b border-[var(--sky-border)] pb-3"
+      className="sky-scroll -mx-1 flex items-center gap-0.5 overflow-x-auto border-b border-[var(--sky-border)] px-1"
       onKeyDown={(e) => {
         if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
         const i = tabs.findIndex((t) => t.id === activeId);
@@ -205,14 +267,20 @@ export function SkyTabs({
             data-testid={testIdPrefix ? `${testIdPrefix}${t.id}` : undefined}
             tabIndex={active ? 0 : -1}
             onClick={() => onSelect(t.id)}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-              active
-                ? "bg-sky-700 text-white dark:bg-sky-400 dark:text-slate-950"
-                : "text-[var(--sky-muted)] hover:bg-[var(--sky-surface-muted)] hover:text-[var(--sky-ink)]"
+            className={`relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-lg px-3 pb-3 pt-2 text-sm font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500 ${
+              active ? "text-[var(--sky-ink)]" : "text-[var(--sky-muted)] hover:text-[var(--sky-ink)]"
             }`}
           >
             <span>{t.label}</span>
             {t.badge}
+            {active && (
+              <motion.span
+                layoutId={indicatorId}
+                aria-hidden="true"
+                transition={SKY_SPRING}
+                className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-sky-600"
+              />
+            )}
           </button>
         );
       })}
@@ -231,7 +299,7 @@ export function SkyTable({
   return (
     <div className="overflow-x-auto rounded-xl border border-[var(--sky-border)]">
       <table className="w-full text-left text-xs border-collapse">
-        <thead className="bg-[var(--sky-surface-muted)] text-[var(--sky-muted)] uppercase text-[10px] tracking-wider">
+        <thead className="bg-[var(--sky-surface-muted)] text-[11px] text-[var(--sky-muted)]">
           <tr>
             {headers.map((h, i) => (
               <th key={i} className="px-3.5 py-2.5 font-semibold">
@@ -242,7 +310,7 @@ export function SkyTable({
         </thead>
         <tbody className="divide-y divide-[var(--sky-border)] bg-[var(--sky-surface)]">
           {rows.map((cells, ri) => (
-            <tr key={ri} className="hover:bg-[var(--sky-surface-muted)]/60 transition-colors duration-150">
+            <tr key={ri} className="hover:bg-[var(--sky-surface-muted)] transition-colors duration-150">
               {cells.map((cell, ci) => (
                 <td key={ci} className="px-3.5 py-2.5 align-middle">
                   {cell}
@@ -256,7 +324,7 @@ export function SkyTable({
   );
 }
 
-/* 7. EmptyState */
+/* 7. EmptyState — always gives the next step */
 export function SkyEmptyState({
   icon,
   title,
@@ -269,14 +337,14 @@ export function SkyEmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="rounded-2xl border border-dashed border-[var(--sky-border)] bg-[var(--sky-surface)] p-8 text-center space-y-2.5">
+    <div className="space-y-3 rounded-2xl border border-dashed border-[var(--sky-border-strong)] bg-white px-6 py-10 text-center">
       {icon && (
-        <div className="mx-auto h-10 w-10 rounded-xl bg-sky-500/10 text-sky-700 dark:text-sky-400 flex items-center justify-center">
+        <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl border border-sky-500/20 bg-sky-500/10 text-sky-700">
           {icon}
         </div>
       )}
       <h3 className="text-sm font-semibold text-[var(--sky-ink)]">{title}</h3>
-      <p className="text-xs text-[var(--sky-muted)] max-w-md mx-auto leading-relaxed">{description}</p>
+      <p className="mx-auto max-w-md text-xs leading-relaxed text-[var(--sky-muted)]">{description}</p>
       {action && <div className="pt-1">{action}</div>}
     </div>
   );
@@ -311,10 +379,16 @@ export function SkyToastProvider({ children }: { children: React.ReactNode }) {
         aria-live="polite"
         className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"
       >
+        <AnimatePresence initial={false}>
         {toasts.map((t) => (
-          <div
+          <motion.div
             key={t.id}
-            className="pointer-events-auto rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface)] px-4 py-3 shadow-lg flex items-center justify-between gap-3 text-xs"
+            layout
+            initial={{ opacity: 0, y: 12, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, x: 24, transition: { duration: 0.15 } }}
+            transition={SKY_SPRING}
+            className="pointer-events-auto flex items-center justify-between gap-3 rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface)] px-4 py-3 text-xs shadow-float"
           >
             <span className="text-[var(--sky-ink)] font-medium">{t.message}</span>
             <div className="flex items-center gap-2 shrink-0">
@@ -325,7 +399,7 @@ export function SkyToastProvider({ children }: { children: React.ReactNode }) {
                     t.onUndo?.();
                     setToasts((prev) => prev.filter((x) => x.id !== t.id));
                   }}
-                  className="inline-flex items-center gap-1 font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+                  className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:underline"
                 >
                   <RotateCcw className="h-3 w-3" />
                   {t.undoLabel || "Undo"}
@@ -340,14 +414,15 @@ export function SkyToastProvider({ children }: { children: React.ReactNode }) {
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
-          </div>
+          </motion.div>
         ))}
+        </AnimatePresence>
       </div>
     </ToastCtx.Provider>
   );
 }
 
-/* 9. Modal */
+/* 9. Modal — spring scale-in over a blurred backdrop */
 export function SkyModal({
   open,
   title,
@@ -360,39 +435,51 @@ export function SkyModal({
   children: React.ReactNode;
 }) {
   const ref = useDialogA11y<HTMLDivElement>(open, onClose);
-  if (!open) return null;
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
-      onClick={onClose}
-    >
-      <div
-        ref={ref}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        tabIndex={-1}
-        className="w-full max-w-lg rounded-2xl border border-[var(--sky-border)] bg-[var(--sky-surface)] shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-5 py-3.5 border-b border-[var(--sky-border)] flex items-center justify-between">
-          <h3 className="text-sm font-bold text-[var(--sky-ink)]">{title}</h3>
-          <button
-            type="button"
-            aria-label="Close modal"
-            onClick={onClose}
-            className="p-1 rounded-lg text-[var(--sky-muted)] hover:bg-[var(--sky-surface-muted)]"
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="sky-modal"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, transition: { duration: 0.12 } }}
+          transition={{ duration: 0.18 }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/30 p-4 backdrop-blur-sm"
+          onClick={onClose}
+        >
+          <motion.div
+            ref={ref}
+            role="dialog"
+            aria-modal="true"
+            aria-label={title}
+            tabIndex={-1}
+            initial={{ opacity: 0, scale: 0.96, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.12 } }}
+            transition={SKY_SPRING}
+            className="w-full max-w-lg overflow-hidden rounded-2xl border border-[var(--sky-border)] bg-[var(--sky-surface)] shadow-float"
+            onClick={(e) => e.stopPropagation()}
           >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="p-5">{children}</div>
-      </div>
-    </div>
+            <div className="flex items-center justify-between border-b border-[var(--sky-border)] px-5 py-3.5">
+              <h3 className="text-sm font-semibold text-[var(--sky-ink)]">{title}</h3>
+              <button
+                type="button"
+                aria-label="Close modal"
+                onClick={onClose}
+                className="rounded-lg p-1 text-[var(--sky-muted)] hover:bg-[var(--sky-surface-muted)] hover:text-[var(--sky-ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5">{children}</div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 
-/* 10. Drawer */
+/* 10. Drawer — springs in from the right */
 export function SkyDrawer({
   open,
   title,
@@ -405,32 +492,47 @@ export function SkyDrawer({
   children: React.ReactNode;
 }) {
   const ref = useDialogA11y<HTMLElement>(open, onClose);
-  if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-[2px]" onClick={onClose}>
-      <aside
-        ref={ref}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="w-full max-w-md h-full border-l border-[var(--sky-border)] bg-[var(--sky-surface)] shadow-2xl flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-5 py-4 border-b border-[var(--sky-border)] flex items-center justify-between">
-          <h3 className="text-sm font-bold text-[var(--sky-ink)]">{title}</h3>
-          <button
-            type="button"
-            aria-label="Close drawer"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-[var(--sky-muted)] hover:bg-[var(--sky-surface-muted)]"
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="sky-drawer"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, transition: { duration: 0.15 } }}
+          transition={{ duration: 0.18 }}
+          className="fixed inset-0 z-50 flex justify-end bg-slate-950/25 backdrop-blur-[2px]"
+          onClick={onClose}
+        >
+          <motion.aside
+            ref={ref}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-label={title}
+            initial={{ x: 48, opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: 32, opacity: 0, transition: { duration: 0.15 } }}
+            transition={SKY_SPRING}
+            className="flex h-full w-full max-w-md flex-col border-l border-[var(--sky-border)] bg-[var(--sky-surface)] shadow-float"
+            onClick={(e) => e.stopPropagation()}
           >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5">{children}</div>
-      </aside>
-    </div>
+            <div className="flex items-center justify-between border-b border-[var(--sky-border)] px-5 py-4">
+              <h3 className="text-sm font-semibold text-[var(--sky-ink)]">{title}</h3>
+              <button
+                type="button"
+                aria-label="Close drawer"
+                onClick={onClose}
+                className="rounded-lg p-1.5 text-[var(--sky-muted)] hover:bg-[var(--sky-surface-muted)] hover:text-[var(--sky-ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="sky-scroll flex-1 overflow-y-auto p-5">{children}</div>
+          </motion.aside>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 
@@ -514,11 +616,11 @@ export function SkyDiffView({
         {path}
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-[var(--sky-border)]">
-        <div className="p-2.5 bg-red-500/8 text-red-900 dark:text-red-300 break-all">
+        <div className="p-2.5 bg-red-500/8 text-red-900 break-all">
           <span className="font-bold mr-1.5">- current:</span>
           {JSON.stringify(currentValue)}
         </div>
-        <div className="p-2.5 bg-emerald-500/8 text-emerald-900 dark:text-emerald-300 break-all">
+        <div className="p-2.5 bg-emerald-500/8 text-emerald-900 break-all">
           <span className="font-bold mr-1.5">+ next:</span>
           {JSON.stringify(nextValue)}
         </div>
@@ -527,17 +629,12 @@ export function SkyDiffView({
   );
 }
 
-/* 14. Skeleton */
+/* 14. Skeleton (shimmer) */
 export function SkySkeleton({ className = "h-4 w-full" }: { className?: string }) {
-  return (
-    <div
-      aria-hidden="true"
-      className={`animate-pulse rounded-lg bg-[var(--sky-surface-muted)] ${className}`}
-    />
-  );
+  return <div aria-hidden="true" className={`sky-shimmer rounded-lg ${className}`} />;
 }
 
-/* 15. StageBar (Rehearse -> Release -> Rescue) */
+/* 15. StageBar (Rehearse -> Release -> Rescue) as a connected stepper */
 export function SkyStageBar({
   mode,
   hasPassingProof,
@@ -552,52 +649,70 @@ export function SkyStageBar({
   const stages = [
     {
       id: "rehearse",
-      label: "1. Rehearse",
+      n: 1,
+      label: "Rehearse",
       detail: hasPassingProof ? "Proof passed" : mode === "shadow" ? "Shadow active" : "Proof not passed yet",
       active: mode === "shadow" || Boolean(hasPassingProof),
       done: Boolean(hasPassingProof),
-      tone: "sky",
     },
     {
       id: "release",
-      label: "2. Release",
+      n: 2,
+      label: "Release",
       detail: mode === "released" ? "100% shipped" : mode === "live" ? `${exposurePct ?? 100}% exposed` : "Awaiting budget",
       active: mode === "live" || mode === "released",
       done: mode === "released",
-      tone: "green",
     },
     {
       id: "rescue",
-      label: "3. Rescue",
+      n: 3,
+      label: "Rescue",
       detail: contained ? "Canopy deployed" : "Auto-rescue armed",
       active: Boolean(contained) || mode === "live",
       done: Boolean(contained),
-      tone: contained ? "orange" : "neutral",
     },
   ];
+  const reached = stages.reduce((last, s, i) => (s.active ? i : last), -1);
+  const progress = reached <= 0 ? 0 : reached / (stages.length - 1);
   return (
-    <div
-      data-testid="release-stage-bar"
-      className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-2xl border border-[var(--sky-border)] bg-[var(--sky-surface)] p-3"
-    >
-      {stages.map((s) => (
-        <div
-          key={s.id}
-          className={`rounded-xl px-3.5 py-2.5 border transition-colors duration-150 ${
-            s.id === "rescue" && contained
-              ? "border-orange-500/40 bg-orange-500/10"
+    <div data-testid="release-stage-bar" className="relative">
+      {/* connector track + animated progress line, centred on the step nodes (desktop) */}
+      <div aria-hidden="true" className="absolute left-[16.66%] right-[16.66%] top-4 hidden h-px bg-[var(--sky-border-strong)] sm:block">
+        <motion.div
+          className={`h-full origin-left ${contained ? "bg-gradient-to-r from-sky-500 via-sky-500 to-orange-500" : "bg-sky-500"}`}
+          initial={{ scaleX: 0 }}
+          animate={{ scaleX: progress }}
+          transition={{ duration: 0.6, ease: SKY_EASE, delay: 0.1 }}
+        />
+      </div>
+      <ol className="relative grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-2">
+        {stages.map((s) => {
+          const rescue = s.id === "rescue" && contained;
+          const node = rescue
+            ? "border-orange-500 bg-orange-500 text-slate-950"
+            : s.done
+              ? "border-sky-600 bg-sky-600 text-white "
               : s.active
-                ? "border-sky-500/35 bg-sky-500/8"
-                : "border-transparent bg-[var(--sky-surface-muted)]/60"
-          }`}
-        >
-          <div className="flex items-center justify-between text-xs font-bold text-[var(--sky-ink)]">
-            <span>{s.label}</span>
-            {s.done && <span className="text-emerald-500">✓</span>}
-          </div>
-          <div className="text-[11px] text-[var(--sky-muted)] mt-0.5">{s.detail}</div>
-        </div>
-      ))}
+                ? "border-sky-600 bg-[var(--sky-surface)] text-sky-700 "
+                : "border-[var(--sky-border-strong)] bg-[var(--sky-surface)] text-[var(--sky-muted)]";
+          return (
+            <li key={s.id} className="flex items-center gap-3 sm:flex-col sm:gap-2 sm:text-center">
+              <span
+                className={`relative grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 text-xs font-bold transition-colors duration-300 ${node}`}
+              >
+                {s.active && !s.done && <span aria-hidden="true" className="sky-breathe absolute inset-0 rounded-full text-sky-500/60" />}
+                {s.done ? <Check className="h-4 w-4" strokeWidth={3} /> : <span className="relative">{s.n}</span>}
+              </span>
+              <span className="min-w-0">
+                <span className={`block text-sm font-semibold ${rescue ? "text-orange-700" : "text-[var(--sky-ink)]"}`}>
+                  {s.label}
+                </span>
+                <span className="block text-xs text-[var(--sky-muted)]">{s.detail}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }
@@ -626,7 +741,7 @@ export function SkyBudgetBar({
           style={{ width: `${Math.min(100, Math.max(0, maxPct))}%` }}
         />
         <div
-          className="relative h-full bg-emerald-500 rounded-full transition-all duration-200"
+          className="relative h-full rounded-full bg-gradient-to-r from-sky-500 to-sky-600 transition-all duration-500"
           style={{ width: `${Math.min(100, Math.max(0, exposurePct))}%` }}
         />
       </div>
@@ -636,12 +751,16 @@ export function SkyBudgetBar({
 
 /* 17. Unified release status pill (single status model everywhere) */
 export function UnifiedStatusPill({ presentation }: { presentation: UnifiedStatusPresentation }) {
+  const live = presentation.status === "Protecting" || presentation.status === "Shadow testing";
+  const needsYou = presentation.status === "Needs you";
   return (
     <span
       data-testid="unified-status"
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${presentation.badgeClass}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium ${presentation.badgeClass} ${
+        needsYou ? "sky-attention" : ""
+      }`}
     >
-      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+      <span aria-hidden="true" className={`relative h-1.5 w-1.5 rounded-full bg-current ${live ? "sky-breathe" : ""}`} />
       {presentation.status}
     </span>
   );

@@ -274,26 +274,26 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
         <div
           key={c.id}
           className={`rounded-xl border px-4 py-3 text-sm ${c.status === "pass"
-            ? "border-emerald-200 bg-emerald-50/80 dark:border-emerald-500/30 dark:bg-emerald-500/10"
+            ? "border-emerald-200 bg-emerald-50/80 "
             : c.status === "warn"
-              ? "border-amber-200 bg-amber-50/80 dark:border-amber-500/30 dark:bg-amber-500/10"
-              : "border-red-200 bg-red-50/80 dark:border-red-500/30 dark:bg-red-500/10"
+              ? "border-amber-200 bg-amber-50/80 "
+              : "border-red-200 bg-red-50/80 "
             }`}
         >
           <div className="flex items-start gap-2.5">
             {c.status === "pass" ? (
-              <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
             ) : c.status === "warn" ? (
-              <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
             ) : (
-              <XCircle className="h-4 w-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+              <XCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
             )}
             <div className="space-y-1">
-              <div className="font-medium text-zinc-950 dark:text-white">
-                {c.label} — <span className="font-normal text-zinc-600 dark:text-slate-300">{c.detail}</span>
+              <div className="font-medium text-zinc-950">
+                {c.label} — <span className="font-normal text-zinc-600">{c.detail}</span>
               </div>
               {c.fix && c.status !== "pass" && (
-                <div className="text-xs text-zinc-700 dark:text-slate-300">
+                <div className="text-xs text-zinc-700">
                   Fix: {c.fix}
                 </div>
               )}
@@ -311,12 +311,12 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
         <Card>
           <CardContent className="p-6 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <div className="h-10 w-10 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center">
-                <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+              <div className="h-10 w-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center">
+                <ShieldCheck className="h-5 w-5 text-emerald-600" />
               </div>
               <div>
-                <h1 className="text-lg font-bold text-zinc-950 dark:text-white">Flagsmith &amp; GitHub Connected</h1>
-                <p className="text-xs text-zinc-600 dark:text-slate-400">
+                <h1 className="text-lg font-bold text-zinc-950">Flagsmith &amp; GitHub Connected</h1>
+                <p className="text-xs text-zinc-600">
                   Credentials stored safely in Parachute volume. Manage keys, roles, and environments in Project Settings.
                 </p>
               </div>
@@ -324,13 +324,13 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
             <div className="flex items-center gap-2.5">
               <Link
                 href="/settings"
-                className="px-4 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 text-xs sm:text-sm font-semibold text-zinc-800 dark:text-slate-200 hover:bg-zinc-50 dark:hover:bg-slate-800"
+                className="px-4 py-2 rounded-xl border border-zinc-300 text-xs sm:text-sm font-semibold text-zinc-800 hover:bg-zinc-50"
               >
                 Project Settings
               </Link>
               <Link
                 href="/"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs sm:text-sm font-semibold transition-colors"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm font-semibold transition-colors"
               >
                 Overview
                 <ArrowRight className="h-4 w-4" />
@@ -347,20 +347,20 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
       <ConnectFlagCard />
       {/* Progress Bar */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between text-xs sm:text-sm font-medium text-zinc-600 dark:text-slate-400">
+        <div className="flex items-center justify-between text-xs sm:text-sm font-medium text-zinc-600">
           <span>Setup wizard · Step {step} of 5</span>
           <span>{STEP_NAMES[step - 1]}</span>
         </div>
-        <div className="h-2 w-full rounded-full bg-zinc-200 dark:bg-slate-800 overflow-hidden">
+        <div className="h-2 w-full rounded-full bg-zinc-200 overflow-hidden">
           <div
-            className="h-full bg-emerald-600 dark:bg-emerald-500 transition-all duration-300"
+            className="h-full bg-emerald-600 transition-all duration-300"
             style={{ width: `${(step / 5) * 100}%` }}
           />
         </div>
       </div>
 
       {statusError && (
-        <div className="rounded-xl border border-red-200 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10 px-4 py-3 text-sm text-red-800 dark:text-red-200 flex items-start gap-2.5">
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 flex items-start gap-2.5">
           <XCircle className="h-4 w-4 shrink-0 mt-0.5" />
           <span>{statusError}</span>
         </div>
@@ -371,34 +371,34 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
         <Card>
           <CardContent className="p-6 sm:p-8 space-y-6">
             <div className="space-y-1.5">
-              <h1 className="text-2xl font-bold text-zinc-950 dark:text-white">
+              <h1 className="text-2xl font-bold text-zinc-950">
                 1. Connect Flagsmith
               </h1>
-              <p className="text-sm sm:text-base text-zinc-600 dark:text-slate-400">
+              <p className="text-sm sm:text-base text-zinc-600">
                 Enter the one-time setup code from your Parachute Core logs, then connect Flagsmith.
               </p>
             </div>
 
             <div className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-zinc-800 dark:text-slate-200 mb-1.5">
+                <label className="block text-sm font-medium text-zinc-800 mb-1.5">
                   One-time setup code
                 </label>
                 <div className="relative">
-                  <KeyRound className="h-4 w-4 text-zinc-600 dark:text-slate-400 absolute left-3.5 top-3" />
+                  <KeyRound className="h-4 w-4 text-zinc-600 absolute left-3.5 top-3" />
                   <input
                     type="text"
                     value={setupCode}
                     onChange={(e) => setSetupCode(e.target.value)}
                     placeholder="NW-XXXX-XXXX (from docker compose logs nightwatch-core)"
-                    className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-10 pr-4 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    className="w-full rounded-xl border border-zinc-300 bg-white pl-10 pr-4 py-2.5 text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-medium text-zinc-800 dark:text-slate-200 mb-1.5">
+                  <label className="block text-sm font-medium text-zinc-800 mb-1.5">
                     Flagsmith API URL
                   </label>
                   <input
@@ -408,11 +408,11 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                       setFlagsmithUrl(e.target.value);
                       setFlagsmithOk(false);
                     }}
-                    className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-zinc-800 dark:text-slate-200 mb-1.5">
+                  <label className="block text-sm font-medium text-zinc-800 mb-1.5">
                     Feature flag name
                   </label>
                   <input
@@ -422,13 +422,13 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                       setFlagName(e.target.value);
                       setFlagsmithOk(false);
                     }}
-                    className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-zinc-800 dark:text-slate-200 mb-1.5">
+                <label className="block text-sm font-medium text-zinc-800 mb-1.5">
                   Flagsmith Master API key
                 </label>
                 <input
@@ -439,7 +439,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                     setFlagsmithOk(false);
                   }}
                   placeholder="Paste your Flagsmith Organisation Master API Key"
-                  className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-sky-500"
                 />
               </div>
 
@@ -448,7 +448,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                   type="button"
                   disabled={testingFlagsmith}
                   onClick={() => handleTestFlagsmith(false)}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-100 text-white dark:text-zinc-950 text-sm font-semibold transition-colors disabled:opacity-50"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-semibold transition-colors disabled:opacity-50"
                 >
                   {testingFlagsmith && <Loader2 className="h-4 w-4 animate-spin" />}
                   Test connection
@@ -458,7 +458,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                   type="button"
                   disabled={testingFlagsmith}
                   onClick={() => handleTestFlagsmith(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-slate-700 text-sm font-medium text-zinc-700 dark:text-slate-200 hover:bg-zinc-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-zinc-300 text-sm font-medium text-zinc-700 hover:bg-zinc-50 transition-colors disabled:opacity-50"
                 >
                   Fresh local Flagsmith? Create project & key automatically
                 </button>
@@ -467,12 +467,12 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
               {flagsmithChecks.length > 0 && renderCheckList(flagsmithChecks)}
             </div>
 
-            <div className="flex justify-end pt-2 border-t border-zinc-100 dark:border-slate-800">
+            <div className="flex justify-end pt-2 border-t border-zinc-100">
               <button
                 type="button"
                 disabled={!flagsmithOk}
                 onClick={() => setStep(2)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-sm font-semibold transition-colors disabled:opacity-40"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold transition-colors disabled:opacity-40"
               >
                 Next
                 <ArrowRight className="h-4 w-4" />
@@ -487,17 +487,17 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
         <Card>
           <CardContent className="p-6 sm:p-8 space-y-6">
             <div className="space-y-1.5">
-              <h1 className="text-2xl font-bold text-zinc-950 dark:text-white">
+              <h1 className="text-2xl font-bold text-zinc-950">
                 2. Connect GitHub
               </h1>
-              <p className="text-sm sm:text-base text-zinc-600 dark:text-slate-400">
+              <p className="text-sm sm:text-base text-zinc-600">
                 Parachute uses a separate GitHub bot account so you — the human collaborator — remain the only one who can approve your own releases.
               </p>
             </div>
 
             <div className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-zinc-800 dark:text-slate-200 mb-1.5">
+                <label className="block text-sm font-medium text-zinc-800 mb-1.5">
                   Repository (<code>owner/repo</code>)
                 </label>
                 <input
@@ -508,12 +508,12 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                     setGithubOk(false);
                   }}
                   placeholder="your-org/your-app"
-                  className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-sky-500"
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-zinc-800 dark:text-slate-200 mb-1.5">
+                <label className="block text-sm font-medium text-zinc-800 mb-1.5">
                   Bot GitHub token
                 </label>
                 <input
@@ -524,7 +524,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                     setGithubOk(false);
                   }}
                   placeholder="github_pat_..."
-                  className="w-full rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-zinc-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-sky-500"
                 />
               </div>
 
@@ -532,7 +532,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 type="button"
                 disabled={testingGithub}
                 onClick={handleTestGithub}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-100 text-white dark:text-zinc-950 text-sm font-semibold transition-colors disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-semibold transition-colors disabled:opacity-50"
               >
                 {testingGithub && <Loader2 className="h-4 w-4 animate-spin" />}
                 Test GitHub checks
@@ -541,11 +541,11 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
               {githubChecks.length > 0 && renderCheckList(githubChecks)}
             </div>
 
-            <div className="flex justify-between pt-2 border-t border-zinc-100 dark:border-slate-800">
+            <div className="flex justify-between pt-2 border-t border-zinc-100">
               <button
                 type="button"
                 onClick={() => setStep(1)}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-300 dark:border-slate-700 text-sm font-medium text-zinc-700 dark:text-slate-200"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-300 text-sm font-medium text-zinc-700"
               >
                 <ArrowLeft className="h-4 w-4" />
                 Back
@@ -554,7 +554,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 type="button"
                 disabled={!githubOk}
                 onClick={() => setStep(3)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-sm font-semibold transition-colors disabled:opacity-40"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold transition-colors disabled:opacity-40"
               >
                 Next
                 <ArrowRight className="h-4 w-4" />
@@ -569,23 +569,23 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
         <Card>
           <CardContent className="p-6 sm:p-8 space-y-6">
             <div className="space-y-1.5">
-              <h1 className="text-2xl font-bold text-zinc-950 dark:text-white">
+              <h1 className="text-2xl font-bold text-zinc-950">
                 3. Add to your app
               </h1>
-              <p className="text-sm sm:text-base text-zinc-600 dark:text-slate-400">
+              <p className="text-sm sm:text-base text-zinc-600">
                 Add these 3 lines where users enter your feature (configured with key <code>{sdkKeyPreview}</code>).
               </p>
             </div>
 
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
-                <div className="inline-flex rounded-xl border border-zinc-200 dark:border-slate-800 bg-zinc-100 dark:bg-slate-900 p-1 text-xs font-medium">
+                <div className="inline-flex rounded-xl border border-zinc-200 bg-zinc-100 p-1 text-xs font-medium">
                   <button
                     type="button"
                     onClick={() => setSdkTab("node")}
                     className={`px-3 py-1 rounded-lg transition-colors ${sdkTab === "node"
-                      ? "bg-white dark:bg-slate-800 text-zinc-950 dark:text-white shadow-sm"
-                      : "text-zinc-600 dark:text-slate-400"
+                      ? "bg-white text-zinc-950 shadow-sm"
+                      : "text-zinc-600 "
                       }`}
                   >
                     Node.js
@@ -594,8 +594,8 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                     type="button"
                     onClick={() => setSdkTab("python")}
                     className={`px-3 py-1 rounded-lg transition-colors ${sdkTab === "python"
-                      ? "bg-white dark:bg-slate-800 text-zinc-950 dark:text-white shadow-sm"
-                      : "text-zinc-600 dark:text-slate-400"
+                      ? "bg-white text-zinc-950 shadow-sm"
+                      : "text-zinc-600 "
                       }`}
                   >
                     Python
@@ -611,14 +611,14 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                       setTimeout(() => setCopiedSdk(false), 1800);
                     } catch { }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-slate-700 text-xs font-medium text-zinc-700 dark:text-slate-200 hover:bg-zinc-50 dark:hover:bg-slate-800"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
                 >
                   {copiedSdk ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
                   {copiedSdk ? "Copied" : "Copy"}
                 </button>
               </div>
 
-              <pre className="rounded-xl border border-zinc-200 dark:border-slate-800 bg-zinc-50 dark:bg-slate-950 p-4 text-xs sm:text-sm text-zinc-900 dark:text-slate-100 overflow-x-auto leading-relaxed">
+              <pre className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-xs sm:text-sm text-zinc-900 overflow-x-auto leading-relaxed">
                 <code>{sdkTab === "node" ? nodeSnippet : pythonSnippet}</code>
               </pre>
             </div>
@@ -626,21 +626,21 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
             {/* Live event check panel */}
             <div
               className={`rounded-2xl border p-5 flex flex-wrap items-center justify-between gap-4 transition-colors ${eventsReceived
-                ? "border-emerald-300 bg-emerald-50/90 dark:border-emerald-500/40 dark:bg-emerald-500/10"
-                : "border-amber-200 bg-amber-50/80 dark:border-amber-500/30 dark:bg-amber-500/10"
+                ? "border-emerald-300 bg-emerald-50/90 "
+                : "border-amber-200 bg-amber-50/80 "
                 }`}
             >
               <div className="flex items-center gap-3">
                 {eventsReceived ? (
-                  <CheckCircle2 className="h-6 w-6 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <CheckCircle2 className="h-6 w-6 text-emerald-600 shrink-0" />
                 ) : (
-                  <Loader2 className="h-5 w-5 text-amber-600 dark:text-amber-400 animate-spin shrink-0" />
+                  <Loader2 className="h-5 w-5 text-amber-600 animate-spin shrink-0" />
                 )}
                 <div>
-                  <div className="font-semibold text-zinc-950 dark:text-white">
+                  <div className="font-semibold text-zinc-950">
                     {eventsReceived ? "✅ Received from your app!" : "Waiting for your first event…"}
                   </div>
-                  <div className="text-xs sm:text-sm text-zinc-600 dark:text-slate-300">
+                  <div className="text-xs sm:text-sm text-zinc-600">
                     {eventsReceived
                       ? `${eventCount} events arrived in Flagsmith Postgres.`
                       : "Trigger a page view or checkout in your app (or send one via the Demo Shop)."}
@@ -661,11 +661,11 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
               )}
             </div>
 
-            <div className="flex justify-between pt-2 border-t border-zinc-100 dark:border-slate-800">
+            <div className="flex justify-between pt-2 border-t border-zinc-100">
               <button
                 type="button"
                 onClick={() => setStep(2)}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-300 dark:border-slate-700 text-sm font-medium text-zinc-700 dark:text-slate-200"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-300 text-sm font-medium text-zinc-700"
               >
                 <ArrowLeft className="h-4 w-4" />
                 Back
@@ -674,7 +674,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 type="button"
                 disabled={!eventsReceived}
                 onClick={() => setStep(4)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-sm font-semibold transition-colors disabled:opacity-40"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold transition-colors disabled:opacity-40"
               >
                 Next
                 <ArrowRight className="h-4 w-4" />
@@ -689,10 +689,10 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
         <Card>
           <CardContent className="p-6 sm:p-8 space-y-6">
             <div className="space-y-1.5">
-              <h1 className="text-2xl font-bold text-zinc-950 dark:text-white">
+              <h1 className="text-2xl font-bold text-zinc-950">
                 4. Choose how it runs
               </h1>
-              <p className="text-sm sm:text-base text-zinc-600 dark:text-slate-400">
+              <p className="text-sm sm:text-base text-zinc-600">
                 Pick how Parachute advances healthy steps after your approval.
               </p>
             </div>
@@ -702,12 +702,12 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 type="button"
                 onClick={() => setMode("guarded")}
                 className={`text-left rounded-2xl border p-5 transition-colors ${mode === "guarded"
-                  ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-500/10"
-                  : "border-zinc-200 dark:border-slate-800 hover:border-zinc-300 dark:hover:border-slate-700"
+                  ? "border-emerald-500 bg-emerald-50/70 "
+                  : "border-zinc-200 hover:border-zinc-300 "
                   }`}
               >
-                <div className="text-base font-semibold text-zinc-950 dark:text-white">Guarded</div>
-                <p className="mt-1 text-sm text-zinc-600 dark:text-slate-300">
+                <div className="text-base font-semibold text-zinc-950">Guarded</div>
+                <p className="mt-1 text-sm text-zinc-600">
                   Approve every step yourself in GitHub before traffic increases.
                 </p>
               </button>
@@ -716,19 +716,19 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 type="button"
                 onClick={() => setMode("autopilot")}
                 className={`text-left rounded-2xl border p-5 transition-colors ${mode === "autopilot"
-                  ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-500/10"
-                  : "border-zinc-200 dark:border-slate-800 hover:border-zinc-300 dark:hover:border-slate-700"
+                  ? "border-emerald-500 bg-emerald-50/70 "
+                  : "border-zinc-200 hover:border-zinc-300 "
                   }`}
               >
-                <div className="text-base font-semibold text-zinc-950 dark:text-white">Autopilot</div>
-                <p className="mt-1 text-sm text-zinc-600 dark:text-slate-300">
+                <div className="text-base font-semibold text-zinc-950">Autopilot</div>
+                <p className="mt-1 text-sm text-zinc-600">
                   Approve the plan once with 👍; Parachute advances healthy steps and stops automatically on errors.
                 </p>
               </button>
             </div>
 
             {mode === "autopilot" && (
-              <label className="flex items-center gap-2.5 text-sm text-zinc-700 dark:text-slate-300">
+              <label className="flex items-center gap-2.5 text-sm text-zinc-700">
                 <input
                   type="checkbox"
                   checked={ship === "auto"}
@@ -741,7 +741,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-zinc-800 dark:text-slate-200">
+                <span className="text-sm font-medium text-zinc-800">
                   Optional GitHub Action (<code>.github/workflows/nightwatch.yml</code>)
                 </span>
                 <button
@@ -753,22 +753,22 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                       setTimeout(() => setCopiedAction(false), 1800);
                     } catch { }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-zinc-200 dark:border-slate-700 text-xs font-medium text-zinc-700 dark:text-slate-200"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-700"
                 >
                   {copiedAction ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
                   {copiedAction ? "Copied" : "Copy Action"}
                 </button>
               </div>
-              <pre className="rounded-xl border border-zinc-200 dark:border-slate-800 bg-zinc-50 dark:bg-slate-950 p-3.5 text-xs text-zinc-800 dark:text-slate-200 max-h-40 overflow-auto">
+              <pre className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 text-xs text-zinc-800 max-h-40 overflow-auto">
                 <code>{GITHUB_ACTION_SNIPPET}</code>
               </pre>
             </div>
 
-            <div className="flex justify-between pt-2 border-t border-zinc-100 dark:border-slate-800">
+            <div className="flex justify-between pt-2 border-t border-zinc-100">
               <button
                 type="button"
                 onClick={() => setStep(3)}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-300 dark:border-slate-700 text-sm font-medium text-zinc-700 dark:text-slate-200"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-300 text-sm font-medium text-zinc-700"
               >
                 <ArrowLeft className="h-4 w-4" />
                 Back
@@ -777,7 +777,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 type="button"
                 disabled={saving}
                 onClick={handleSaveAndFinishStep4}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-sm font-semibold transition-colors disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold transition-colors disabled:opacity-50"
               >
                 {saving && <Loader2 className="h-4 w-4 animate-spin" />}
                 Save & continue
@@ -792,14 +792,14 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
       {step === 5 && (
         <Card>
           <CardContent className="p-8 sm:p-10 text-center space-y-6">
-            <div className="h-14 w-14 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center mx-auto">
-              <CheckCircle2 className="h-7 w-7 text-emerald-600 dark:text-emerald-400" />
+            <div className="h-14 w-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto">
+              <CheckCircle2 className="h-7 w-7 text-emerald-600" />
             </div>
             <div className="space-y-2 max-w-md mx-auto">
-              <h1 className="text-2xl sm:text-3xl font-bold text-zinc-950 dark:text-white">
+              <h1 className="text-2xl sm:text-3xl font-bold text-zinc-950">
                 You’re ready!
               </h1>
-              <p className="text-sm sm:text-base text-zinc-600 dark:text-slate-400">
+              <p className="text-sm sm:text-base text-zinc-600">
                 Your configuration is saved in Parachute’s data volume. Every new release starts at 0% until you approve it in GitHub.
               </p>
             </div>
@@ -809,7 +809,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 type="button"
                 disabled={startingRelease}
                 onClick={handleStartFirstRelease}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-base font-semibold transition-colors shadow-sm disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-base font-semibold transition-colors shadow-sm disabled:opacity-50"
               >
                 {startingRelease && <Loader2 className="h-4 w-4 animate-spin" />}
                 Start your first guarded release
@@ -819,7 +819,7 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
               <button
                 type="button"
                 onClick={handleDoneGoHome}
-                className="px-4 py-3 rounded-xl border border-zinc-200 dark:border-slate-700 text-sm font-medium text-zinc-700 dark:text-slate-200 hover:bg-zinc-50 dark:hover:bg-slate-800"
+                className="px-4 py-3 rounded-xl border border-zinc-200 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
               >
                 View Releases
               </button>

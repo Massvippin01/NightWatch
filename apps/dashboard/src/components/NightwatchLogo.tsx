@@ -12,7 +12,7 @@ export function ParachuteLogo({ className = "h-8 w-8" }: { className?: string })
     >
       <path
         d="M10 31C10 17.5 19.8 8 32 8C44.2 8 54 17.5 54 31C48.5 28.4 43 28.4 38 31C34 28.6 30 28.6 26 31C21 28.4 15.5 28.4 10 31Z"
-        className="fill-orange-500 stroke-orange-700 dark:stroke-orange-300"
+        className="fill-orange-500 stroke-orange-700"
         strokeWidth="2.2"
         strokeLinejoin="round"
       />
@@ -24,7 +24,7 @@ export function ParachuteLogo({ className = "h-8 w-8" }: { className?: string })
       />
       <path
         d="M12 31L27 45M26 31L30 45M38 31L34 45M52 31L37 45"
-        className="stroke-orange-600 dark:stroke-orange-300"
+        className="stroke-orange-600"
         strokeWidth="2"
         strokeLinecap="round"
       />
@@ -34,7 +34,7 @@ export function ParachuteLogo({ className = "h-8 w-8" }: { className?: string })
         width="16"
         height="12"
         rx="5"
-        className="fill-slate-900 dark:fill-slate-950 stroke-orange-600 dark:stroke-orange-300"
+        className="fill-slate-900 stroke-orange-600"
         strokeWidth="2.4"
       />
       <circle cx="32" cy="50" r="2.2" className="fill-orange-300" />

@@ -129,14 +129,14 @@ result = parachute.release(
         <div className="flex flex-wrap items-center justify-between gap-3 w-full">
           <div>
             <CardTitle>2-Minute Flag Connect &amp; Snippet Generator</CardTitle>
-            <p className="text-xs text-zinc-600 dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-zinc-600 mt-0.5">
               Three steps: name the flag, wrap your code, and watch the first live event arrive.
             </p>
           </div>
           {firstEventSeen ? (
             <span
               data-testid="connect-first-event-ok"
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/35"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
               First event received ✓ ({firstEventSeen.count} event{firstEventSeen.count === 1 ? "" : "s"})
@@ -144,7 +144,7 @@ result = parachute.release(
           ) : (
             <span
               data-testid="connect-listening"
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-zinc-100 text-zinc-700 dark:bg-slate-800 dark:text-slate-300"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-zinc-100 text-zinc-700"
             >
               <Radio className="h-3.5 w-3.5 animate-pulse text-amber-500" />
               Listening for first event on {cleanFlag}...
@@ -161,9 +161,9 @@ result = parachute.release(
               aria-current={step === i + 1 ? "step" : undefined}
               className={`flex flex-1 items-center gap-2 rounded-lg border px-2.5 py-1.5 ${
                 step === i + 1
-                  ? "border-sky-500/50 bg-sky-500/10 text-sky-900 dark:text-sky-200"
+                  ? "border-sky-500/50 bg-sky-500/10 text-sky-900 "
                   : step > i + 1
-                    ? "border-emerald-500/30 text-emerald-800 dark:text-emerald-300"
+                    ? "border-emerald-500/30 text-emerald-800 "
                     : "border-[var(--sky-border)] text-[var(--sky-muted)]"
               }`}
             >
@@ -176,7 +176,7 @@ result = parachute.release(
         {step === 1 && (
         <div className="flex flex-wrap items-end gap-3">
           <div className="space-y-1 flex-1 min-w-[200px]">
-            <label htmlFor="connect-flag-input" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
+            <label htmlFor="connect-flag-input" className="block text-xs font-semibold text-zinc-700">
               Flagsmith feature flag name
             </label>
             <input
@@ -185,7 +185,7 @@ result = parachute.release(
               value={flag}
               onChange={(e) => setFlag(e.target.value)}
               placeholder="e.g. pricing_v2"
-              className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-sm text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white font-mono text-sm text-zinc-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
             />
           </div>
 
@@ -204,8 +204,8 @@ result = parachute.release(
                 aria-selected={lang === t.id}
                 onClick={() => setLang(t.id)}
                 className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${lang === t.id
-                    ? "bg-sky-700 text-white border-sky-600 dark:bg-sky-400 dark:text-slate-950 dark:border-sky-400"
-                    : "border-zinc-200 dark:border-slate-700 text-zinc-700 dark:text-slate-300 hover:bg-zinc-50 dark:hover:bg-slate-800"
+                    ? "bg-sky-600 text-white border-sky-600 "
+                    : "border-zinc-200 text-zinc-700 hover:bg-zinc-50 "
                   }`}
               >
                 {t.label}
@@ -241,7 +241,7 @@ result = parachute.release(
             type="button"
             disabled={probing}
             onClick={sendProbe}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs sm:text-sm font-semibold transition-colors"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm font-semibold transition-colors"
           >
             {probing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
             {probing ? "Sending live event..." : "Send Live First-Event Check"}
@@ -250,7 +250,7 @@ result = parachute.release(
           {firstEventSeen && (
             <Link
               href={`/releases/${encodeURIComponent(cleanFlag)}`}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 hover:bg-zinc-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-semibold text-zinc-900 dark:text-white"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-zinc-300 hover:bg-zinc-50 text-xs sm:text-sm font-semibold text-zinc-900"
             >
               Open {cleanFlag} Release Room
               <ArrowRight className="h-4 w-4" />
@@ -274,7 +274,7 @@ result = parachute.release(
               data-testid="connect-next"
               disabled={!flag.trim()}
               onClick={() => setStep((s) => (s + 1) as 1 | 2 | 3)}
-              className="rounded-xl bg-sky-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
+              className="rounded-xl bg-sky-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
             >
               Next
             </button>

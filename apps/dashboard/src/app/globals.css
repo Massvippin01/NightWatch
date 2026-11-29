@@ -2,49 +2,167 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Design System "Sky" Tokens — Daylight & Night-Sky Navy */
+/* Design System "Sky" Tokens — bright, light-only */
 :root {
   color-scheme: light;
-  --sky-bg: #f6f9fc;
+  --sky-bg: #f4f7fd;
   --sky-surface: #ffffff;
-  --sky-surface-muted: #f1f5f9;
-  --sky-border: #dce5f0;
-  --sky-ink: #0b1220;
-  --sky-muted: #475569;
-  --sky-accent: #0284c7;
-  --sky-canopy: #f97316; /* Safety orange reserved strictly for parachute rescue moments */
-  --sky-healthy: #10b981;
+  --sky-surface-muted: #eef3fc;
+  --sky-border: #e2e8f4;
+  --sky-border-strong: #cbd4e6;
+  --sky-ink: #0b1533;
+  --sky-muted: #5b6787;
+  --sky-accent: #3b6cf6;
+  --sky-accent-hover: #2f5be0;
+  --sky-accent-soft: #e8effe;
+  --sky-blue: #7cc4ff; /* decorative sky */
+  --sky-canopy: #ff6b2c; /* Safety orange reserved strictly for parachute rescue moments */
+  --sky-healthy: #12b76a;
   --sky-needs-you: #f59e0b;
-  --sky-harm: #ef4444;
+  --sky-harm: #e5484d;
+  --sky-shadow-card: 0 1px 2px rgba(16, 24, 64, 0.04), 0 4px 16px -8px rgba(16, 24, 64, 0.08);
+  --sky-shadow-lift: 0 2px 4px rgba(16, 24, 64, 0.05), 0 12px 28px -12px rgba(16, 24, 64, 0.16);
+  --sky-shimmer: rgba(255, 255, 255, 0.85);
   --sky-duration: 180ms;
-}
-
-html.dark {
-  color-scheme: dark;
-  --sky-bg: #070c17;
-  --sky-surface: #0d1526;
-  --sky-surface-muted: #131f36;
-  --sky-border: #1e2d4a;
-  --sky-ink: #f1f5f9;
-  --sky-muted: #94a3b8;
-  --sky-accent: #38bdf8;
-  --sky-canopy: #fb923c;
-  --sky-healthy: #34d399;
-  --sky-needs-you: #fbbf24;
-  --sky-harm: #f87171;
 }
 
 body {
   background-color: var(--sky-bg);
   color: var(--sky-ink);
-  font-family: var(--font-inter), "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-feature-settings: "tnum" on, "lnum" on, "cv02" on;
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-feature-settings: "tnum" on, "lnum" on;
+  -webkit-font-smoothing: antialiased;
 }
 
 code,
 pre,
+kbd,
 .font-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--sky-accent) 28%, transparent);
+}
+
+@layer components {
+  /* Page titles and big numbers only */
+  .sky-title {
+    font-family: var(--font-display), var(--font-geist-sans), sans-serif;
+    letter-spacing: -0.02em;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+
+  /* Faint sky wash at the very top of the page only (never on cards) */
+  .sky-altitude {
+    background:
+      radial-gradient(60% 200px at 20% 0%, rgba(124, 196, 255, 0.22), transparent 75%),
+      linear-gradient(180deg, rgba(232, 239, 254, 0.9) 0%, rgba(244, 247, 253, 0) 240px);
+  }
+
+  /* Crisp card: white, hairline border, soft two-layer shadow */
+  .sky-surface {
+    background-color: var(--sky-surface);
+    border: 1px solid var(--sky-border);
+    box-shadow: var(--sky-shadow-card);
+  }
+
+  /* Interactive rows: border brightens, shadow deepens, the row lifts 1px */
+  .sky-hover-lift {
+    transition: border-color 160ms ease-out, transform 160ms ease-out, box-shadow 160ms ease-out;
+  }
+  .sky-hover-lift:hover {
+    border-color: var(--sky-border-strong);
+    box-shadow: var(--sky-shadow-lift);
+    transform: translateY(-1px);
+  }
+
+  .sky-press {
+    transition: transform 120ms ease-out, background-color 160ms ease-out, border-color 160ms ease-out, color 160ms ease-out;
+  }
+  .sky-press:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  /* Skeleton shimmer */
+  .sky-shimmer {
+    position: relative;
+    overflow: hidden;
+    background-color: var(--sky-surface-muted);
+  }
+  .sky-shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, var(--sky-shimmer), transparent);
+    animation: sky-shimmer 1.4s ease-in-out infinite;
+  }
+
+  /* Live status: soft breathing halo around a dot */
+  .sky-breathe {
+    position: relative;
+  }
+  .sky-breathe::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: 9999px;
+    background: currentColor;
+    opacity: 0;
+    animation: sky-breathe 2.4s ease-out infinite;
+  }
+
+  /* "Needs you": gentle attention ring */
+  .sky-attention {
+    animation: sky-attention 2.6s ease-out infinite;
+  }
+
+  /* Rescue row flash in the live stream */
+  .sky-canopy-flash {
+    animation: sky-canopy-flash 1.6s ease-out 1;
+  }
+
+  /* Thin, quiet scrollbars inside panels */
+  .sky-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--sky-border-strong) transparent;
+  }
+}
+
+@keyframes sky-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+@keyframes sky-breathe {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.45;
+  }
+  70%,
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+@keyframes sky-attention {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--sky-needs-you) 45%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--sky-needs-you) 0%, transparent);
+  }
+}
+@keyframes sky-canopy-flash {
+  0% {
+    background-color: color-mix(in srgb, var(--sky-canopy) 22%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

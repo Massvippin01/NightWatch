@@ -32,8 +32,8 @@ export function ReleaseReportCard({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white">
-          <FileText className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+        <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
+          <FileText className="h-4 w-4 text-emerald-600" />
           <span>Full release report</span>
         </div>
         <div className="flex items-center gap-2">
@@ -42,7 +42,7 @@ export function ReleaseReportCard({
               href={reportHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-xs px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/30 transition-colors"
+              className="text-xs px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-colors"
             >
               <code>{displayPath}</code>
             </a>
@@ -50,7 +50,7 @@ export function ReleaseReportCard({
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-zinc-50 dark:hover:bg-slate-800 text-zinc-700 dark:text-slate-200 transition-colors"
+            className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 transition-colors"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
             {copied ? "Copied" : "Copy markdown"}
@@ -58,8 +58,8 @@ export function ReleaseReportCard({
         </div>
       </div>
 
-      <div className="rounded-xl border border-zinc-200 dark:border-slate-800 bg-zinc-50 dark:bg-slate-950/80 p-4 overflow-x-auto">
-        <pre className="whitespace-pre-wrap text-xs text-zinc-800 dark:text-slate-200 leading-relaxed">
+      <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 overflow-x-auto">
+        <pre className="whitespace-pre-wrap text-xs text-zinc-800 leading-relaxed">
           {report}
         </pre>
       </div>

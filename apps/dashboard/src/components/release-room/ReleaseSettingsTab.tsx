@@ -388,10 +388,10 @@ export function ReleaseSettingsTab({
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3 w-full">
             <div className="flex items-center gap-2.5">
-              <SlidersHorizontal className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+              <SlidersHorizontal className="h-5 w-5 text-emerald-600" />
               <div>
                 <CardTitle>Release Configuration (v{settings.version})</CardTitle>
-                <p className="text-xs text-zinc-600 dark:text-slate-400">
+                <p className="text-xs text-zinc-600">
                   Last updated by {settings.updatedBy} · pushes JSON remote config directly to Flagsmith CLI.
                 </p>
               </div>
@@ -399,7 +399,7 @@ export function ReleaseSettingsTab({
             <div className="flex flex-wrap items-center gap-2">
               <span
                 data-testid="live-in-flagsmith-badge"
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/35"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 {flagsmithSyncStatus?.liveInFlagsmith ? "Live in Flagsmith ✓" : "Ready to sync"}
@@ -409,7 +409,7 @@ export function ReleaseSettingsTab({
                 disabled={settingsHistory.length === 0 || saving}
                 onClick={handleUndo}
                 data-testid="settings-undo-btn"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-300 dark:border-slate-700 disabled:opacity-40 text-xs font-semibold text-zinc-800 dark:text-slate-200 hover:bg-zinc-100 dark:hover:bg-slate-800"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-300 disabled:opacity-40 text-xs font-semibold text-zinc-800 hover:bg-zinc-100"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Undo ({settingsHistory.length})
@@ -422,30 +422,30 @@ export function ReleaseSettingsTab({
           {/* Preview: What changes for whom */}
           <div
             data-testid="settings-what-changes-preview"
-            className="rounded-xl border border-sky-200 dark:border-sky-500/30 bg-sky-50/70 dark:bg-sky-500/10 p-3.5 space-y-1"
+            className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 space-y-1"
           >
-            <div className="font-semibold text-sky-950 dark:text-sky-200 flex items-center gap-1.5">
+            <div className="font-semibold text-sky-950 flex items-center gap-1.5">
               <Info className="h-3.5 w-3.5" />
               Preview — What changes, for whom {isRaisingRisk ? "(Requires Approver Confirmation)" : "(Lower/Same Risk)"}
             </div>
-            <div className="text-sky-900 dark:text-sky-300">{previewText}</div>
+            <div className="text-sky-900">{previewText}</div>
           </div>
 
           {validationError && (
-            <div className="rounded-xl border border-red-300 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10 p-3 text-red-900 dark:text-red-200 flex items-center gap-2">
+            <div className="rounded-xl border border-red-300 bg-red-50 p-3 text-red-900 flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               {validationError}
             </div>
           )}
           {saveError && (
-            <div className="rounded-xl border border-red-300 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10 p-3 text-red-900 dark:text-red-200">
+            <div className="rounded-xl border border-red-300 bg-red-50 p-3 text-red-900">
               {saveError}
             </div>
           )}
           {saveBanner && (
             <div
               data-testid="settings-saved-banner"
-              className="rounded-xl border border-emerald-300 bg-emerald-50 dark:border-emerald-500/40 dark:bg-emerald-500/10 p-3 text-emerald-900 dark:text-emerald-200 font-semibold"
+              className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-emerald-900 font-semibold"
             >
               {saveBanner}
             </div>
@@ -497,25 +497,25 @@ export function ReleaseSettingsTab({
           {/* Section 1: Mode, Timeout & Shadow Sampling */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="space-y-1">
-              <label htmlFor="set-mode" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-mode" className="block font-semibold text-zinc-800">
                 Mode
               </label>
               <select
                 id="set-mode"
                 value={mode}
                 onChange={(e) => setMode(e.target.value as any)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-900"
               >
                 <option value="off">off (current only)</option>
                 <option value="shadow">shadow (compare next in bg)</option>
                 <option value="live">live (next + fallback)</option>
                 <option value="released">released (100% next)</option>
               </select>
-              <p className="text-[11px] text-zinc-600 dark:text-slate-400">Controls execution &amp; fallback scope.</p>
+              <p className="text-[11px] text-zinc-600">Controls execution &amp; fallback scope.</p>
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="set-timeout" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-timeout" className="block font-semibold text-zinc-800">
                 Timeout (ms)
               </label>
               <input
@@ -523,29 +523,29 @@ export function ReleaseSettingsTab({
                 type="number"
                 value={timeoutMs}
                 onChange={(e) => setTimeoutMs(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-900"
               />
-              <p className="text-[11px] text-zinc-600 dark:text-slate-400">Aborts slow next() &amp; falls back.</p>
+              <p className="text-[11px] text-zinc-600">Aborts slow next() &amp; falls back.</p>
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="set-shadow-kind" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-shadow-kind" className="block font-semibold text-zinc-800">
                 Shadow Kind
               </label>
               <select
                 id="set-shadow-kind"
                 value={shadowKind}
                 onChange={(e) => setShadowKind(e.target.value as any)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-900"
               >
                 <option value="refactor">refactor (strict output diff)</option>
                 <option value="behaviour_change">behaviour_change (contract parity)</option>
               </select>
-              <p className="text-[11px] text-zinc-600 dark:text-slate-400">Strict values vs schema parity.</p>
+              <p className="text-[11px] text-zinc-600">Strict values vs schema parity.</p>
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="set-shadow-sample" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-shadow-sample" className="block font-semibold text-zinc-800">
                 Shadow Sample (0.0 – 1.0)
               </label>
               <input
@@ -554,16 +554,16 @@ export function ReleaseSettingsTab({
                 step="0.05"
                 value={shadowSample}
                 onChange={(e) => setShadowSample(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-900"
               />
-              <p className="text-[11px] text-zinc-600 dark:text-slate-400">Fraction sampled in shadow mode.</p>
+              <p className="text-[11px] text-zinc-600">Fraction sampled in shadow mode.</p>
             </div>
           </div>
 
           {/* Section 2: Compare Rules & Calibration */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-zinc-100 dark:border-slate-800">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-zinc-100">
             <div className="space-y-1">
-              <label htmlFor="set-ignore-paths" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-ignore-paths" className="block font-semibold text-zinc-800">
                 Compare Ignore Paths (CSV)
               </label>
               <input
@@ -572,13 +572,13 @@ export function ReleaseSettingsTab({
                 placeholder="requestId, generatedAt"
                 value={ignorePathsCsv}
                 onChange={(e) => setIgnorePathsCsv(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white font-mono text-zinc-900"
               />
-              <p className="text-[11px] text-zinc-600 dark:text-slate-400">Fields excluded from shadow diffs.</p>
+              <p className="text-[11px] text-zinc-600">Fields excluded from shadow diffs.</p>
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="set-tolerance" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-tolerance" className="block font-semibold text-zinc-800">
                 Numeric Tolerance / Calibration Sample
               </label>
               <div className="flex gap-2">
@@ -588,7 +588,7 @@ export function ReleaseSettingsTab({
                   step="0.01"
                   value={numericTolerance}
                   onChange={(e) => setNumericTolerance(e.target.value)}
-                  className="w-1/2 px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
+                  className="w-1/2 px-3 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-900"
                 />
                 <input
                   aria-label="Calibration sample rate"
@@ -596,14 +596,14 @@ export function ReleaseSettingsTab({
                   step="0.05"
                   value={calibrationSample}
                   onChange={(e) => setCalibrationSample(e.target.value)}
-                  className="w-1/2 px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
+                  className="w-1/2 px-3 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-900"
                 />
               </div>
-              <p className="text-[11px] text-zinc-600 dark:text-slate-400">Float epsilon &amp; calibration ratio.</p>
+              <p className="text-[11px] text-zinc-600">Float epsilon &amp; calibration ratio.</p>
             </div>
 
             <div className="flex items-center pt-5">
-              <label className="inline-flex items-center gap-2 font-semibold text-zinc-800 dark:text-slate-200 cursor-pointer">
+              <label className="inline-flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={unorderedArrays}
@@ -615,9 +615,9 @@ export function ReleaseSettingsTab({
           </div>
 
           {/* Section 3: Validators & Learned Contract */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-zinc-100 dark:border-slate-800">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-zinc-100">
             <div className="space-y-1">
-              <label htmlFor="set-req-fields" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-req-fields" className="block font-semibold text-zinc-800">
                 Validators: Required Fields (CSV)
               </label>
               <input
@@ -626,12 +626,12 @@ export function ReleaseSettingsTab({
                 placeholder="total, currency"
                 value={requiredFieldsCsv}
                 onChange={(e) => setRequiredFieldsCsv(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white font-mono text-zinc-900"
               />
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="set-nonneg-fields" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-nonneg-fields" className="block font-semibold text-zinc-800">
                 Validators: Non-Negative Fields (CSV)
               </label>
               <input
@@ -640,12 +640,12 @@ export function ReleaseSettingsTab({
                 placeholder="total, discount"
                 value={nonNegFieldsCsv}
                 onChange={(e) => setNonNegFieldsCsv(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white font-mono text-zinc-900"
               />
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="set-max-fields" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-max-fields" className="block font-semibold text-zinc-800">
                 Validators: Max Bounds (JSON)
               </label>
               <input
@@ -653,14 +653,14 @@ export function ReleaseSettingsTab({
                 type="text"
                 value={maxFieldsJson}
                 onChange={(e) => setMaxFieldsJson(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white font-mono text-zinc-900"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
             <div className="flex items-center">
-              <label className="inline-flex items-center gap-2 font-semibold text-zinc-800 dark:text-slate-200 cursor-pointer">
+              <label className="inline-flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={enforceContract}
@@ -670,7 +670,7 @@ export function ReleaseSettingsTab({
               </label>
             </div>
             <div className="space-y-1">
-              <label htmlFor="set-contract-min" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-contract-min" className="block font-semibold text-zinc-800">
                 Learned Contract Min Samples
               </label>
               <input
@@ -678,11 +678,11 @@ export function ReleaseSettingsTab({
                 type="number"
                 value={contractMinSamples}
                 onChange={(e) => setContractMinSamples(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-900"
               />
             </div>
             <div className="space-y-1">
-              <label htmlFor="set-contract-null" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-contract-null" className="block font-semibold text-zinc-800">
                 Learned Contract Null Min Samples
               </label>
               <input
@@ -690,15 +690,15 @@ export function ReleaseSettingsTab({
                 type="number"
                 value={contractNullMinSamples}
                 onChange={(e) => setContractNullMinSamples(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-900"
               />
             </div>
           </div>
 
           {/* Section 4: Auto-Actions, Quarantine Expiry & Watched Segments */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-3 border-t border-zinc-100 dark:border-slate-800">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-3 border-t border-zinc-100">
             <div className="space-y-1">
-              <label htmlFor="set-confirmed-n" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-confirmed-n" className="block font-semibold text-zinc-800">
                 Auto-Stop Distinct Users (N)
               </label>
               <input
@@ -706,12 +706,12 @@ export function ReleaseSettingsTab({
                 type="number"
                 value={confirmedUsers}
                 onChange={(e) => setConfirmedUsers(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-900"
               />
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="set-rate-pct" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-rate-pct" className="block font-semibold text-zinc-800">
                 Regression Rate Threshold (%)
               </label>
               <input
@@ -720,12 +720,12 @@ export function ReleaseSettingsTab({
                 step="0.5"
                 value={regressionRatePct}
                 onChange={(e) => setRegressionRatePct(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-900"
               />
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="set-min-samples" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-min-samples" className="block font-semibold text-zinc-800">
                 Min Rate Samples / Mismatch (%)
               </label>
               <div className="flex gap-2">
@@ -734,20 +734,20 @@ export function ReleaseSettingsTab({
                   type="number"
                   value={minRateSamples}
                   onChange={(e) => setMinRateSamples(e.target.value)}
-                  className="w-1/2 px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
+                  className="w-1/2 px-3 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-900"
                 />
                 <input
                   aria-label="Mismatch alert threshold percent"
                   type="number"
                   value={mismatchRatePct}
                   onChange={(e) => setMismatchRatePct(e.target.value)}
-                  className="w-1/2 px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
+                  className="w-1/2 px-3 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-900"
                 />
               </div>
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="set-q-ttl" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-q-ttl" className="block font-semibold text-zinc-800">
                 Quarantine Expiry (s) &amp; Cap
               </label>
               <div className="flex gap-2">
@@ -756,14 +756,14 @@ export function ReleaseSettingsTab({
                   type="number"
                   value={quarantineTtlSeconds}
                   onChange={(e) => setQuarantineTtlSeconds(e.target.value)}
-                  className="w-1/2 px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
+                  className="w-1/2 px-3 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-900"
                 />
                 <input
                   aria-label="Quarantine override cap"
                   type="number"
                   value={quarantineCap}
                   onChange={(e) => setQuarantineCap(e.target.value)}
-                  className="w-1/2 px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white"
+                  className="w-1/2 px-3 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-900"
                 />
               </div>
             </div>
@@ -771,7 +771,7 @@ export function ReleaseSettingsTab({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
             <div className="space-y-1">
-              <label htmlFor="set-segments" className="block font-semibold text-zinc-800 dark:text-slate-200">
+              <label htmlFor="set-segments" className="block font-semibold text-zinc-800">
                 Watched Segments (CSV trait names)
               </label>
               <input
@@ -779,12 +779,12 @@ export function ReleaseSettingsTab({
                 type="text"
                 value={watchedSegmentsCsv}
                 onChange={(e) => setWatchedSegmentsCsv(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white font-mono text-zinc-900"
               />
             </div>
 
             <div className="space-y-1.5">
-              <div className="font-semibold text-zinc-800 dark:text-slate-200">
+              <div className="font-semibold text-zinc-800">
                 Failure Input Capture (Proof Engine Rehearsal)
               </div>
               <div className="flex flex-wrap items-center gap-4 pt-1">
@@ -813,20 +813,20 @@ export function ReleaseSettingsTab({
                   value={captureAllowlist}
                   onChange={(e) => setCaptureAllowlist(e.target.value)}
                   placeholder="all-with-redaction or cart.subtotal, coupon"
-                  className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-zinc-900 dark:text-white"
+                  className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-zinc-300 bg-white font-mono text-zinc-900"
                 />
                 <input
                   type="number"
                   aria-label="Capture max bytes"
                   value={captureMaxBytes}
                   onChange={(e) => setCaptureMaxBytes(e.target.value)}
-                  className="w-28 px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-zinc-900 dark:text-white"
+                  className="w-28 px-3 py-1.5 rounded-lg border border-zinc-300 bg-white font-mono text-zinc-900"
                 />
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <div className="font-semibold text-zinc-800 dark:text-slate-200">
+              <div className="font-semibold text-zinc-800">
                 Per-Flag Notifications
               </div>
               <div className="flex flex-wrap gap-4 pt-1">
@@ -846,12 +846,12 @@ export function ReleaseSettingsTab({
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-zinc-100 dark:border-slate-800">
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-zinc-100">
             <button
               type="submit"
               disabled={Boolean(validationError) || saving}
               data-testid="settings-save-btn"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
             >
               <Save className="h-4 w-4" />
               {saving ? "Pushing to Flagsmith..." : "Save & Push to Flagsmith"}

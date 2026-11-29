@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "framer-motion";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Bell,
@@ -23,8 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { ParachuteLogo } from "@/components/NightwatchLogo";
-import { ThemeToggle } from "@/components/ThemeToggle";
-import { SkyModal, SkyToastProvider } from "@/components/ui/sky";
+import { SKY_SPRING, SkyModal, SkyToastProvider } from "@/components/ui/sky";
 import { CommandPalette } from "./CommandPalette";
 import { JumpmasterDrawer } from "./JumpmasterDrawer";
 import { FirstRunTour } from "./FirstRunTour";
@@ -58,7 +58,6 @@ const SHORTCUTS: Array<[string, string]> = [
   ["Settings", "g s"],
   ["Audit log", "g a"],
   ["Release tabs (inside a release)", "1 – 8"],
-  ["Toggle light / dark", "t"],
   ["This help", "?"],
 ];
 
@@ -161,16 +160,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         setShortcutsOpen((v) => !v);
         return;
       }
-      if (e.key.toLowerCase() === "t") {
-        const next = !document.documentElement.classList.contains("dark");
-        document.documentElement.classList.toggle("dark", next);
-        try {
-          localStorage.setItem("nw-theme", next ? "dark" : "light");
-        } catch {
-          /* ignore */
-        }
-        return;
-      }
       const now = Date.now();
       if (e.key.toLowerCase() === "g") {
         lastG.current = now;
@@ -199,27 +188,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname?.startsWith(href));
 
-  const NavLinks = (
-    <>
+  const navItemClass = (active: boolean) =>
+    `relative flex items-center gap-2.5 rounded-lg px-3 py-[7px] text-sm transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+      active ? "font-semibold text-sky-700" : "text-[var(--sky-muted)] hover:bg-[var(--sky-surface-muted)] hover:text-[var(--sky-ink)]"
+    }`;
+  const activeIndicator = (
+    <motion.span
+      layoutId="nav-active"
+      aria-hidden="true"
+      transition={SKY_SPRING}
+      className="absolute inset-0 rounded-lg bg-sky-100"
+    />
+  );
+  const renderNav = (group: string) => (
+    <LayoutGroup id={group}>
       <nav aria-label="Primary navigation" className="space-y-0.5">
         {NAV.map((item) => (
           <Link
             key={item.href}
             href={item.href}
             aria-current={isActive(item.href) ? "page" : undefined}
-            className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-              isActive(item.href)
-                ? "bg-sky-500/12 text-sky-800 dark:bg-sky-400/15 dark:text-sky-200"
-                : "text-[var(--sky-muted)] hover:bg-[var(--sky-surface-muted)] hover:text-[var(--sky-ink)]"
-            }`}
+            className={navItemClass(Boolean(isActive(item.href)))}
           >
-            <item.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="flex-1">{item.label}</span>
+            {isActive(item.href) && activeIndicator}
+            <item.icon className="relative h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="relative flex-1">{item.label}</span>
             {item.href === "/" && pending > 0 && (
               <span
                 data-testid="pending-approvals-badge"
                 aria-label={`${pending} pending approval${pending === 1 ? "" : "s"}`}
-                className="min-w-[1.25rem] rounded-full bg-amber-500 px-1.5 py-0.5 text-center text-[11px] font-bold leading-none text-amber-950"
+                className="sky-attention relative min-w-[1.25rem] rounded-full bg-amber-400 px-1.5 py-0.5 text-center text-[11px] font-bold leading-none text-amber-950"
               >
                 {pending}
               </span>
@@ -227,35 +225,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </Link>
         ))}
       </nav>
-      <nav aria-label="Workspace" className="mt-6 space-y-0.5">
-        <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--sky-muted)]">
-          Workspace
-        </div>
+      <nav aria-label="Workspace" className="mt-7 space-y-0.5">
+        <div className="px-3 pb-1.5 text-[11px] font-medium text-[var(--sky-muted)]">Workspace</div>
         {NAV_MORE.map((item) => (
           <Link
             key={item.href}
             href={item.href}
             aria-current={isActive(item.href) ? "page" : undefined}
-            className={`flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-sm transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-              isActive(item.href)
-                ? "bg-sky-500/12 font-medium text-sky-800 dark:bg-sky-400/15 dark:text-sky-200"
-                : "text-[var(--sky-muted)] hover:bg-[var(--sky-surface-muted)] hover:text-[var(--sky-ink)]"
-            }`}
+            className={navItemClass(Boolean(isActive(item.href)))}
           >
-            <item.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-            {item.label}
+            {isActive(item.href) && activeIndicator}
+            <item.icon className="relative h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="relative">{item.label}</span>
           </Link>
         ))}
       </nav>
-    </>
+    </LayoutGroup>
   );
 
   return (
+    <MotionConfig reducedMotion="user">
     <SkyToastProvider>
       {session?.demoMode && (
         <div
           data-testid="demo-mode-banner"
-          className="border-b border-amber-400/40 bg-amber-500/15 px-4 py-1.5 text-center text-xs font-medium text-amber-950 dark:text-amber-200"
+          className="border-b border-amber-500/20 bg-amber-500/10 px-4 py-1.5 text-center text-xs font-medium text-amber-900"
         >
           Judge Mode — a sandbox with real passkey and role enforcement. Nothing here touches your production flags.
         </div>
@@ -263,14 +257,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <div className="flex min-h-screen">
         {/* Desktop sidebar */}
-        <div className="hidden w-60 shrink-0 border-r border-[var(--sky-border)] bg-[var(--sky-surface)] lg:block">
+        <div className="hidden w-60 shrink-0 border-r border-[var(--sky-border)] bg-[linear-gradient(180deg,#FFFFFF_0%,#F8FAFF_100%)] lg:block">
         <aside className="sticky top-0 flex h-screen flex-col px-3 py-4">
           <Link
             href="/"
             className="mb-4 flex items-center gap-2.5 rounded-lg px-2 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
           >
             <ParachuteLogo className="h-8 w-8 shrink-0" />
-            <span className="text-lg font-bold tracking-tight">Parachute</span>
+            <span className="sky-title text-lg">Parachute</span>
           </Link>
           <div className="relative mb-4">
             <button
@@ -279,7 +273,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               aria-haspopup="listbox"
               aria-expanded={switcherOpen}
               onClick={() => setSwitcherOpen((v) => !v)}
-              className="flex w-full items-center justify-between rounded-lg border border-[var(--sky-border)] bg-[var(--sky-surface-muted)] px-3 py-2 text-left text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              className="sky-surface sky-press flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs hover:border-[var(--sky-border-strong)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
             >
               <span className="min-w-0">
                 <span className="block truncate font-semibold">Project 1</span>
@@ -287,11 +281,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </span>
               <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--sky-muted)]" aria-hidden="true" />
             </button>
+            <AnimatePresence>
             {switcherOpen && (
-              <ul
+              <motion.ul
                 role="listbox"
                 aria-label="Environment"
-                className="absolute left-0 right-0 top-full z-40 mt-1 rounded-lg border border-[var(--sky-border)] bg-[var(--sky-surface)] p-1 text-xs shadow-lg"
+                initial={{ opacity: 0, y: -4, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
+                transition={SKY_SPRING}
+                className="absolute left-0 right-0 top-full z-40 mt-1.5 origin-top rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface)] p-1 text-xs shadow-float"
               >
                 {(envs.length ? envs : [{ name: "Production", active: true }]).map((e) => (
                   <li
@@ -307,15 +306,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     <span className="text-[11px]">{e.active ? "connected" : "not connected"}</span>
                   </li>
                 ))}
-              </ul>
+              </motion.ul>
             )}
+            </AnimatePresence>
           </div>
-          {NavLinks}
+          {renderNav("desktop")}
           <div className="mt-auto space-y-2 pt-4 text-xs text-[var(--sky-muted)]">
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
-              className="flex w-full items-center justify-between rounded-lg border border-[var(--sky-border)] px-3 py-2 hover:bg-[var(--sky-surface-muted)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              className="sky-press flex w-full items-center justify-between rounded-lg border border-[var(--sky-border)] px-3 py-2 hover:border-[var(--sky-border-strong)] hover:text-[var(--sky-ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
             >
               <span className="flex items-center gap-2">
                 <Search className="h-3.5 w-3.5" aria-hidden="true" />
@@ -327,14 +327,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </aside>
         </div>
 
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          <div aria-hidden="true" className="sky-altitude pointer-events-none absolute inset-x-0 top-0 h-[300px]" />
           {/* Top bar */}
-          <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-[var(--sky-border)] bg-[var(--sky-surface)]/95 px-3 backdrop-blur-md sm:px-6">
+          <header className="sticky top-0 z-30 flex h-14 items-center gap-1.5 border-b border-[var(--sky-border)] bg-white/80 px-3 backdrop-blur-xl backdrop-saturate-150 sm:px-6">
             <button
               type="button"
               aria-label="Open navigation"
               onClick={() => setNavOpen(true)}
-              className="inline-flex items-center justify-center rounded-lg border border-[var(--sky-border)] p-2 lg:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              className="sky-press inline-flex items-center justify-center rounded-lg border border-[var(--sky-border)] p-2 hover:bg-[var(--sky-surface-muted)] lg:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
             >
               <Menu className="h-4 w-4" />
             </button>
@@ -347,17 +348,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type="button"
               aria-label="Open command palette"
               onClick={() => setPaletteOpen(true)}
-              className="hidden items-center gap-2 rounded-lg border border-[var(--sky-border)] px-2.5 py-1.5 text-xs text-[var(--sky-muted)] hover:bg-[var(--sky-surface-muted)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 sm:inline-flex"
+              className="sky-press mr-1 hidden min-w-[200px] items-center gap-2 rounded-lg border border-[var(--sky-border)] bg-[var(--sky-surface-muted)] px-2.5 py-1.5 text-xs text-[var(--sky-muted)] hover:border-[var(--sky-border-strong)] hover:text-[var(--sky-ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 md:inline-flex"
             >
               <Command className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Command</span>
+              <span className="flex-1 text-left">Command</span>
+              <kbd className="rounded-md border border-[var(--sky-border)] px-1.5 py-px text-[10px]">Ctrl K</kbd>
             </button>
             <button
               type="button"
               data-testid="open-jumpmaster-chat"
               aria-label="Ask Jumpmaster"
               onClick={() => setChatOpen(true)}
-              className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:bg-sky-500 dark:text-slate-950"
+              className="sky-press inline-flex items-center gap-2 rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-sky-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--sky-bg)]"
             >
               <Bot className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Ask Jumpmaster</span>
@@ -365,11 +367,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Link
               href="/"
               aria-label={`${pending} pending approvals`}
-              className="relative inline-flex items-center rounded-lg border border-[var(--sky-border)] p-2 hover:bg-[var(--sky-surface-muted)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              className="sky-press relative inline-flex items-center rounded-lg p-2 text-[var(--sky-muted)] hover:bg-[var(--sky-surface-muted)] hover:text-[var(--sky-ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
             >
               <Bell className="h-4 w-4" />
               {pending > 0 && (
-                <span className="absolute -right-1 -top-1 rounded-full bg-amber-500 px-1 text-[10px] font-bold text-amber-950">
+                <span className="sky-attention absolute -right-0.5 -top-0.5 min-w-[16px] rounded-full bg-amber-400 px-1 text-center text-[10px] font-bold leading-4 text-amber-950">
                   {pending}
                 </span>
               )}
@@ -379,11 +381,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onClick={() => setShortcutsOpen(true)}
               aria-label="Keyboard shortcuts"
               title="Keyboard shortcuts (?)"
-              className="hidden items-center justify-center rounded-lg border border-[var(--sky-border)] p-2 hover:bg-[var(--sky-surface-muted)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 sm:inline-flex"
+              className="sky-press hidden items-center justify-center rounded-lg p-2 text-[var(--sky-muted)] hover:bg-[var(--sky-surface-muted)] hover:text-[var(--sky-ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 sm:inline-flex"
             >
               <Keyboard className="h-4 w-4" />
             </button>
-            <ThemeToggle />
             <div className="relative">
               {user ? (
                 <button
@@ -392,9 +393,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   aria-haspopup="menu"
                   aria-expanded={accountOpen}
                   onClick={() => setAccountOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--sky-border)] px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--sky-surface-muted)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                  className="sky-press inline-flex items-center gap-2 rounded-full border border-[var(--sky-border)] p-1 text-xs font-medium hover:border-[var(--sky-border-strong)] hover:bg-[var(--sky-surface-muted)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 sm:pr-3"
                 >
-                  <span className="grid h-5 w-5 place-items-center rounded-full bg-sky-700 text-[10px] font-bold text-white">
+                  <span className="grid h-6 w-6 place-items-center rounded-full bg-gradient-to-br from-sky-600 to-indigo-700 text-[10px] font-bold text-white">
                     {user.username.slice(0, 1).toUpperCase()}
                   </span>
                   <span className="hidden sm:inline">
@@ -408,17 +409,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Link
                   href="/login"
                   data-testid="header-signin-link"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 dark:bg-sky-500 dark:text-slate-950"
+                  className="sky-press inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
                 >
                   <LogIn className="h-3.5 w-3.5" />
                   {session?.needsBootstrap ? "Set up owner" : "Sign in"}
                 </Link>
               )}
+              <AnimatePresence>
               {accountOpen && user && (
-                <div
+                <motion.div
                   role="menu"
                   aria-label="Account"
-                  className="absolute right-0 top-full z-40 mt-1 w-56 rounded-lg border border-[var(--sky-border)] bg-[var(--sky-surface)] p-1 text-xs shadow-lg"
+                  initial={{ opacity: 0, y: -4, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
+                  transition={SKY_SPRING}
+                  className="absolute right-0 top-full z-40 mt-2 w-56 origin-top-right rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface)] p-1 text-xs shadow-float"
                 >
                   <div className="px-2.5 py-2">
                     <div className="font-semibold">{user.displayName}</div>
@@ -443,30 +449,43 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     <LogOut className="h-3.5 w-3.5" />
                     Sign out
                   </button>
-                </div>
+                </motion.div>
               )}
+              </AnimatePresence>
             </div>
           </header>
 
-          <main id="main" className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 pb-16 sm:px-8 sm:py-8">
+          <main id="main" className="relative mx-auto w-full max-w-6xl flex-1 px-4 py-6 pb-16 sm:px-8 sm:py-10">
             {children}
           </main>
         </div>
       </div>
 
       {/* Mobile nav drawer */}
+      <AnimatePresence>
       {navOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden" onClick={() => setNavOpen(false)}>
-          <div className="absolute inset-0 bg-black/50" />
-          <aside
+        <motion.div
+          key="mobile-nav"
+          className="fixed inset-0 z-50 lg:hidden"
+          onClick={() => setNavOpen(false)}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, transition: { duration: 0.15 } }}
+        >
+          <div className="absolute inset-0 bg-slate-950/25 backdrop-blur-[2px]" />
+          <motion.aside
             role="dialog"
             aria-modal="true"
             aria-label="Navigation"
-            className="absolute inset-y-0 left-0 w-72 max-w-[85%] overflow-y-auto border-r border-[var(--sky-border)] bg-[var(--sky-surface)] p-4"
+            initial={{ x: -40 }}
+            animate={{ x: 0 }}
+            exit={{ x: -40, transition: { duration: 0.15 } }}
+            transition={SKY_SPRING}
+            className="absolute inset-y-0 left-0 w-72 max-w-[85%] overflow-y-auto border-r border-[var(--sky-border)] bg-white p-4 shadow-float"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-4 flex items-center justify-between">
-              <span className="flex items-center gap-2 font-bold">
+              <span className="sky-title flex items-center gap-2 text-base">
                 <ParachuteLogo className="h-7 w-7" /> Parachute
               </span>
               <button
@@ -478,14 +497,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="mb-4 rounded-lg border border-[var(--sky-border)] bg-[var(--sky-surface-muted)] px-3 py-2 text-xs">
+            <div className="sky-surface mb-4 rounded-xl px-3 py-2 text-xs">
               <div className="font-semibold">Project 1</div>
               <div className="text-[var(--sky-muted)]">{activeEnv}</div>
             </div>
-            {NavLinks}
-          </aside>
-        </div>
+            {renderNav("mobile")}
+          </motion.aside>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       <CommandPalette
         open={paletteOpen}
@@ -514,5 +534,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </SkyModal>
       <FirstRunTour />
     </SkyToastProvider>
+    </MotionConfig>
   );
 }

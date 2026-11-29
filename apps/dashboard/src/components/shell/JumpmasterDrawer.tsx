@@ -66,7 +66,7 @@ export function JumpmasterDrawer({ open, onClose }: { open: boolean; onClose: ()
                   key={s}
                   type="button"
                   onClick={() => ask(s)}
-                  className="rounded-full border border-[var(--sky-border)] px-3 py-1.5 text-xs hover:bg-[var(--sky-surface-muted)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                  className="sky-press rounded-full border border-[var(--sky-border)] px-3 py-1.5 text-xs hover:border-[var(--sky-border-strong)] hover:bg-[var(--sky-surface-muted)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
                 >
                   {s}
                 </button>
@@ -75,15 +75,15 @@ export function JumpmasterDrawer({ open, onClose }: { open: boolean; onClose: ()
           )}
           {turns.map((t) => (
             <div key={t.id} className="space-y-1.5 text-xs">
-              <div className="ml-auto w-fit max-w-[90%] rounded-xl bg-sky-700 px-3 py-2 text-white dark:bg-sky-500 dark:text-slate-950">
+              <div className="ml-auto w-fit max-w-[90%] rounded-2xl rounded-br-md bg-sky-600 px-3 py-2 text-white">
                 {t.question}
               </div>
-              <div className="max-w-[95%] rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface-muted)] px-3 py-2">
-                {t.blocked && <div className="mb-1 font-semibold text-amber-700 dark:text-amber-300">Needs your passkey</div>}
+              <div className="max-w-[95%] rounded-2xl rounded-bl-md border border-[var(--sky-border)] bg-[var(--sky-surface-muted)] px-3 py-2">
+                {t.blocked && <div className="mb-1 font-semibold text-amber-700">Needs your passkey</div>}
                 <div className="whitespace-pre-wrap">{t.reply}</div>
                 {t.aiLabel && <div className="mt-1 text-[11px] text-[var(--sky-muted)]">{t.aiLabel}</div>}
                 {t.approvalUrl && (
-                  <a className="mt-1 inline-block font-semibold text-sky-700 underline dark:text-sky-300" href={t.approvalUrl}>
+                  <a className="mt-1 inline-block font-semibold text-sky-700 underline" href={t.approvalUrl}>
                     Open approval
                   </a>
                 )}
@@ -103,7 +103,7 @@ export function JumpmasterDrawer({ open, onClose }: { open: boolean; onClose: ()
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask about a release…"
-            className="min-w-0 flex-1 rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface)] px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+            className="min-w-0 flex-1 rounded-lg border border-[var(--sky-border)] bg-[var(--sky-surface)] px-3 py-2 text-sm outline-none transition-colors focus:border-sky-500/60 focus-visible:ring-2 focus-visible:ring-sky-500/40"
           />
           <SkyButton type="submit" variant="primary" disabled={busy || !input.trim()} aria-label="Send message">
             <Send className="h-4 w-4" />

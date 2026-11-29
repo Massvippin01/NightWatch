@@ -17,17 +17,17 @@ export interface UnifiedStatusPresentation {
 
 const TONE_CLASSES: Record<UnifiedTone, string> = {
   green:
-    "bg-emerald-500/12 text-emerald-800 border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/35",
+    "bg-emerald-500/12 text-emerald-800 border-emerald-500/30 ",
   sky:
-    "bg-sky-500/12 text-sky-800 border-sky-500/30 dark:bg-sky-400/15 dark:text-sky-300 dark:border-sky-400/35",
+    "bg-sky-500/12 text-sky-800 border-sky-500/30 ",
   amber:
-    "bg-amber-500/15 text-amber-900 border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/35",
+    "bg-amber-500/15 text-amber-900 border-amber-500/35 ",
   orange:
-    "bg-orange-500/15 text-orange-900 border-orange-500/40 dark:bg-orange-500/15 dark:text-orange-300 dark:border-orange-500/40",
+    "bg-orange-500/15 text-orange-900 border-orange-500/40 ",
   red:
-    "bg-red-500/15 text-red-900 border-red-500/35 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/35",
+    "bg-red-500/15 text-red-900 border-red-500/35 ",
   neutral:
-    "bg-slate-200/70 text-slate-800 border-slate-300 dark:bg-slate-800/80 dark:text-slate-300 dark:border-slate-700",
+    "bg-slate-200/70 text-slate-800 border-slate-300 ",
 };
 
 /**

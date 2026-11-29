@@ -146,7 +146,7 @@ export function ReleaseProofTab({
             </SkyButton>
           </div>
         </div>
-        {exportErr && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{exportErr}</p>}
+        {exportErr && <p role="alert" className="text-xs text-red-700">{exportErr}</p>}
         {cases.length === 0 ? (
           <SkyEmptyState title="No captured cases yet" description="The first real failure or shadow mismatch will appear here and become a regression test." />
         ) : (

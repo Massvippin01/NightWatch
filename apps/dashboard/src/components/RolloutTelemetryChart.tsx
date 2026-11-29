@@ -35,24 +35,24 @@ function CustomTooltip({ active, payload, label }: any) {
   const row: ChartDatum = payload[0]?.payload;
 
   return (
-    <div className="rounded-xl border border-zinc-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 shadow-lg text-xs space-y-1.5">
-      <div className="flex items-center justify-between gap-4 border-b border-zinc-100 dark:border-slate-800 pb-1">
-        <span className="font-semibold text-zinc-900 dark:text-slate-100 tabular-nums">{label}</span>
-        <span className="text-zinc-600 dark:text-slate-400">Step {row?.step ?? 0}</span>
+    <div className="rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 shadow-lg text-xs space-y-1.5">
+      <div className="flex items-center justify-between gap-4 border-b border-zinc-100 pb-1">
+        <span className="font-semibold text-zinc-900 tabular-nums">{label}</span>
+        <span className="text-zinc-600">Step {row?.step ?? 0}</span>
       </div>
       <div className="flex items-center justify-between gap-6">
-        <span className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
+        <span className="flex items-center gap-1.5 text-emerald-700">
           <span className="h-2 w-2 rounded-full bg-emerald-500" />
           Current version
         </span>
-        <span className="font-semibold text-zinc-900 dark:text-slate-100 tabular-nums">{row?.currentPct}%</span>
+        <span className="font-semibold text-zinc-900 tabular-nums">{row?.currentPct}%</span>
       </div>
       <div className="flex items-center justify-between gap-6">
-        <span className="flex items-center gap-1.5 text-red-700 dark:text-red-300">
+        <span className="flex items-center gap-1.5 text-red-700">
           <span className="h-2 w-2 rounded-full bg-red-500" />
           New version
         </span>
-        <span className="font-semibold text-zinc-900 dark:text-slate-100 tabular-nums">{row?.newPct}%</span>
+        <span className="font-semibold text-zinc-900 tabular-nums">{row?.newPct}%</span>
       </div>
     </div>
   );
@@ -98,7 +98,7 @@ export function RolloutTelemetryChart({ timeseries }: { timeseries: TimeseriesPo
       <CardHeader>
         <div className="flex flex-wrap items-center gap-4">
           <CardTitle>Error rate: Current version vs New version</CardTitle>
-          <div className="flex items-center gap-4 text-xs text-zinc-600 dark:text-slate-400">
+          <div className="flex items-center gap-4 text-xs text-zinc-600">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
               Current version
@@ -109,14 +109,14 @@ export function RolloutTelemetryChart({ timeseries }: { timeseries: TimeseriesPo
             </span>
           </div>
         </div>
-        <div className="inline-flex rounded-lg border border-zinc-200 dark:border-slate-800 bg-zinc-100 dark:bg-slate-900 p-0.5 text-xs">
+        <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-100 p-0.5 text-xs">
           <button
             type="button"
             onClick={() => setWindowMode("all")}
             className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
               windowMode === "all"
-                ? "bg-white dark:bg-slate-800 text-zinc-950 dark:text-white shadow-sm"
-                : "text-zinc-600 dark:text-slate-400 hover:text-zinc-950 dark:hover:text-white"
+                ? "bg-white text-zinc-950 shadow-sm"
+                : "text-zinc-600 hover:text-zinc-950 "
             }`}
           >
             All ({mapped.length})
@@ -126,8 +126,8 @@ export function RolloutTelemetryChart({ timeseries }: { timeseries: TimeseriesPo
             onClick={() => setWindowMode("recent")}
             className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
               windowMode === "recent"
-                ? "bg-white dark:bg-slate-800 text-zinc-950 dark:text-white shadow-sm"
-                : "text-zinc-600 dark:text-slate-400 hover:text-zinc-950 dark:hover:text-white"
+                ? "bg-white text-zinc-950 shadow-sm"
+                : "text-zinc-600 hover:text-zinc-950 "
             }`}
           >
             Last 20
@@ -136,7 +136,7 @@ export function RolloutTelemetryChart({ timeseries }: { timeseries: TimeseriesPo
       </CardHeader>
       <CardContent>
         {chartData.length === 0 ? (
-          <div className="h-60 flex items-center justify-center rounded-xl border border-dashed border-zinc-200 dark:border-slate-800 text-sm text-zinc-600 dark:text-slate-400">
+          <div className="h-60 flex items-center justify-center rounded-xl border border-dashed border-zinc-200 text-sm text-zinc-600">
             Waiting for live error data from your app...
           </div>
         ) : (

@@ -12,7 +12,7 @@ export function Card({
   return (
     <section
       {...rest}
-      className={`rounded-2xl border border-[var(--sky-border)] bg-[var(--sky-surface)] shadow-sm dark:shadow-none ${className}`}
+      className={`sky-surface rounded-2xl ${className}`}
     >
       {children}
     </section>
@@ -28,7 +28,7 @@ export function CardHeader({
 }) {
   return (
     <div
-      className={`px-6 pt-5 pb-4 border-b border-zinc-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-3 ${className}`}
+      className={`px-6 pt-5 pb-4 border-b border-[var(--sky-border)] flex flex-wrap items-center justify-between gap-3 ${className}`}
     >
       {children}
     </div>
@@ -43,7 +43,7 @@ export function CardTitle({
   className?: string;
 }) {
   return (
-    <h2 className={`text-base font-semibold text-zinc-950 dark:text-white tracking-tight ${className}`}>
+    <h2 className={`text-[15px] font-semibold text-[var(--sky-ink)] tracking-tight ${className}`}>
       {children}
     </h2>
   );
@@ -63,7 +63,7 @@ export function Skeleton({ className = "h-4 w-full" }: { className?: string }) {
   return (
     <div
       aria-hidden="true"
-      className={`animate-pulse rounded-lg bg-zinc-200/80 dark:bg-slate-800/80 ${className}`}
+      className={`sky-shimmer rounded-lg ${className}`}
     />
   );
 }
@@ -91,27 +91,27 @@ export function StatusPill({
   const styles: Record<SemanticTone, { badge: string; dot: string }> = {
     green: {
       badge:
-        "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/35",
-      dot: "bg-emerald-600 dark:bg-emerald-400",
+        "bg-emerald-50 text-emerald-800 border-emerald-200 ",
+      dot: "bg-emerald-600 ",
     },
     amber: {
       badge:
-        "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/35",
-      dot: "bg-amber-500 dark:bg-amber-400",
+        "bg-amber-50 text-amber-800 border-amber-200 ",
+      dot: "bg-amber-500 ",
     },
     red: {
       badge:
-        "bg-red-50 text-red-800 border-red-200 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/35",
-      dot: "bg-red-600 dark:bg-red-400",
+        "bg-red-50 text-red-800 border-red-200 ",
+      dot: "bg-red-600 ",
     },
   };
 
   const s = styles[tone];
   return (
     <span
-      className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs sm:text-sm font-semibold border whitespace-nowrap ${s.badge}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border whitespace-nowrap ${s.badge}`}
     >
-      <span className={`h-2 w-2 rounded-full ${s.dot}`} />
+      <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
       {label}
     </span>
   );
@@ -138,22 +138,22 @@ export function RolloutRail({
 
   return (
     <div className="flex items-center gap-1.5 flex-wrap" aria-label="Rollout stage">
-      <span className="text-xs font-medium text-zinc-600 dark:text-slate-400 mr-1">Rollout</span>
+      <span className="text-xs font-medium text-zinc-600 mr-1">Rollout</span>
       {ROLLOUT_STAGES.map((stage, idx) => {
         const active = effectiveStep === stage.step;
         const passed = effectiveStep > stage.step;
 
         let pill =
-          "bg-zinc-100 text-zinc-600 border-zinc-200 dark:bg-slate-800/70 dark:text-slate-400 dark:border-slate-700";
+          "bg-zinc-100 text-zinc-600 border-zinc-200 ";
         if (active && isStopped) {
           pill =
-            "bg-red-50 text-red-700 border-red-300 dark:bg-red-500/20 dark:text-red-300 dark:border-red-500/50";
+            "bg-red-50 text-red-700 border-red-300 ";
         } else if (active && status === "waiting") {
           pill =
-            "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/50";
+            "bg-amber-50 text-amber-800 border-amber-300 ";
         } else if (active || passed) {
           pill =
-            "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/40";
+            "bg-emerald-50 text-emerald-800 border-emerald-300 ";
         }
 
         return (
@@ -162,7 +162,7 @@ export function RolloutRail({
               {stage.label}
             </span>
             {idx < ROLLOUT_STAGES.length - 1 && (
-              <span className="text-zinc-300 dark:text-slate-700 text-xs">→</span>
+              <span className="text-zinc-300 text-xs">→</span>
             )}
           </React.Fragment>
         );

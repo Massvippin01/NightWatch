@@ -47,7 +47,7 @@ export function AudiencePlanCard({ rollout }: { rollout: PlainRolloutDetail }) {
     <Card>
       <CardHeader>
         <CardTitle className="text-lg">Audience plan</CardTitle>
-        <span className="text-xs sm:text-sm text-zinc-600 dark:text-slate-400">
+        <span className="text-xs sm:text-sm text-zinc-600">
           {whereNow}
         </span>
       </CardHeader>
@@ -62,30 +62,30 @@ export function AudiencePlanCard({ rollout }: { rollout: PlainRolloutDetail }) {
                   key={`${st.name}-${idx}`}
                   className={`rounded-xl border p-3.5 text-sm transition-colors ${
                     isCurrent
-                      ? "border-emerald-400 dark:border-emerald-600 bg-emerald-50/60 dark:bg-emerald-950/30"
+                      ? "border-emerald-400 bg-emerald-50/60 "
                       : isCompleted
-                        ? "border-zinc-200 dark:border-slate-800 bg-zinc-50 dark:bg-slate-900/60"
-                        : "border-zinc-200 dark:border-slate-800 bg-white dark:bg-[#101622]"
+                        ? "border-zinc-200 bg-zinc-50 "
+                        : "border-zinc-200 bg-white "
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-zinc-900 dark:text-slate-100 truncate">
+                    <span className="font-semibold text-zinc-900 truncate">
                       {idx + 1}. {st.name}
                     </span>
                     {isCompleted ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
                     ) : isCurrent ? (
-                      <CircleDot className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <CircleDot className="h-4 w-4 text-emerald-600 shrink-0" />
                     ) : (
-                      <Clock className="h-4 w-4 text-zinc-600 dark:text-slate-400 shrink-0" />
+                      <Clock className="h-4 w-4 text-zinc-600 shrink-0" />
                     )}
                   </div>
-                  <div className="mt-1 text-xs text-zinc-600 dark:text-slate-300">
+                  <div className="mt-1 text-xs text-zinc-600">
                     {st.kind === "segment"
                       ? st.segment || `${st.trait} = ${st.value}`
                       : `${st.percentage}% (${Math.round((st.percentage ?? 0) / 2)}% new)`}
                   </div>
-                  <div className="mt-2 flex items-center gap-2 text-[11px] text-zinc-600 dark:text-slate-400">
+                  <div className="mt-2 flex items-center gap-2 text-[11px] text-zinc-600">
                     <span>{st.holdMinutes}m hold</span>
                     <span>·</span>
                     <span>{st.approval === "auto" ? "auto" : "asks human"}</span>
@@ -99,16 +99,16 @@ export function AudiencePlanCard({ rollout }: { rollout: PlainRolloutDetail }) {
         {(pinned.length > 0 || excludedIds.length > 0 || excludedSegs.length > 0) && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
             {pinned.length > 0 && (
-              <div className="rounded-xl border border-zinc-200 dark:border-slate-800 bg-zinc-50/70 dark:bg-slate-900/50 p-3.5">
-                <div className="flex items-center gap-1.5 font-semibold text-zinc-900 dark:text-slate-100">
-                  <Pin className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5">
+                <div className="flex items-center gap-1.5 font-semibold text-zinc-900">
+                  <Pin className="h-4 w-4 text-emerald-600" />
                   Always on new version (never in stats)
                 </div>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {pinned.map((id) => (
                     <span
                       key={id}
-                      className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-zinc-200 dark:border-slate-700 text-xs font-mono text-zinc-700 dark:text-slate-200"
+                      className="px-2 py-0.5 rounded-md bg-white border border-zinc-200 text-xs font-mono text-zinc-700"
                     >
                       {id}
                     </span>
@@ -118,16 +118,16 @@ export function AudiencePlanCard({ rollout }: { rollout: PlainRolloutDetail }) {
             )}
 
             {(excludedIds.length > 0 || excludedSegs.length > 0) && (
-              <div className="rounded-xl border border-zinc-200 dark:border-slate-800 bg-zinc-50/70 dark:bg-slate-900/50 p-3.5">
-                <div className="flex items-center gap-1.5 font-semibold text-zinc-900 dark:text-slate-100">
-                  <ShieldOff className="h-4 w-4 text-zinc-600 dark:text-slate-400" />
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5">
+                <div className="flex items-center gap-1.5 font-semibold text-zinc-900">
+                  <ShieldOff className="h-4 w-4 text-zinc-600" />
                   Always on current version (never in stats)
                 </div>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {excludedIds.map((id) => (
                     <span
                       key={id}
-                      className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-zinc-200 dark:border-slate-700 text-xs font-mono text-zinc-700 dark:text-slate-200"
+                      className="px-2 py-0.5 rounded-md bg-white border border-zinc-200 text-xs font-mono text-zinc-700"
                     >
                       {id}
                     </span>
@@ -135,7 +135,7 @@ export function AudiencePlanCard({ rollout }: { rollout: PlainRolloutDetail }) {
                   {excludedSegs.map((seg, i) => (
                     <span
                       key={`${seg.name || seg.trait}-${i}`}
-                      className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-zinc-200 dark:border-slate-700 text-xs font-mono text-zinc-700 dark:text-slate-200"
+                      className="px-2 py-0.5 rounded-md bg-white border border-zinc-200 text-xs font-mono text-zinc-700"
                     >
                       {seg.segment || `${seg.trait}=${seg.value}`}
                     </span>
@@ -151,14 +151,14 @@ export function AudiencePlanCard({ rollout }: { rollout: PlainRolloutDetail }) {
             {partialRollbacks.map((pr, idx) => (
               <div
                 key={`${pr.trait}-${pr.value}-${idx}`}
-                className="flex items-start gap-2.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 p-3.5 text-sm text-amber-950 dark:text-amber-100"
+                className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-950"
               >
-                <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
                 <div>
                   <div className="font-semibold">
                     Stopped for {pr.humanLabel} only ({pr.trait} = {pr.value})
                   </div>
-                  <div className="text-xs text-amber-800 dark:text-amber-200 mt-0.5">
+                  <div className="text-xs text-amber-800 mt-0.5">
                     {pr.auto ? "Stopped automatically by Parachute" : `Stopped by @${pr.actor}`} · Healthy users kept rolling out.
                   </div>
                 </div>

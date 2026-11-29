@@ -2,7 +2,9 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useDialogA11y } from "@/components/ui/sky";
+import { AnimatePresence, motion } from "framer-motion";
+import { Search } from "lucide-react";
+import { SKY_SPRING, useDialogA11y } from "@/components/ui/sky";
 
 interface Item {
   id: string;
@@ -53,21 +55,6 @@ export function CommandPalette({
       { id: "audit", label: "Open audit log", hint: "g a", run: go("/audit") },
       { id: "design", label: "Open design system", hint: "", run: go("/design") },
       { id: "chat", label: "Ask Jumpmaster", hint: "Ctrl J", run: onAskJumpmaster },
-      {
-        id: "theme",
-        label: "Toggle light / dark",
-        hint: "t",
-        run: () => {
-          const next = !document.documentElement.classList.contains("dark");
-          document.documentElement.classList.toggle("dark", next);
-          try {
-            localStorage.setItem("nw-theme", next ? "dark" : "light");
-          } catch {
-            /* ignore */
-          }
-          onClose();
-        },
-      },
       { id: "keys", label: "Keyboard shortcuts", hint: "?", run: onShortcuts },
     ];
     const rel = flags.map<Item>((f) => ({
@@ -81,21 +68,33 @@ export function CommandPalette({
 
   const shown = items.filter((i) => i.label.toLowerCase().includes(q.trim().toLowerCase()));
 
-  if (!open) return null;
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-start justify-center bg-black/50 p-4 pt-[12vh] backdrop-blur-sm"
+    <AnimatePresence>
+    {open && (
+    <motion.div
+      key="palette"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0, transition: { duration: 0.12 } }}
+      transition={{ duration: 0.15 }}
+      className="fixed inset-0 z-[60] flex items-start justify-center bg-slate-950/25 p-4 pt-[12vh] backdrop-blur-sm"
       onClick={onClose}
     >
-      <div
+      <motion.div
         ref={ref}
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg overflow-hidden rounded-2xl border border-[var(--sky-border)] bg-[var(--sky-surface)] shadow-2xl"
+        initial={{ opacity: 0, scale: 0.97, y: -8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.12 } }}
+        transition={SKY_SPRING}
+        className="w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--sky-border)] bg-[var(--sky-surface)] shadow-float"
       >
+        <div className="flex items-center gap-3 border-b border-[var(--sky-border)] px-4">
+        <Search className="h-4 w-4 shrink-0 text-[var(--sky-muted)]" aria-hidden="true" />
         <input
           autoFocus
           role="combobox"
@@ -120,9 +119,11 @@ export function CommandPalette({
               shown[idx]?.run();
             }
           }}
-          className="w-full border-b border-[var(--sky-border)] bg-transparent px-4 py-3.5 text-sm outline-none placeholder:text-[var(--sky-muted)]"
+          className="w-full bg-transparent py-4 text-[15px] outline-none placeholder:text-[var(--sky-muted)]"
         />
-        <ul id="palette-list" role="listbox" className="max-h-80 overflow-y-auto p-1.5">
+        <kbd className="rounded-md border border-[var(--sky-border)] px-1.5 py-px text-[10px] text-[var(--sky-muted)]">Esc</kbd>
+        </div>
+        <ul id="palette-list" role="listbox" className="sky-scroll max-h-80 overflow-y-auto p-1.5">
           {shown.length === 0 && (
             <li className="px-3 py-6 text-center text-xs text-[var(--sky-muted)]">No match. Try “releases” or a flag name.</li>
           )}
@@ -133,16 +134,18 @@ export function CommandPalette({
               aria-selected={i === idx}
               onMouseEnter={() => setIdx(i)}
               onClick={it.run}
-              className={`flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-sm ${
-                i === idx ? "bg-sky-500/12 text-sky-900 dark:bg-sky-400/15 dark:text-sky-100" : ""
+              className={`relative flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-sm ${
+                i === idx ? "bg-sky-50 text-sky-800" : "text-[var(--sky-muted)]"
               }`}
             >
-              <span>{it.label}</span>
-              {it.hint && <kbd className="rounded bg-[var(--sky-surface-muted)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--sky-muted)]">{it.hint}</kbd>}
+              <span className="relative">{it.label}</span>
+              {it.hint && <kbd className="relative rounded-md border border-[var(--sky-border)] px-1.5 py-px font-mono text-[10px] text-[var(--sky-muted)]">{it.hint}</kbd>}
             </li>
           ))}
         </ul>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
+    )}
+    </AnimatePresence>
   );
 }

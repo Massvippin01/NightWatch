@@ -48,7 +48,7 @@ export function FirstRunTour() {
   return (
     <SkyModal open={open} title="Welcome to Parachute" onClose={finish}>
       <div data-testid="first-run-tour" className="space-y-4">
-        <div className="text-xs font-semibold uppercase tracking-wider text-[var(--sky-muted)]">
+        <div className="text-xs font-semibold text-[var(--sky-muted)]">
           Step {step + 1} of {STEPS.length}
         </div>
         <h3 className="text-lg font-bold">{s.title}</h3>
