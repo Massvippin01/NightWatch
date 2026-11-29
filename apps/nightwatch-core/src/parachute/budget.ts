@@ -71,7 +71,7 @@ function sameSegmentList(a: SegmentRuleSpec[], b: SegmentRuleSpec[]): boolean {
 }
 
 function buildApprovalUrl(flag: string, baseUrl?: string): string {
-  const root = (baseUrl || process.env.PARACHUTE_DASHBOARD_URL || "http://localhost:3001").replace(/\/$/, "");
+  const root = (baseUrl || process.env.PARACHUTE_DASHBOARD_URL || process.env.PARACHUTE_PUBLIC_URL || "http://localhost:3001").replace(/\/$/, "");
   return `${root}/releases/${encodeURIComponent(flag)}?approve_budget=1`;
 }
 

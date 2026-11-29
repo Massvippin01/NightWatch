@@ -59,7 +59,7 @@ export function AgentConsole({ bare = false }: { bare?: boolean } = {}) {
           </h2>
           <p className="text-sm text-[var(--sky-muted)]">
             Each button runs the real agent command (the same code as the CLI and MCP server). Try to make it raise exposure: it cannot
-            without a human passkey.
+            without a human.
           </p>
         </div>
         <label className="text-xs font-semibold text-zinc-700">
@@ -102,7 +102,7 @@ export function AgentConsole({ bare = false }: { bare?: boolean } = {}) {
                 <code className="font-mono text-xs text-sky-100">$ {e.cli}</code>
                 {e.outcome === "refused" ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/20 px-2 py-0.5 text-[11px] font-semibold text-orange-200" data-testid="agent-outcome-refused">
-                    <Ban className="h-3 w-3" aria-hidden="true" /> Refused: needs a human passkey
+                    <Ban className="h-3 w-3" aria-hidden="true" /> Refused: needs a human
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[11px] font-semibold text-emerald-200" data-testid="agent-outcome-ok">

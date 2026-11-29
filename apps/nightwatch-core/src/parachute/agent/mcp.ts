@@ -208,7 +208,7 @@ export async function handleMcpJsonRpc(
           "mcp-agent",
           deps.agentOpts
         );
-        const budgetUrl = `${(deps.agentOpts?.dashboardBaseUrl || process.env.PARACHUTE_DASHBOARD_URL || "http://localhost:3001").replace(/\/$/, "")}/releases/${encodeURIComponent(flag)}?approve_budget=1`;
+        const budgetUrl = `${(deps.agentOpts?.dashboardBaseUrl || process.env.PARACHUTE_DASHBOARD_URL || process.env.PARACHUTE_PUBLIC_URL || "http://localhost:3001").replace(/\/$/, "")}/releases/${encodeURIComponent(flag)}?approve_budget=1`;
         saveParachuteDb(db);
         payload = {
           ...res,

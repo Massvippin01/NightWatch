@@ -481,7 +481,9 @@ export async function runSandboxAgent(db: ParachuteDbState, sync: FlagsmithSyncA
     output = res;
   }
   appendAuditLog(db, { flag, category: "agent", action: `agent_console_${command}`, actor: "sandbox-agent-console", detail: `${cli} -> ${outcome}` });
-  return { command, flag, cli, outcome, output };
+  // In the sandbox a human approves with a click, so say "human approval" where production says "passkey".
+  const worded = JSON.parse(JSON.stringify(output).replace(/a passkey-signed autonomy budget/g, "a human-approved budget").replace(/approve with a passkey/g, "approve as a human").replace(/Sign a fresh passkey/g, "Ask a human"));
+  return { command, flag, cli, outcome, output: worded };
 }
 
 /** Story step 3 on the hosted demo: a signed-in human (or a fresh demo account) approves the budget with a click. */
