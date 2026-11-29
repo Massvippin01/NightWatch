@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 /**
- * Parachute benchmark (docs/MASTER.md section 8): same harness, same traffic, same seeds, three strategies.
+ * Parachute benchmark (results: docs/benchmark-parachute.md): same harness, same traffic, same seeds, three strategies.
  *   plain   - percentage rollout 5 -> 25 -> 50 %, rollback when the canary error rate crosses 2 %, checked every 30 s
  *   breaker - same ramp, "5 failures in a row of the new code -> flag off"
  *   parachute - same ramp inside a signed budget, SDK parachute (the REAL @parachute-dev/sdk release()),

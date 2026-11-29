@@ -152,7 +152,7 @@ function describeStatusLabel(state: RolloutState, brakeDecision: BrakeDecision):
 }
 
 /**
- * Format the single status comment edited in place (PLAN.md 6.7 exact layout).
+ * Format the single status comment edited in place.
  */
 export function formatStatusComment(ctx: GithubStatusContext): string {
   const { state, data, brakeDecision, usersProtected, estimatedErrorsPrevented } = ctx;
@@ -203,7 +203,7 @@ export function formatStatusComment(ctx: GithubStatusContext): string {
 }
 
 /**
- * Format decision comments posted only when human action is required (PLAN.md 6.3 & 6.7).
+ * Format decision comments posted only when human action is required.
  */
 export function formatDecisionComment(
   kind:
@@ -347,7 +347,7 @@ export class GithubRolloutClient {
   }
 
   /**
-   * Enforce write-access safety rules (PLAN.md Section 2):
+   * Enforce write-access safety rules:
    * - Ignore bots and the token's own user silently
    * - Accept only admin / maintain / write collaborators
    */

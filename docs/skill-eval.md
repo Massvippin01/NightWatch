@@ -41,9 +41,9 @@ The plan card was most of the token cost, so `parachute agent plan --json --brie
 
 | Part | Characters | Approx. tokens |
 |---|---:|---:|
-| `SKILL.md` loaded into context | 4,764 | 1,190 |
+| `SKILL.md` loaded into context | 5,141 | 1,285 |
 | 7 commands typed | about 430 | 110 |
 | CLI output read (step 1 with `--brief`, steps 2 to 7 as above) | about 5,330 | 1,330 |
-| **Total** | **about 10,520** | **about 2,630** |
+| **Total** | **about 10,900** | **about 2,725** |
 
-That is about 46% fewer tokens for the same job. Still an estimate at 4 characters per token, not a metered count.
+That is about 44% fewer tokens for the same job. Still an estimate at 4 characters per token, not a metered count.

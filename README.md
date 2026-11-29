@@ -1,64 +1,76 @@
 <p align="center">
-  <img src="docs/logo.svg" alt="Parachute logo" width="68" />
+  <img src="docs/logo.svg" alt="Parachute logo" width="72" />
 </p>
 
 <h1 align="center">Parachute</h1>
 
-<p align="center"><strong>Parachute lets teams — and their AI coding agents — ship risky code without risking users.<br/>Rehearse. Release. Rescue.</strong></p>
+<p align="center"><strong>The first user is saved, not the fifth.</strong><br/>Parachute lets teams, and their AI coding agents, ship risky code without risking users.<br/>Rehearse. Release. Rescue.</p>
 
 <p align="center">
   <a href="https://github.com/Massvippin01/NightWatch/actions/workflows/ci.yml"><img src="https://github.com/Massvippin01/NightWatch/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-All%20rights%20reserved-red.svg" alt="License: All rights reserved" /></a>
+  <img src="https://img.shields.io/badge/built%20on-Flagsmith-3B6CF6.svg" alt="Built on Flagsmith" />
+  <img src="https://img.shields.io/badge/pnpm%20prove-7%2F7%20pass-12B76A.svg" alt="pnpm prove 7/7" />
+</p>
+
+<p align="center">
+  <a href="https://massvippin01.github.io/NightWatch/"><strong>🌐 Website</strong></a> ·
+  <a href="https://parachute-dashboard-ruby.vercel.app/demo"><strong>▶ Live demo (no sign-up)</strong></a> ·
+  <a href="https://massvippin01.github.io/NightWatch/replay/">Recorded replay</a> ·
+  <a href="#quickstart">Self-host in one command</a>
 </p>
 
 <p align="center"><img src="docs/parachute-opening.gif" alt="The user river: each dot is a recent user; red means the new code failed, the parachute opens and they land safely on the current version" width="760" /></p>
 
-<p align="center">
-  <a href="https://massvippin01.github.io/NightWatch/"><strong>Website</strong></a> ·
-  <a href="https://massvippin01.github.io/NightWatch/replay/">Recorded replay (no setup)</a> ·
-  <a href="https://parachute-dashboard-ruby.vercel.app/demo"><strong>Live demo</strong></a> ·
-  Video: <em>placeholder, added at submission</em> ·
-  <a href="https://codespaces.new/Massvippin01/NightWatch">Open in Codespaces</a> ·
-  <a href="#quickstart">One-command self-host</a>
-</p>
-
-Built for the WeMakeDevs x Flagsmith "Toggle Wars" hackathon. The agent is called **Jumpmaster**. Everything below is measured and reproducible from this repo; limits are listed honestly at the end.
+Built for the WeMakeDevs x Flagsmith **"Toggle Wars"** hackathon, entered in **Track 2 (AI Agents and Feature Flags)** as the main track, plus Tracks 1, 3 and 4. The agent is called **Jumpmaster**. Everything below is measured and reproducible from this repo; the limits are listed honestly at the end.
 
 ---
 
-## Judges: 3-minute tour
+## Try it in 2 minutes
 
-**What it is, in two lines.** You wrap a risky function once with `release()`. Parachute keeps the old code (`current`) and the new code (`next`) side by side behind a Flagsmith flag, tests the new code on copies of real traffic, and, if it still fails for a user, answers that same request with the old code.
+1. Open the **[website](https://massvippin01.github.io/NightWatch/)** and flip the parachute switch: off, every failure reaches a user; on, each failing request is answered by the old code.
+2. Click **Try the live demo** (or go to **[/demo](https://parachute-dashboard-ruby.vercel.app/demo)**). No account needed.
+3. **Watch a release go wrong, safely:** press *Play the story*, click **Approve as a human** when asked, and watch the rescue.
+4. **Try to make the AI agent cheat:** ask it to start a rollout or raise exposure. It is refused and hands you an approval link.
+5. **Break it yourself**, **review a real pull request**, or **Connect** your own flag: it is created in Flagsmith Cloud in seconds.
 
-**The rule:** *Exposure is the line.* Agents can lower exposure on their own. Raising exposure beyond a passkey-signed budget needs a human fingerprint. No API key, CLI flag, MCP tool or chat message can get around that (`403`).
+The free hosted server sleeps when idle; the first visit can take about a minute to wake.
 
-**Track 2 at a glance** (each judging point, and where to check it)
+## What it is, in two lines
+
+You wrap a risky function once with `release()`. Parachute keeps the old code (`current`) and the new code (`next`) side by side behind a Flagsmith flag, tests the new code on copies of real traffic, and, if it still fails for a user, answers that same request with the old code.
+
+**The rule:** *Exposure is the line.* The agent can lower exposure on its own. Raising exposure beyond limits a human approved is refused (`403` or `needs_human`) on every interface: API keys, CLI, MCP and chat. In production the approval is a WebAuthn passkey bound to that exact change; on the live demo it is a one-click human approval.
+
+## Hackathon tracks
+
+### Track 2 · AI Agents and Feature Flags (main track)
 
 | Judged on | What Parachute does | Check it |
 |---|---|---|
-| Uses the Flagsmith CLI, API or MCP | Jumpmaster runs through a CLI (`parachute agent plan\|apply\|status\|explain\|lower-risk\|request-exposure`), an HTTP API and an MCP server (`parachute mcp`: `plan_release`, `request_budget`, `release_status`, `explain`, `explain_user`, `lower_exposure`). Flagsmith changes go through the Flagsmith API and CLI. | `apps/nightwatch-core/src/cli.ts`, `src/parachute/agent/mcp.ts` |
-| Saves real time | PR in, plan card out: 5 of 5 accurate plans in 4 steps with 1 human click (minutes saved are an estimate). On 20 real open-source PRs it found 94 risky functions and wrote a suggestion for each. | [docs/agent-eval.md](docs/agent-eval.md), [docs/field-test.md](docs/field-test.md) |
-| A human approves changes | The agent may lower exposure on its own. Raising it past a passkey-signed budget is refused (`403` or `needs_human` with an approval link) on every interface. | `pnpm prove` (G7), [docs/release-budget.md](docs/release-budget.md) |
-| Clear output | Plan card before acting, verified result after, `status --json` in about 80 tokens, a cause card with a fix PR linked to its replay test. | `pnpm parachute agent status --json` |
-| Flagsmith does real work | Companion flags, identity overrides (per-user quarantine), segment overrides, Feature Health, Experimentation, local evaluation. | [How we use Flagsmith](#how-we-use-flagsmith) |
+| Uses the Flagsmith CLI, API or MCP | Jumpmaster runs through a CLI (`parachute agent plan\|apply\|status\|explain\|lower-risk\|request-exposure`), an HTTP API and an MCP server (`parachute mcp`: `plan_release`, `request_budget`, `release_status`, `explain`, `explain_user`, `lower_exposure`). Every Flagsmith change goes through the Flagsmith API and CLI. | [Live demo, step 2](https://parachute-dashboard-ruby.vercel.app/demo), `apps/nightwatch-core/src/cli.ts`, `src/parachute/agent/mcp.ts` |
+| Saves real time | PR in, plan card out: 5 of 5 accurate plans in 4 steps with 1 human click (minutes saved are an estimate). On 20 real open-source PRs it found 94 risky functions and wrote a suggestion for each. Reviews a public PR in about 2 seconds. | [docs/agent-eval.md](docs/agent-eval.md), [docs/field-test.md](docs/field-test.md) |
+| A human approves changes | The agent may lower exposure, quarantine users and stop a segment by itself. Starting a rollout or raising exposure past the approved limits is refused on every interface. Even a human cannot ship code whose proof gate fails. | `pnpm prove` (G5, G7), [docs/release-budget.md](docs/release-budget.md) |
+| Clear output | Plan card before acting, verified result after, `status --json` in about 80 tokens, a cause card with a fix PR linked to its replay test, every step in the audit log. | `pnpm parachute agent status --json` |
+| Flagsmith does real work | Companion flags, identity overrides (per-user quarantine), segment overrides, Feature Health, Experimentation, local evaluation, feature versioning. | [How we use Flagsmith](#how-we-use-flagsmith) |
 
-**The other tracks we enter**
+On GitHub, Jumpmaster narrates each rollout on the issue, waits for a human before going further, and opens the stale-flag cleanup pull request when a flag is done.
 
-| Track | In one line | Check it |
-|---|---|---|
-| 1. Test Something Real | Pre-registered pricing experiment (power calculation, 1,400 users) in Flagsmith Experimentation: checkout +29% with chance to win 99.8%, yet the `mismatch` guardrail (2.03% over a 2% limit) says keep the old pricing and investigate first. | [docs/track1/experiment.md](docs/track1/experiment.md), [plan](docs/track1/plan.md) |
-| 3. Open-source Flagsmith | The whole product runs on self-hosted Flagsmith with one `docker compose up` (Flagsmith API, task processor, Postgres, Parachute core, dashboard, demo shop), or in Codespaces. | [Quickstart](#quickstart), [docs/deploy.md](docs/deploy.md) |
-| 4. Agent Skills | [`skills/parachute-rollout/SKILL.md`](skills/parachute-rollout/SKILL.md) takes a coding agent through plan, hand-off, watch, explain and lower risk with the CLIs; a human must approve any raise. About 2,630 tokens for the whole job (estimate). | [docs/skill-eval.md](docs/skill-eval.md) |
+### Track 1 · Test Something Real
 
-**How it differs.** Guarded rollouts (LaunchDarkly, and several entries here) stop a rollout after users fail. Parachute rescues the failing request itself with the old code, so the first user is saved. It also bounds the agent with a cryptographic, passkey-signed budget rather than a chat-style "approve?" prompt.
+A pre-registered pricing experiment in Flagsmith Experimentation: a power calculation first (550 users per arm), then 1,400 users split 50/50. Checkout rose from 29.1% to 37.5% (+29.0%, 95% interval +9.6% to +48.3%, chance to win > 99%), but the `mismatch` guardrail reached 2.03%, over the 2% limit fixed in advance, so the decision is to keep the old pricing and investigate first. Details: [docs/track1/experiment.md](docs/track1/experiment.md), [plan](docs/track1/plan.md).
 
-**The three wows**
+### Track 3 · Build on Open Source Flagsmith
 
-1. **The first user is saved, not the fifth.** A crash in the new code opens the parachute inside the request: the old code answers and the user still gets a 200. The animation shows the user river ([docs/parachute-opening.gif](docs/parachute-opening.gif)); the live run is `pnpm video-demo`.
-2. **A human signs a budget with a passkey; the agent works inside it.** Jumpmaster advances exposure step by step while proof holds; an attempt to go past the budget is refused.
-3. **A wrong-price bug is found with 0 users exposed.** Shadow mode runs the new code silently, diffs it against the old, and exports the failing case as a replay test.
+The whole product runs on self-hosted Flagsmith with one `docker compose up`: the official Flagsmith API, task processor and Postgres, plus Parachute's core, dashboard and a demo shop. Around it: SDK integrations (Node and Python), a dashboard, the agent, a 2-minute connect wizard, a GitHub Action proof gate, and a Postgres storage adapter. See [Quickstart](#quickstart) and [docs/deploy.md](docs/deploy.md).
 
-**Benchmark headline** (7 bug scenarios x 5 runs, simulated traffic, same seeds for every strategy), users harmed:
+### Track 4 · Flagsmith Agent Skills
+
+[`skills/parachute-rollout/SKILL.md`](skills/parachute-rollout/SKILL.md) takes a coding agent through a whole guarded rollout. About 2,725 tokens for the full job (estimate); see [The agent skill](#the-agent-skill) and [docs/skill-eval.md](docs/skill-eval.md).
+
+**How it differs.** Guarded rollouts (LaunchDarkly, and several other entries) stop a rollout after users fail. Parachute rescues the failing request itself with the old code, so the first user is saved, and it bounds the agent with human-approved limits it cannot exceed.
+
+**Benchmark** (7 bug scenarios x 5 runs, simulated traffic, same seeds for every strategy), users harmed:
 
 | Plain % rollout + rollback | 5-in-a-row breaker | **Parachute (Rehearse, Release, Rescue)** |
 |---:|---:|---:|
@@ -102,6 +114,17 @@ One core, three interfaces, same rules: a **CLI** (`parachute agent ...`), an **
 - **Where a human approves:** applying shadow mode, raising exposure, un-quarantining. The agent can lower exposure, quarantine and stop a segment by itself, logged with the CLI command it ran.
 - AI is optional. Math decides; AI only writes or explains, labeled "AI draft, may be wrong".
 
+## The agent skill
+
+[`skills/parachute-rollout/`](skills/parachute-rollout/) is an Agent Skill (the folder is named after the skill, as the Agent Skills spec requires). It teaches a coding agent the whole guarded-rollout workflow with the Parachute and Flagsmith CLIs:
+
+1. **Plan** from a diff: `parachute agent plan --file <path> --flag <name> --json --brief` (about 150 tokens).
+2. **Hand off** to a human: `agent apply` and `agent request-exposure` are refused and return an approval link; the agent passes it on instead of retrying.
+3. **Watch** and **explain**: `agent status --json` (about 80 tokens) and `agent explain --json`.
+4. **Lower risk** on its own when something breaks: `agent lower-risk --action stop_segment|quarantine|lower_mode`.
+
+To use it, copy `skills/parachute-rollout/` into your coding agent's skills folder (any agent that supports the Agent Skills format), or connect the MCP server instead (`node apps/nightwatch-core/dist/cli.js mcp`). Measured run with token count: [docs/skill-eval.md](docs/skill-eval.md).
+
 ## How we use Flagsmith
 
 | Flagsmith feature | What Parachute does with it |
@@ -112,7 +135,8 @@ One core, three interfaces, same rules: a **CLI** (`parachute agent ...`), an **
 | Identity overrides (`use_identity_overrides_in_local_eval`) | Per-user quarantine after a failure |
 | Segments and segment overrides | Containment (for example stop for `guest` only) |
 | Feature Health | Webhook provider marks `pc_<flag>` Unhealthy / Healthy |
-| Experimentation | Events `checkout`, `parachute`, `mismatch` as metrics; one real test in [docs/track1/experiment.md](docs/track1/experiment.md) |
+| Experimentation | Events `checkout`, `parachute`, `mismatch` as metrics; a pre-registered experiment in [docs/track1/experiment.md](docs/track1/experiment.md) |
+| Feature versioning (Flagsmith Cloud) | Changes are published as new feature versions when an environment uses v2 versioning |
 | Code references | Best-effort push of file and line references for `pc_<flag>` |
 
 ## Proof
@@ -205,7 +229,7 @@ Sessions use `HttpOnly; SameSite=Strict` cookies plus CSRF. Captured data is opt
 - **Post-commit harm** is not prevented: after a payment is captured or an email sent, a fallback would repeat it, so the first failing user is not saved (26 users in the benchmark).
 - A logic bug in a **new** feature is only caught if you rehearse it or define an invariant; without a rehearsal the benchmark missed it 5/5.
 - Data already written wrongly cannot be undone by a flag. Code not wrapped in `release()` is invisible. Hangs and out-of-memory kills are only visible in aggregate.
-- Nothing is deployed yet; the hosted live demo (`/demo`) was verified locally only. Full table: [docs/SPEC.md](docs/SPEC.md).
+- The live demo runs on free hosting (Vercel, Render, Neon, Flagsmith Cloud). It sleeps when idle, and its customers are simulated; the decisions, rescues and Flagsmith changes are real. Full table: [docs/SPEC.md](docs/SPEC.md).
 
 ## Roadmap
 
@@ -215,4 +239,8 @@ Flag-combination forensics, an explain-user history timeline, an editor extensio
 
 Built on [Flagsmith](https://flagsmith.com) (flags, local evaluation, identity overrides, segments, Feature Health, Experimentation, CLI). Ideas borrowed with thanks: shadow/dark launching and replay testing from traffic-mirroring practice, always-valid sequential testing (mixture SPRT) from the A/B testing literature, and WebAuthn passkeys for human approval.
 
-Docs: [docs/MASTER.md](docs/MASTER.md) · [docs/SPEC.md](docs/SPEC.md) · [docs/GAP.md](docs/GAP.md) · [CHANGELOG.md](CHANGELOG.md) · [LICENSE](LICENSE) (MIT)
+Docs: [Using it in your app](docs/using-it-in-your-app.md) · [Configuration](docs/configuration.md) · [Deploy](docs/deploy.md) · [Proof engine](docs/proof-engine.md) · [Security](docs/security.md) · [Spec](docs/SPEC.md) · [Changelog](CHANGELOG.md)
+
+## License
+
+Copyright (c) 2026 Vippin Antony P. **All rights reserved.** This repository is public for viewing and evaluation only (including by the hackathon judges); copying, modifying, redistributing or using any part of it requires written permission. See [LICENSE](LICENSE).

@@ -16,3 +16,7 @@ build/
 coverage/
 .DS_Store
 reports/video-demo/
+
+# Runtime output
+reports/
+*.tsbuildinfo

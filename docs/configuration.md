@@ -1,6 +1,6 @@
 # Configuration Reference
 
-All Nightwatch configuration lives in `.env` (see `.env.example` for defaults).
+All Parachute configuration lives in `.env` (see `.env.example` for defaults).
 
 ## Flagsmith & Database
 - `FLAGSMITH_API_URL`: Self-hosted Flagsmith API base (`http://localhost:8000/api/v1/`).
@@ -37,5 +37,5 @@ All Nightwatch configuration lives in `.env` (see `.env.example` for defaults).
 - `APP_BASE_URL`: Target base URL polled by synthetic preflight HTTP steps (defaults to `DEMO_SHOP_URL` or `http://localhost:3000`; `http://demo-shop:3000` inside Docker).
 - `preflight.traits`: Traits used for 7-day SQL cohort discovery (default: `user_type`, `platform`). Falls back to `preflight.cohorts` in `nightwatch.yml` when recent traffic is absent.
 - `preflight.identities_per_cohort`: Synthetic identities created and temporarily overridden per cohort (default: `3`).
-- `preflight.signed_header_secret`: Optional secret to emit signed `X-Nightwatch-Test` HMAC-SHA256 headers (`NODE_ENV !== "production"`) alongside demo-shop cookies (`nightwatch_user_id`, `nw_synthetic`, `nw_user_type`, `nw_platform`, `nw_country`).
+- `preflight.signed_header_secret`: Optional secret to emit signed `X-Parachute-Test` HMAC-SHA256 headers (`NODE_ENV !== "production"`) alongside demo-shop cookies (`nightwatch_user_id`, `nw_synthetic`, `nw_user_type`, `nw_platform`, `nw_country`).
 - `preflight.flows`: HTTP steps (`method`, `path`, optional `body`, `expect_status`) using `{{identity}}`, `{{trait}}`, `{{value}}`, and `{{flag}}` placeholders. All synthetic identities carry `nightwatch_synthetic=true` and are deleted immediately after preflight and on watch loop startup.

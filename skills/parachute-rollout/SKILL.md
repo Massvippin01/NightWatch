@@ -1,6 +1,11 @@
 ---
 name: parachute-rollout
-description: Ship features safely with Parachute ("Every Flagsmith flag gets a parachute") behind self-hosted Flagsmith. Coding agents use Parachute CLI (`parachute agent ...`) and MCP (`parachute mcp`) to inspect diffs, plan `release()` wrappers, watch telemetry, explain failures, and lower risk autonomously — while ONLY humans approve shadow/live/released promotions in the Dashboard.
+description: Run a guarded Flagsmith rollout with Parachute and its agent Jumpmaster. Use when shipping or changing risky code behind a Flagsmith feature flag, when planning a rollout from a pull request or diff, when a release is failing and risk must be lowered, or when asked why a user sees a flag value. The agent plans, watches, explains and lowers risk with the Parachute and Flagsmith CLIs; only a human may start a rollout or raise exposure.
+license: Proprietary, all rights reserved. See LICENSE in the repository root.
+compatibility: Needs Node 20+, the Parachute CLI (pnpm parachute, i.e. node apps/nightwatch-core/dist/cli.js), a running Parachute core and a Flagsmith instance (self-hosted or Cloud).
+metadata:
+  author: Vippin Antony P
+  version: "1.1"
 ---
 
 # Parachute Agent & Guarded Rollout Skill
