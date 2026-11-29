@@ -16,7 +16,7 @@
 <p align="center">
   <a href="https://massvippin01.github.io/NightWatch/"><strong>Website</strong></a> ·
   <a href="https://massvippin01.github.io/NightWatch/replay/">Recorded replay (no setup)</a> ·
-  Live dashboard: <em>placeholder, added at submission</em> ·
+  <a href="https://parachute-dashboard-ruby.vercel.app/demo"><strong>Live demo</strong></a> ·
   Video: <em>placeholder, added at submission</em> ·
   <a href="https://codespaces.new/Massvippin01/NightWatch">Open in Codespaces</a> ·
   <a href="#quickstart">One-command self-host</a>

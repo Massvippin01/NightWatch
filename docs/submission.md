@@ -27,9 +27,7 @@ https://github.com/Massvippin01/NightWatch
 
 ## Live demo URL
 
-[PLACEHOLDER: dashboard URL after the Render / Vercel / Neon deploy in docs/deploy.md. Fallback: the recorded replay on GitHub Pages, https://massvippin01.github.io/NightWatch/replay/ once Pages is enabled.]
-
----
+https://parachute-dashboard-ruby.vercel.app/demo (dashboard on Vercel, core on Render, state in Neon, Flagsmith Cloud). Website: https://massvippin01.github.io/NightWatch/ . Recorded replay (no backend): https://massvippin01.github.io/NightWatch/replay/ . The free Render core sleeps when idle; the first visit can take about a minute.
 
 ## What did you build, and what problem does it solve? Who would use it, and how does it work?
 
