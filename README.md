@@ -11,7 +11,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
 </p>
 
-<p align="center"><img src="docs/parachute-opening.gif" alt="A guest's request crashes the new code; the parachute opens and the user still gets a 200" width="760" /></p>
+<p align="center"><img src="docs/parachute-opening.gif" alt="The user river: each dot is a recent user; red means the new code failed, the parachute opens and they land safely on the current version" width="760" /></p>
 
 <p align="center">
   Live demo: <em>placeholder, added at submission</em> ·
@@ -33,7 +33,7 @@ Built for the WeMakeDevs x Flagsmith "Toggle Wars" hackathon. The agent is calle
 
 **The three wows**
 
-1. **The first user is saved, not the fifth.** A guest crash opens the parachute inside the request: the user gets a 200 ([docs/parachute-opening.gif](docs/parachute-opening.gif)).
+1. **The first user is saved, not the fifth.** A crash in the new code opens the parachute inside the request: the old code answers and the user still gets a 200. The animation shows the user river ([docs/parachute-opening.gif](docs/parachute-opening.gif)); the live run is `pnpm video-demo`.
 2. **A human signs a budget with a passkey; the agent works inside it.** Jumpmaster advances exposure step by step while proof holds; an attempt to go past the budget is refused.
 3. **A wrong-price bug is found with 0 users exposed.** Shadow mode runs the new code silently, diffs it against the old, and exports the failing case as a replay test.
 

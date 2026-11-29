@@ -27,7 +27,7 @@ This tooling does not report exact per-run token usage, so the figure is an esti
 | CLI output read (steps 1 to 7) | about 15,000 | 3,750 |
 | **Total** | **about 19,700** | **about 4,900** |
 
-The plan card (step 1) is more than half of it. The skill promises "compact JSON (~100 tokens)" for `status`, which holds (321 chars, about 80 tokens); `plan --json` is not compact. A smaller plan output is on the to-do list.
+The plan card (step 1) is more than half of it. The skill promises "compact JSON (~100 tokens)" for `status`, which holds (321 chars, about 80 tokens); `plan --json` is not compact. It was not made smaller in this run.
 
 ## Honest notes
 

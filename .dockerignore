@@ -13,3 +13,8 @@ docs/spike
 .git
 .nightwatch-state.json
 coverage
+**/.env*
+**/.nightwatch-data
+**/.nightwatch-state.json
+**/.pytest_cache
+**/*.local

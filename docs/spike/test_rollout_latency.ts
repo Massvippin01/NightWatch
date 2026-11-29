@@ -1,8 +1,8 @@
 import { Flagsmith } from "@flagsmith/nodejs";
 
-const API_KEY = "GeSMsyCuRnVjhyfiF8eqzS";
-const USER_TOKEN = "2e29919a1ca1d14efa1f47ff20de880b30df8c76";
-const SERVER_KEY = "ser.ZxSFuV668GXAbQBsjgy2Dk";
+const API_KEY = process.env.FLAGSMITH_CLIENT_KEY!;
+const USER_TOKEN = process.env.FLAGSMITH_USER_TOKEN!;
+const SERVER_KEY = process.env.FLAGSMITH_SERVER_SIDE_KEY!;
 const API_URL = "http://localhost:8000/api/v1/";
 const EXP_ID = 3;
 const MV_ID = 3;

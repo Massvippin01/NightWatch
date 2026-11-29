@@ -10,7 +10,7 @@ Before the first take: sign in to the Flagsmith UI once, so its login is not on 
 
 | Time | On screen | Narration (read as written) |
 |---|---|---|
-| 0:00 to 0:10 | Terminal, large text: a user's checkout crashing, then the parachute GIF (`docs/parachute-opening.gif`): crash, parachute opens, `200` | "Every feature flag waits for your users to fail, then turns off. Parachute saves the first user, in the same request." |
+| 0:00 to 0:10 | Terminal, large text: a user's checkout crashing, then the parachute GIF (`docs/parachute-opening.gif`): the user river, red dots land safely | "Every feature flag waits for your users to fail, then turns off. Parachute saves the first user, in the same request." |
 | 0:10 to 0:20 | Title card: logo, "Rehearse. Release. Rescue." | "Parachute lets teams, and their AI coding agents, ship risky code without risking users. Three stages." |
 | 0:20 to 0:30 | Terminal: `pnpm video-demo` starts; Flagsmith UI tab showing the companion flag `pc_checkout_video` appearing | "One wrapper around the risky function. Parachute creates a companion flag in Flagsmith. Your own flags stay untouched." |
 | 0:30 to 0:55 | Terminal: "200 requests ran in shadow. Users who saw a wrong price: 0. Requests where new differs from old: 26". Then Parachute Shadow tab: grouped mismatches, "0 users exposed" | "Chapter one, Rehearse. A new pricing rule runs silently next to the old one on copies of real traffic. It does not crash, it just charges guests ten times the price. A normal rollout would never notice. Zero users saw it." |

@@ -1,69 +1,117 @@
-# Toggle Wars Hackathon Submission — Ready-to-Paste Answers
+# Toggle Wars submission: ready-to-paste answers
 
-> **STATUS: SNAPSHOT — will be updated in W7**
-> Every statement below reflects **only features verified working and tested as of commit `5808a01` (tag `safe-submit-1` created on `c34521e`)**.
+Every number below is from this repo and can be reproduced (commands in the README). Placeholders in square brackets are filled by the human at submission time. Nothing has been submitted.
 
 ---
 
-## Form Fields
+## Project title
 
-### Project Title
-Parachute — Every Flagsmith flag gets a parachute
+Parachute: Every Flagsmith flag gets a parachute
 
-### Tracks
-- **Track 2:** Flagsmith Agent / Automation Integration *(Primary Track)*
-- **Track 3:** Self-Hosted Flagsmith + Developer Dashboard + Docker Compose
-- **Track 4:** Agent Skill via Flagsmith CLI, Safety Guards & Benchmarks
+## Tracks
 
-### Video URL
-`[PLACEHOLDER — demo video to be recorded in Phase W7]`
+- Track 2: AI Agents and Feature Flags (main track)
+- Track 3: Self-hosted Flagsmith
+- Track 4: Agent skill
+- Track 1: Experimentation (the real experiment was run; the result was not significant, see the Track 1 answer and decide whether to enter it)
 
-### GitHub Repository URL
+## Demo video
+
+[PLACEHOLDER: upload the recorded video (max 2:45) and paste the URL]
+
+## GitHub repository URL
+
 https://github.com/Massvippin01/NightWatch
 
-### Live Demo URL
-*(intentionally blank in S0 snapshot — hosted Judge Mode deployment scheduled for Phase W6)*
+(The repo is private until the human makes it public.)
+
+## Live demo URL
+
+[PLACEHOLDER: dashboard URL after the Render / Vercel / Neon deploy in docs/deploy.md. Fallback: the recorded replay on GitHub Pages, https://massvippin01.github.io/NightWatch/replay/ once Pages is enabled.]
 
 ---
 
-## What / Problem / Who / How *(168 words — strictly ≤ 250 words)*
+## What did you build, and what problem does it solve? Who would use it, and how does it work?
 
-**What:** Parachute wraps risky functions in a thin SDK (`@parachute-dev/sdk` / Python `parachute-sdk`) controlled by Flagsmith companion flags (`pc_<flag>`) and monitored by **Jumpmaster**, a workflow-first agent backed by the official Flagsmith CLI and WebAuthn passkeys.
+(about 235 words)
 
-**Problem:** Feature flags stop serving new code *after* a human notices broken metrics, meaning the first users still crash—and giving coding agents flag control risks exposing 100% of traffic without human sign-off.
+Parachute lets teams, and their AI coding agents, ship risky code without risking users. Rehearse. Release. Rescue.
 
-**Who:** Full-stack engineering teams and developers delegating PRs to AI coding agents who need zero-harm production verification on Flagsmith.
+**Problem.** Feature-flag tools wait until users fail, then turn the flag off, so the first users are already hurt. Proving a fix is safe takes hours, and AI coding agents ship faster than people can review.
 
-**How:** Teams keep their existing app flags untouched while Parachute syncs settings to `pc_<flag>`. Before release, shadow execution (`sideEffects: "none"`), encrypted failure replay, and seeded fast-check/Hypothesis synthesis verify new code with zero production risk. For release, **Who-Moves** evaluates recent non-synthetic identities using `@flagsmith/nodejs`'s local-evaluation engine, humans sign a cryptographically bound WebAuthn autonomy budget (`%`, segments, proof gates, expiry), Jumpmaster steps safely inside it, and any confirmed regression rescues the failing request in-flight and revokes the budget.
+**Who.** Teams shipping changes behind Flagsmith, especially teams that let coding agents open pull requests.
 
----
+**How.** You wrap a risky function once with `release()` (Node or Python SDK). A companion Flagsmith flag `pc_<flag>` holds its config. *Rehearse:* the new code runs silently beside the old on copies of real traffic and is diffed; failures become replay tests; a proof gate checks every PR. *Release:* a who-moves preview shows which real users would change; a human signs an exposure budget with a WebAuthn passkey; our agent, Jumpmaster, steps up inside it, and anything beyond needs a fresh passkey (agents get a 403). *Rescue:* if the new code throws, times out or returns invalid output, the old code answers the same request, so the first user is saved. The user is quarantined with a Flagsmith identity override, the segment is contained, and Feature Health turns Unhealthy.
 
-## Flagsmith Parts Used
-- **Companion Feature Flags (`pc_<flag>`)**: Stores Parachute runtime config (`mode`, `timeoutMs`, `exposurePct`, `allowedSegments`, `excludedSegments`, `validators`, `learnedContract`) via MV/feature state values without repurposing existing app flags.
-- **Official Flagsmith CLI (`flagsmith.exe` v2.0.0)**: All runtime and control writes (`PATCH`/`POST`) route through `flagsmithCliApi`.
-- **Local Evaluation Engine (`@flagsmith/nodejs` + `use_identity_overrides_in_local_eval`)**: Zero per-request API latency in SDKs, bounded memory, and pre-apply **Who-Moves** impact simulation in Core.
-- **Identity Overrides & Segments**: Automatic per-user quarantine overrides (`24h` TTL) and priority-ordered segment kill switches.
-- **Flagsmith Experimentation & Postgres Telemetry (`experimentation_sdkexperimentationevent`)**: Occurrence/conversion metrics (`parachute`, `mismatch`, `checkout`) and non-synthetic identity sampling.
-- **Flagsmith Feature Health Webhooks**: Automatic `unhealthy` / `healthy` status annotations on `pc_<flag>`.
-- **OSS Code References API**: Best-effort push of `pc_<flag>` file/line references verified against OSS Flagsmith's `code-references/` endpoints.
+**Evidence.** `pnpm prove`: 7/7 guarantees pass live. Benchmark, 7 bug scenarios x 5 runs, simulated traffic, users harmed: plain rollout 6146, 5-failure breaker 12174, Parachute 26 (all post-commit failures).
 
----
+## Which parts of Flagsmith did you use?
 
-## Track-Specific Answers
-
-### Track 2 (Primary — Agent Integration)
-**Jumpmaster** orchestrates intake (`plan_release` diff analysis → `release()` wrapper codemod + `sideEffects`/`ctx.commit()` placement), shadow mismatch classification (noise cancellation vs regression + optional draft fix PRs), stale-flag cleanup PRs, and autonomous stepped rollouts. Safety is enforced server-side by **Guarantee G7**: no API key (`agent`, `admin`, `ingest`, `browser`), CLI flag, MCP tool, or chat message can raise exposure outside an active **WebAuthn passkey-signed autonomy budget** (`budgetHash` + `whoMovesPreviewHash` binding). Lowering risk (`off`, `shadow`, quarantine, segment stop) is immediate; any confirmed server regression revokes the active budget and drops exposure.
-
-### Track 3 (Self-Hosted Infrastructure & Dashboard)
-Includes a complete self-hosted `docker-compose.yml` (Flagsmith + Postgres + Task Processor + `@parachute-dev/core` + Next.js 14 Dashboard + Demo Shop + read-only `nightwatch_readonly` Postgres role), GHCR image workflows (`docker-compose.quickstart.yml`), 2-minute `/setup` Connect Wizard with live first-event check, 7-tab Release Room (`Live` SSE stream with HMAC stream tokens, `Shadow`, `Failures`, `Users`, `Settings` with live Flagsmith diff preview & 1-click undo, `History`, `Agent`), Budget Composer modal, team RBAC (`owner`/`approver`/`viewer`), and WebAuthn audit log.
-
-### Track 4 (Agent Skill, Safety & Measured Evidence)
-Exposes stdio JSON-RPC MCP tools (`plan_release`, `apply_shadow`, `release_status`, `explain`, `lower_risk`, `raise_risk`, `request_exposure`) plus CLI (`parachute agent plan|explain|lower-risk|request-exposure`, `parachute who-moves`, `parachute replay`, `parachute synth`) backed by deterministic heuristics first and an optional budgeted free LLM chain (`Gemini -> Groq -> OpenRouter -> Ollama -> none`, max 3 calls/release, disk cache, secret/PII redaction, `"AI draft, may be wrong"` label). Verified via automated TS Vitest suites (`41` SDK + `117` Core + `5` AI + `2` stats), `9` Python pytest/Hypothesis tests, `verify-safety`, and Chromium CDP WebAuthn Playwright suites.
+- **Feature flags and remote config:** one companion flag `pc_<flag>` per release holds mode, timeout, exposure and validators. App flags are never repurposed.
+- **Flagsmith CLI:** every write after first-time bootstrap goes through the official CLI; the command is in the audit trail.
+- **Local evaluation (Node and Python SDKs) with `use_identity_overrides_in_local_eval`:** no per-request API call; identity overrides apply locally.
+- **Identity overrides:** per-user quarantine after a failure.
+- **Segments and segment overrides:** containment, for example stop the new code for `user_type=guest` only.
+- **Feature Health:** a webhook provider marks `pc_<flag>` Unhealthy or Healthy.
+- **Experimentation:** events `checkout`, `parachute` and `mismatch` as metrics; one real experiment (docs/track1/experiment.md).
+- **Flagsmith's evaluation engine:** the who-moves preview evaluates real recent identities under the proposed config.
+- **Code references:** best-effort push of file and line references for `pc_<flag>`.
 
 ---
 
-## Honest Flagsmith Feedback (Real Friction Hit During Development)
-1. **Self-hosted `eventsApiUrl` pitfall**: `@flagsmith/nodejs` defaults event flushing to `https://events.api.flagsmith.com/`. Without explicitly setting `eventProcessorConfig.eventsApiUrl` to `<FLAGSMITH_API_URL_ROOT>/api`, self-hosted stacks silently fail to record `$flag_exposure` rows in `experimentation_sdkexperimentationevent`.
-2. **Unkeyed MV variant `key` silently drops exposures**: Creating `MultivariateFeatureOption` rows with `string_value` alone leaves `flag.variant` `undefined` in SDKs and records zero exposure events until `key` is explicitly populated.
-3. **Hidden `use_identity_overrides_in_local_eval` environment flag**: Local-evaluation documents omit identity overrides unless `use_identity_overrides_in_local_eval` is enabled on the environment; surfacing this clearly in environment settings/docs would prevent silent failure for quarantine overrides.
-4. **Headless CLI bootstrap gap**: Official `flagsmith` CLI v2 requires an Organisation Master API Key, yet offers no non-interactive login/token-mint command, forcing an initial HTTP `bootstrapMasterApiKey` sequence before delegating all subsequent operations to `flagsmith` CLI.
+## Track 2 answer: AI Agents and Feature Flags
+
+**The agent:** Jumpmaster, with the same rules behind a CLI (`parachute agent plan|apply|status|explain|lower-risk|request-exposure`), an HTTP API, and an MCP server (`parachute mcp`; tools `plan_release`, `apply_shadow`, `release_status`, `explain`, `lower_risk`, `raise_risk`).
+
+**The job:** take a PR or diff, find the risky functions, propose the `release()` wrapper with `sideEffects` and the `ctx.commit()` point, set up the companion flag and shadow mode, watch telemetry, explain failures, open a fix PR linked to its replay test, and lower risk on its own when something breaks. It also opens stale-flag cleanup PRs and answers "which flags does this user see".
+
+**Plan before act:** `plan_release` returns a plan card first; nothing changes until a human approves.
+
+**Measured:** on 5 demo-app PR runs it produced an accurate plan 5/5 in 4 steps with 1 human click each; the 10 minutes saved per run is an estimate, not a stopwatch (docs/agent-eval.md). On 20 real open-source PRs (read-only) it found 94 risky functions and emitted 94 suggestion blocks, all parsing, 83 splicing cleanly into the PR (88.3%) (docs/field-test.md).
+
+**Where a human approves:** applying shadow mode, raising exposure, un-quarantining. An agent may lower exposure, quarantine and stop a segment by itself. Raising exposure beyond a passkey-signed budget is refused (403 or `needs_human` with an approval link), for API keys, the CLI, MCP and chat alike; `pnpm prove` checks this live.
+
+## Track 3 answer: Self-hosted Flagsmith
+
+**How Flagsmith runs:** the official Flagsmith containers (API, task processor, Postgres) from `docker-compose.yml`, plus Parachute's core and dashboard and a demo shop. `docker-compose.quickstart.yml` runs prebuilt images from one file. Experimentation is enabled with `EXPERIMENTATION_ENABLED`.
+
+**What we built around it:** an integration (SDKs reading a companion flag by local evaluation), a dashboard (Inbox, release rooms, user river, budget composer, who-moves, audit log), an agent (Jumpmaster), a 2-minute connect wizard with a live first-event check, passkey sign-in and roles (owner, approver, viewer), a read-only Postgres role for event queries, a GitHub Action proof gate, a recorded replay page with no backend, and a Postgres storage adapter for hosted use.
+
+**How to reuse it:** `docker compose up` for the stack; the Codespaces button in the README for a browser-only setup; Dockerfiles for core and demo shop that build locally (`docker build`, verified) and a Render blueprint plus Vercel config for a free hosted deploy (docs/deploy.md; the hosted deploy itself has not been done).
+
+## Track 1 answer: Experimentation (decide whether to enter)
+
+One real experiment on the self-hosted stack. Hypothesis: the new pricing raises checkout completion without raising failures. Variants: current pricing vs new pricing behind the Parachute companion-style flag `pc_pricing_v2`, 50/50. Metrics: `checkout` (primary), `parachute` and `mismatch` (guardrails). Traffic is simulated (400 seeded users through the real SDK).
+
+Result as computed by Flagsmith: checkout 69/210 (32.9%) control vs 78/190 (41.1%) treatment, lift +24.9%, interval -7.3% to +57.2%, chance to win 93.5%. That is **not significant at 95%**, and the guardrails had only 1 and 2 events in treatment, too few for inference. We report it as it is; details in docs/track1/experiment.md. Flagsmith UI screenshots were not captured in this run. If you would rather not enter Track 1 on a non-significant result, drop this section and the Track 1 tick.
+
+## Track 4 answer: Agent skill
+
+The skill is `skill/SKILL.md`. It tells a coding agent to run the whole workflow through the Parachute and Flagsmith CLIs, with a safety contract (agents plan, explain and lower risk; only a human raises it). One end-to-end run by a coding agent (Claude Sonnet 5.5) used 7 CLI calls: plan, apply (refused, hand-off to a human), status, explain, lower-risk (applied), request-exposure beyond a budget (refused), status.
+
+**Token count:** about 4,900 tokens, an **estimate** at 4 characters per token (skill file about 1,070, commands about 105, CLI output about 3,750); the tooling did not report exact usage. The plan output is the biggest part (about 10 KB) and is not compact; `status --json` is about 80 tokens. See docs/skill-eval.md.
+
+---
+
+## Feedback on Flagsmith
+
+**What we liked.** Local evaluation with identity overrides gave us zero-latency checks plus per-user quarantine. Segment overrides, identity overrides and Feature Health mapped directly onto "contain it, quarantine it, mark it". The OSS stack ran on a laptop with one compose file, and the Experimentation results API computed lift and chance to win for us.
+
+**Real friction we hit.**
+
+1. **Self-hosted events URL defaults to the cloud.** The Node SDK sends events to `https://events.api.flagsmith.com/` unless `eventProcessorConfig.eventsApiUrl` is set; on a self-hosted stack exposure and custom events silently go nowhere until you set it to `<your host>/api`.
+2. **Unkeyed multivariate options record no exposures.** A multivariate option created with only a string value has no `key`; the SDK then returns no variant and records no exposure events. Nothing warns you.
+3. **`use_identity_overrides_in_local_eval` is hidden.** Local-evaluation documents leave out identity overrides unless this environment setting is on, so per-user quarantine silently does not apply in local mode.
+4. **The CLI needs a master API key, with no headless way to get one.** The v2 CLI cannot log in non-interactively or mint the first Organisation master key, so we needed a one-time HTTP bootstrap before we could use the CLI for everything else. It also scopes the key by host in an environment variable name, which is easy to miss.
+5. **Experiment results need the task processor and a 5-minute refresh limit.** With only the API container up, `results/refresh/` returned success but results stayed empty; and the refresh endpoint is limited to once every 5 minutes, which makes iterating slow.
+6. **Inconsistent direction names.** Metrics take `up` / `down`, while experiment metric links take `increase` / `not_increase`; the 400 error only says the value "is not a valid choice".
+7. **Creating a segment override twice is a 400** ("already overridden"), not an idempotent success, which makes safe retries awkward.
+8. **Feature Health webhook timeouts** happened once during a run; the call is non-blocking for us, but the failure had no detail.
+
+---
+
+## Notes for the human before pasting
+
+- Fill the two placeholders (video, live demo). Do not claim a live demo until a deploy has been checked.
+- The benchmark is simulated traffic with a compressed clock; say so if asked.
+- Word limits: the "what did you build" answer is about 235 words; check the form's own counter.

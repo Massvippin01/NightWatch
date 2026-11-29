@@ -1,7 +1,7 @@
 import { Flagsmith } from "@flagsmith/nodejs";
 
 const flagsmith = new Flagsmith({
-  environmentKey: process.env.FLAGSMITH_SERVER_SIDE_KEY || "ser.ZxSFuV668GXAbQBsjgy2Dk",
+  environmentKey: process.env.FLAGSMITH_SERVER_SIDE_KEY || "",
   apiUrl: process.env.FLAGSMITH_API_URL || "http://localhost:8000/api/v1/",
   enableLocalEvaluation: true,
   enableEvents: true,
