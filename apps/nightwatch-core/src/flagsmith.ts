@@ -343,8 +343,10 @@ export async function patchEnvironmentFeatureConfig(
     // Environments with v2 feature versioning (Flagsmith Cloud default) reject direct feature-state edits:
     // publish the new value as a new environment feature version instead.
     if (!/v2 feature versioning/i.test(String((err as Error)?.message ?? err))) throw err;
+    // The versions endpoint is keyed by the environment's numeric id, not its API key.
+    const env = flagsmithCliApi<{ id: number }>(`/api/v1/environments/${encodeURIComponent(envApiKey)}/`, cliOpts);
     flagsmithCliApi(
-      `/api/v1/environments/${encodeURIComponent(envApiKey)}/features/${featureId}/versions/`,
+      `/api/v1/environments/${env.id}/features/${featureId}/versions/`,
       {
         ...cliOpts,
         method: "POST",
