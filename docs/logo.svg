@@ -1,17 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="Parachute logo">
-  <defs>
-    <linearGradient id="para-canopy" x1="10" y1="8" x2="54" y2="34" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#34d399"/>
-      <stop offset="100%" stop-color="#059669"/>
-    </linearGradient>
-    <linearGradient id="para-pod" x1="22" y1="42" x2="42" y2="56" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0f172a"/>
-      <stop offset="100%" stop-color="#1e293b"/>
-    </linearGradient>
-  </defs>
-  <path d="M10 31C10 17.5 19.8 8 32 8C44.2 8 54 17.5 54 31C48.5 28.4 43 28.4 38 31C34 28.6 30 28.6 26 31C21 28.4 15.5 28.4 10 31Z" fill="url(#para-canopy)" stroke="#047857" stroke-width="2" stroke-linejoin="round"/>
-  <path d="M23 11C21.5 17 21 24 26 31M41 11C42.5 17 43 24 38 31M32 8V29" stroke="#ecfdf5" stroke-width="1.8" stroke-linecap="round" opacity="0.7"/>
-  <path d="M12 31L27 45M26 31L30 45M38 31L34 45M52 31L37 45" stroke="#10b981" stroke-width="2" stroke-linecap="round"/>
-  <rect x="24" y="44" width="16" height="12" rx="5" fill="url(#para-pod)" stroke="#10b981" stroke-width="2.4"/>
-  <circle cx="32" cy="50" r="2.2" fill="#34d399"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Parachute logo">
+  <defs><linearGradient id="c" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF9A5C"/><stop offset="1" stop-color="#FF5A1F"/></linearGradient></defs>
+  <path d="M8 30C8 16.7 18.7 6 32 6s24 10.7 24 24c-5.8-2.8-11.6-2.8-17.4 0-4.4-2.6-8.8-2.6-13.2 0C19.6 27.2 13.8 27.2 8 30Z" fill="url(#c)"/>
+  <path d="M24 9c-2 6-2.4 13.5 1.4 21M40 9c2 6 2.4 13.5-1.4 21M32 6v22" stroke="#FFE3D3" stroke-width="1.6" stroke-linecap="round" opacity=".6" fill="none"/>
+  <path d="M10 30l15 15M25.4 30L30 45M38.6 30L34 45M54 30L39 45" stroke="#F08A5D" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+  <rect x="25" y="44" width="14" height="12" rx="4.5" fill="#3B6CF6"/><circle cx="32" cy="50" r="2" fill="#fff"/>
 </svg>
