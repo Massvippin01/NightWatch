@@ -75,12 +75,11 @@ export default function ExplainUserPage() {
 
   return (
     <div className="space-y-6">
-      <div className="space-y-1">
-        <h1 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white flex items-center gap-2.5">
-          <Users className="h-6 w-6 text-sky-700 dark:text-sky-400" />
-          Explain User
+      <div className="space-y-2">
+        <h1 className="sky-title text-[28px] sm:text-[34px] text-zinc-950">
+          Explain user
         </h1>
-        <p className="text-sm text-zinc-600 dark:text-slate-400">
+        <p className="text-sm text-zinc-600">
           Inspect every <code className="font-mono">pc_</code> companion flag, active quarantine, segment rule, budget bucket, and Parachute event for any identity.
         </p>
       </div>
@@ -89,7 +88,7 @@ export default function ExplainUserPage() {
         <CardContent className="p-5">
           <form onSubmit={handleLookup} className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
             <div className="md:col-span-2 space-y-1">
-              <label htmlFor="explain-identity" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
+              <label htmlFor="explain-identity" className="block text-xs font-semibold text-zinc-700">
                 User / Request Identity
               </label>
               <input
@@ -99,11 +98,11 @@ export default function ExplainUserPage() {
                 value={identity}
                 onChange={(e) => setIdentity(e.target.value)}
                 placeholder="e.g. guest-1 or user_42"
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs text-zinc-950 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white font-mono text-xs text-zinc-950"
               />
             </div>
             <div className="md:col-span-2 space-y-1">
-              <label htmlFor="explain-traits" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
+              <label htmlFor="explain-traits" className="block text-xs font-semibold text-zinc-700">
                 Optional Traits JSON
               </label>
               <input
@@ -112,14 +111,14 @@ export default function ExplainUserPage() {
                 value={traitsInput}
                 onChange={(e) => setTraitsInput(e.target.value)}
                 placeholder='{"user_type":"guest"}'
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs text-zinc-950 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white font-mono text-xs text-zinc-950"
               />
             </div>
             <button
               type="submit"
               data-testid="explain-user-submit-btn"
               disabled={loading || !identity.trim()}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 disabled:bg-slate-200 disabled:text-slate-800 dark:disabled:bg-slate-700 dark:disabled:text-slate-100 text-white text-xs font-semibold"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:bg-slate-200 disabled:text-slate-800 text-white text-xs font-semibold"
             >
               <Search className="h-3.5 w-3.5" />
               {loading ? "Inspecting..." : "Explain Identity"}
@@ -129,21 +128,21 @@ export default function ExplainUserPage() {
       </Card>
 
       {error && (
-        <div className="rounded-xl border border-red-300 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10 p-4 text-xs text-red-800 dark:text-red-200">
+        <div className="rounded-xl border border-red-300 bg-red-50 p-4 text-xs text-red-800">
           {error}
         </div>
       )}
 
       {report && (
         <div data-testid="explain-user-report" className="space-y-4">
-          <div className="text-xs text-zinc-600 dark:text-slate-400">
-            Identity <span className="font-mono font-bold text-zinc-950 dark:text-white">{report.identity}</span> ·{" "}
+          <div className="text-xs text-zinc-600">
+            Identity <span className="font-mono font-bold text-zinc-950">{report.identity}</span> ·{" "}
             {report.flags.length} flag(s) checked · {report.totalEventsForIdentity} Parachute event(s) recorded
           </div>
 
           {report.flags.length === 0 ? (
             <Card>
-              <CardContent className="p-8 text-center text-xs text-zinc-600 dark:text-slate-400">
+              <CardContent className="p-8 text-center text-xs text-zinc-600">
                 No releases tracked yet in Core.
               </CardContent>
             </Card>
@@ -155,24 +154,24 @@ export default function ExplainUserPage() {
                     <div className="flex flex-wrap items-center gap-2.5">
                       <Link
                         href={`/releases/${encodeURIComponent(item.flag)}`}
-                        className="font-mono text-sm font-bold text-sky-700 dark:text-sky-400 hover:underline"
+                        className="font-mono text-sm font-bold text-sky-700 hover:underline"
                       >
                         {item.companionFlag}
                       </Link>
-                      <span className="text-xs px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-slate-800 font-semibold">
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-zinc-100 font-semibold">
                         mode: {item.mode}
                       </span>
                       <span
                         className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
                           item.variantReceived === "next"
-                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
-                            : "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                            ? "bg-emerald-100 text-emerald-800 "
+                            : "bg-amber-100 text-amber-800 "
                         }`}
                       >
                         {item.variantReceived === "next" ? "Receives Next" : "Receives Current"}
                       </span>
                     </div>
-                    <span className="font-mono text-[11px] text-zinc-600 dark:text-slate-400">
+                    <span className="font-mono text-[11px] text-zinc-600">
                       bucket={item.budgetBucket.bucketPct}% · exposure={item.budgetBucket.exposurePct}%
                       {item.budgetBucket.activeBudgetMaxPct !== null
                         ? ` (budget cap ${item.budgetBucket.activeBudgetMaxPct}%)`
@@ -181,7 +180,7 @@ export default function ExplainUserPage() {
                   </div>
                 </CardHeader>
                 <CardContent className="p-5 space-y-3 text-xs">
-                  <div className="flex items-start gap-2 text-zinc-800 dark:text-slate-200">
+                  <div className="flex items-start gap-2 text-zinc-800">
                     {item.quarantine || item.segmentStop ? (
                       <ShieldAlert className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
                     ) : (
@@ -194,7 +193,7 @@ export default function ExplainUserPage() {
                   </div>
 
                   {item.quarantine && (
-                    <div className="rounded-lg border border-red-200 dark:border-red-500/30 bg-red-50/70 dark:bg-red-500/10 p-2.5 font-mono text-[11px]">
+                    <div className="rounded-lg border border-red-200 bg-red-50/70 p-2.5 font-mono text-[11px]">
                       Quarantined ({item.quarantine.source || "server"}): {item.quarantine.reason} · expires{" "}
                       {new Date(item.quarantine.expiresAt).toLocaleString()}
                     </div>
@@ -202,20 +201,20 @@ export default function ExplainUserPage() {
 
                   {item.events.length > 0 && (
                     <div className="space-y-1">
-                      <div className="font-semibold text-zinc-600 dark:text-slate-400">
+                      <div className="font-semibold text-zinc-600">
                         Parachute Events ({item.events.length})
                       </div>
                       <div className="space-y-1 max-h-40 overflow-y-auto">
                         {item.events.map((ev) => (
                           <div
                             key={ev.id}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-50 dark:bg-slate-900 px-2.5 py-1.5 font-mono text-[11px]"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-50 px-2.5 py-1.5 font-mono text-[11px]"
                           >
                             <span>
                               <CheckCircle2 className="inline h-3 w-3 mr-1 text-sky-500" />
                               {ev.kind} (mode={ev.mode}){ev.errorMessage ? ` — ${ev.errorMessage}` : ""}
                             </span>
-                            <span className="text-zinc-600 dark:text-slate-400">{new Date(ev.timestamp).toLocaleTimeString()}</span>
+                            <span className="text-zinc-600">{new Date(ev.timestamp).toLocaleTimeString()}</span>
                           </div>
                         ))}
                       </div>

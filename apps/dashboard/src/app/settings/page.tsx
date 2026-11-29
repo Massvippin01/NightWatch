@@ -336,11 +336,11 @@ export default function ProjectSettingsPage() {
           <CardHeader>
             <CardTitle>Sign in required</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-4 text-sm text-zinc-600 dark:text-slate-400">
+          <CardContent className="space-y-4 text-sm text-zinc-600">
             <p>Project settings, team roles, and API keys are protected. Sign in to continue.</p>
             <Link
               href="/login"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold"
             >
               <LogIn className="h-4 w-4" />
               Go to Sign In / Setup Owner →
@@ -363,22 +363,22 @@ export default function ProjectSettingsPage() {
   return (
     <div className="space-y-8">
       <div className="space-y-1">
-        <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-zinc-950 dark:text-white">
-          Project Settings
+        <h1 className="sky-title text-[28px] sm:text-[34px] text-zinc-950">
+          Project settings
         </h1>
-        <p className="text-base text-zinc-600 dark:text-slate-400">
+        <p className="text-sm text-zinc-600">
           Flagsmith connection, environments, scoped API keys, team roles, and optional notifications.
         </p>
       </div>
 
       {statusMsg && (
-        <div className="rounded-xl border border-emerald-300 bg-emerald-50 dark:border-emerald-500/40 dark:bg-emerald-500/10 px-4 py-3 text-sm text-emerald-900 dark:text-emerald-200 flex items-center gap-2">
+        <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 flex items-center gap-2">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           {statusMsg}
         </div>
       )}
       {errorMsg && (
-        <div className="rounded-xl border border-red-300 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10 px-4 py-3 text-sm text-red-900 dark:text-red-200">
+        <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900">
           {errorMsg}
         </div>
       )}
@@ -387,7 +387,7 @@ export default function ProjectSettingsPage() {
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
-            <Server className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+            <Server className="h-5 w-5 text-emerald-600" />
             <CardTitle>Flagsmith Connection &amp; Environments</CardTitle>
           </div>
         </CardHeader>
@@ -403,15 +403,15 @@ export default function ProjectSettingsPage() {
               }}
               className={`p-4 rounded-xl border text-left transition-colors ${
                 flagsmithMode === "self-hosted"
-                  ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-500/10"
-                  : "border-zinc-200 dark:border-slate-800"
+                  ? "border-emerald-500 bg-emerald-50/70 "
+                  : "border-zinc-200 "
               }`}
             >
-              <div className="flex items-center gap-2 font-semibold text-sm text-zinc-950 dark:text-white">
+              <div className="flex items-center gap-2 font-semibold text-sm text-zinc-950">
                 <Server className="h-4 w-4" />
                 Self-Hosted Flagsmith
               </div>
-              <p className="text-xs text-zinc-600 dark:text-slate-400 mt-1">
+              <p className="text-xs text-zinc-600 mt-1">
                 Docker Compose or private cluster instance with CLI &amp; local-eval overrides enabled.
               </p>
             </button>
@@ -425,15 +425,15 @@ export default function ProjectSettingsPage() {
               }}
               className={`p-4 rounded-xl border text-left transition-colors ${
                 flagsmithMode === "cloud"
-                  ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-500/10"
-                  : "border-zinc-200 dark:border-slate-800"
+                  ? "border-emerald-500 bg-emerald-50/70 "
+                  : "border-zinc-200 "
               }`}
             >
-              <div className="flex items-center gap-2 font-semibold text-sm text-zinc-950 dark:text-white">
+              <div className="flex items-center gap-2 font-semibold text-sm text-zinc-950">
                 <Cloud className="h-4 w-4" />
                 Flagsmith Cloud
               </div>
-              <p className="text-xs text-zinc-600 dark:text-slate-400 mt-1">
+              <p className="text-xs text-zinc-600 mt-1">
                 Connect directly to managed Flagsmith SaaS via <code className="font-mono">api.flagsmith.com</code>.
               </p>
             </button>
@@ -441,7 +441,7 @@ export default function ProjectSettingsPage() {
 
           <div className="flex flex-wrap items-end gap-3">
             <div className="flex-1 min-w-[240px] space-y-1">
-              <label htmlFor="flagsmith-api-url" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
+              <label htmlFor="flagsmith-api-url" className="block text-xs font-semibold text-zinc-700">
                 Flagsmith API URL
               </label>
               <input
@@ -449,31 +449,31 @@ export default function ProjectSettingsPage() {
                 type="url"
                 value={flagsmithApiUrl}
                 onChange={(e) => setFlagsmithApiUrl(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-sm text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white font-mono text-sm text-zinc-900"
               />
             </div>
             <button
               type="button"
               onClick={saveConnection}
-              className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-900 text-xs sm:text-sm font-semibold transition-colors"
+              className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs sm:text-sm font-semibold transition-colors"
             >
               Save Connection
             </button>
           </div>
 
           <div className="space-y-2">
-            <div className="text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-slate-400">
+            <div className="text-xs font-semibold text-zinc-600">
               Environments
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {settings.environments.map((env) => (
                 <div
                   key={env.name}
-                  className="rounded-xl border border-zinc-200 dark:border-slate-800 p-3.5 flex items-center justify-between gap-3"
+                  className="rounded-xl border border-zinc-200 p-3.5 flex items-center justify-between gap-3"
                 >
                   <div>
-                    <div className="font-semibold text-sm text-zinc-900 dark:text-white">{env.name}</div>
-                    <div className="text-xs text-zinc-600 dark:text-slate-400 font-mono">
+                    <div className="font-semibold text-sm text-zinc-900">{env.name}</div>
+                    <div className="text-xs text-zinc-600 font-mono">
                       local_eval_overrides={String(env.localEvalIdentityOverrides)}
                     </div>
                   </div>
@@ -482,8 +482,8 @@ export default function ProjectSettingsPage() {
                     onClick={() => toggleEnvironment(env.name)}
                     className={`px-3 py-1 rounded-lg text-xs font-semibold ${
                       env.active
-                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
-                        : "border border-zinc-300 dark:border-slate-700 text-zinc-700 dark:text-slate-300"
+                        ? "bg-emerald-100 text-emerald-800 "
+                        : "border border-zinc-300 text-zinc-700 "
                     }`}
                   >
                     {env.active ? "Active ✓" : "Select"}
@@ -499,14 +499,14 @@ export default function ProjectSettingsPage() {
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
-            <KeyRound className="h-5 w-5 text-sky-700 dark:text-sky-400" />
+            <KeyRound className="h-5 w-5 text-sky-700" />
             <CardTitle>Scoped API Keys (G5 Least-Privilege)</CardTitle>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
           <form onSubmit={createKey} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
             <div className="space-y-1">
-              <label htmlFor="key-name" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
+              <label htmlFor="key-name" className="block text-xs font-semibold text-zinc-700">
                 Key label
               </label>
               <input
@@ -515,18 +515,18 @@ export default function ProjectSettingsPage() {
                 placeholder="e.g. demo-browser-key"
                 value={newKeyName}
                 onChange={(e) => setNewKeyName(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-xs text-zinc-900"
               />
             </div>
             <div className="space-y-1">
-              <label htmlFor="key-scope" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
+              <label htmlFor="key-scope" className="block text-xs font-semibold text-zinc-700">
                 Scope
               </label>
               <select
                 id="key-scope"
                 value={newKeyScope}
                 onChange={(e) => setNewKeyScope(e.target.value as any)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-xs text-zinc-900"
               >
                 <option value="ingest">ingest (server SDK telemetry)</option>
                 <option value="browser">browser (single-user quarantine only)</option>
@@ -535,7 +535,7 @@ export default function ProjectSettingsPage() {
               </select>
             </div>
             <div className="space-y-1">
-              <label htmlFor="key-flags" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
+              <label htmlFor="key-flags" className="block text-xs font-semibold text-zinc-700">
                 Allowed flags (optional CSV)
               </label>
               <input
@@ -544,12 +544,12 @@ export default function ProjectSettingsPage() {
                 placeholder="all project flags"
                 value={newKeyFlags}
                 onChange={(e) => setNewKeyFlags(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-xs font-mono text-zinc-900"
               />
             </div>
             <button
               type="submit"
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold"
             >
               <Plus className="h-3.5 w-3.5" />
               Create Scoped Key
@@ -557,8 +557,8 @@ export default function ProjectSettingsPage() {
           </form>
 
           {createdSecret && (
-            <div className="rounded-xl border border-emerald-300 bg-emerald-50 dark:border-emerald-500/40 dark:bg-emerald-500/10 p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-mono text-emerald-950 dark:text-emerald-200 break-all">
+            <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-mono text-emerald-950 break-all">
                 New key secret (copy once): <strong>{createdSecret}</strong>
               </span>
               <button
@@ -577,9 +577,9 @@ export default function ProjectSettingsPage() {
             </div>
           )}
 
-          <div className="divide-y divide-zinc-200 dark:divide-slate-800 text-xs">
+          <div className="divide-y divide-zinc-200 text-xs">
             {keys.length === 0 ? (
-              <p className="py-3 text-zinc-600 dark:text-slate-400">
+              <p className="py-3 text-zinc-600">
                 No scoped API keys created yet. Create an <code className="font-mono">ingest</code> key for your backend SDK or <code className="font-mono">browser</code> key for client apps.
               </p>
             ) : (
@@ -587,25 +587,25 @@ export default function ProjectSettingsPage() {
                 <div key={k.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
-                      <span className="font-semibold text-zinc-900 dark:text-white">{k.name}</span>
-                      <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-slate-800 font-mono text-[11px] text-zinc-700 dark:text-slate-300">
+                      <span className="font-semibold text-zinc-900">{k.name}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-zinc-100 font-mono text-[11px] text-zinc-700">
                         {k.scope}
                       </span>
-                      <span className="font-mono text-zinc-600 dark:text-slate-400">{k.prefix}...</span>
+                      <span className="font-mono text-zinc-600">{k.prefix}...</span>
                     </div>
                     {k.allowedFlags && k.allowedFlags.length > 0 && (
-                      <div className="text-zinc-600 dark:text-slate-400 font-mono">
+                      <div className="text-zinc-600 font-mono">
                         Flags: {k.allowedFlags.join(", ")}
                       </div>
                     )}
                   </div>
                   {k.revokedAt ? (
-                    <span className="text-red-600 dark:text-red-400 font-medium">Revoked</span>
+                    <span className="text-red-600 font-medium">Revoked</span>
                   ) : (
                     <button
                       type="button"
                       onClick={() => revokeKey(k.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 dark:border-red-500/40 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-500/10 font-medium"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 font-medium"
                     >
                       <Trash2 className="h-3 w-3" />
                       Revoke
@@ -622,24 +622,24 @@ export default function ProjectSettingsPage() {
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
-            <Users className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+            <Users className="h-5 w-5 text-emerald-600" />
             <CardTitle>Team Accounts, Passkeys &amp; Roles</CardTitle>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
-          <p className="text-xs text-zinc-600 dark:text-slate-400">
-            Only signed-in <strong className="text-zinc-900 dark:text-white">owner</strong> and{" "}
-            <strong className="text-zinc-900 dark:text-white">approver</strong> accounts with a registered passkey can approve risk-raising changes. Only an <strong className="text-zinc-900 dark:text-white">owner</strong> can assign or change roles.
+          <p className="text-xs text-zinc-600">
+            Only signed-in <strong className="text-zinc-900">owner</strong> and{" "}
+            <strong className="text-zinc-900">approver</strong> accounts with a registered passkey can approve risk-raising changes. Only an <strong className="text-zinc-900">owner</strong> can assign or change roles.
           </p>
 
           {sessionUser && (
-            <div className="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs">
-                <div className="font-semibold text-zinc-900 dark:text-white flex items-center gap-1.5">
-                  <Fingerprint className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                <div className="font-semibold text-zinc-900 flex items-center gap-1.5">
+                  <Fingerprint className="h-4 w-4 text-emerald-600" />
                   Your Passkeys (@{sessionUser.username} · {sessionUser.passkeys.length} registered)
                 </div>
-                <div className="text-zinc-600 dark:text-slate-400 mt-0.5">
+                <div className="text-zinc-600 mt-0.5">
                   Required for WebAuthn step-up before promoting modes or loosening thresholds.
                 </div>
               </div>
@@ -649,13 +649,13 @@ export default function ProjectSettingsPage() {
                   aria-label="New passkey label"
                   value={passkeyLabel}
                   onChange={(e) => setPasskeyLabel(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white w-36"
+                  className="px-2.5 py-1.5 rounded-lg border border-zinc-300 bg-white text-xs text-zinc-900 w-36"
                 />
                 <button
                   type="button"
                   onClick={registerPasskey}
                   data-testid="settings-register-passkey-btn"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold"
                 >
                   <Fingerprint className="h-3.5 w-3.5" />
                   Register Passkey
@@ -664,24 +664,24 @@ export default function ProjectSettingsPage() {
             </div>
           )}
 
-          <div className="divide-y divide-zinc-200 dark:divide-slate-800 text-xs">
+          <div className="divide-y divide-zinc-200 text-xs">
             {settings.team.map((m) => {
               const isCurrent = m.id === sessionUser?.id;
               return (
                 <div key={m.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
-                      {m.name} <span className="font-mono text-zinc-600 dark:text-slate-400">@{m.username}</span>
+                    <div className="font-semibold text-zinc-900 flex items-center gap-2">
+                      {m.name} <span className="font-mono text-zinc-600">@{m.username}</span>
                       {isCurrent && (
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300 text-[10px]">
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px]">
                           You
                         </span>
                       )}
-                      <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-slate-800 text-zinc-600 dark:text-slate-300 text-[10px] font-mono">
+                      <span className="px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-600 text-[10px] font-mono">
                         {m.passkeyCount ?? 0} passkey{(m.passkeyCount ?? 0) === 1 ? "" : "s"}
                       </span>
                     </div>
-                    <div className="text-zinc-600 dark:text-slate-400">{m.email}</div>
+                    <div className="text-zinc-600">{m.email}</div>
                   </div>
                   <div className="flex items-center gap-2">
                     {isOwner ? (
@@ -689,14 +689,14 @@ export default function ProjectSettingsPage() {
                         aria-label={`Role for ${m.name}`}
                         value={m.role}
                         onChange={(e) => changeRole(m.id, e.target.value as any)}
-                        className="px-2.5 py-1 rounded-lg border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
+                        className="px-2.5 py-1 rounded-lg border border-zinc-300 bg-white text-xs text-zinc-900"
                       >
                         <option value="owner">owner</option>
                         <option value="approver">approver</option>
                         <option value="viewer">viewer</option>
                       </select>
                     ) : (
-                      <span className="px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-slate-800 font-mono text-xs text-zinc-700 dark:text-slate-300">
+                      <span className="px-2.5 py-1 rounded-lg bg-zinc-100 font-mono text-xs text-zinc-700">
                         {m.role}
                       </span>
                     )}
@@ -707,33 +707,33 @@ export default function ProjectSettingsPage() {
           </div>
 
           {isOwner && (
-            <form onSubmit={addMember} className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 pt-2 border-t border-zinc-100 dark:border-slate-800 items-end">
+            <form onSubmit={addMember} className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 pt-2 border-t border-zinc-100 items-end">
               <input
                 type="text"
                 placeholder="Username (e.g. bob)"
                 value={newMemberUsername}
                 onChange={(e) => setNewMemberUsername(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
+                className="px-3 py-2 rounded-xl border border-zinc-300 bg-white text-xs text-zinc-900"
               />
               <input
                 type="text"
                 placeholder="Display Name (e.g. Bob)"
                 value={newMemberName}
                 onChange={(e) => setNewMemberName(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
+                className="px-3 py-2 rounded-xl border border-zinc-300 bg-white text-xs text-zinc-900"
               />
               <input
                 type="password"
                 placeholder="Initial password"
                 value={newMemberPassword}
                 onChange={(e) => setNewMemberPassword(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
+                className="px-3 py-2 rounded-xl border border-zinc-300 bg-white text-xs text-zinc-900"
               />
               <select
                 aria-label="New member role"
                 value={newMemberRole}
                 onChange={(e) => setNewMemberRole(e.target.value as any)}
-                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
+                className="px-3 py-2 rounded-xl border border-zinc-300 bg-white text-xs text-zinc-900"
               >
                 <option value="approver">approver</option>
                 <option value="viewer">viewer</option>
@@ -742,7 +742,7 @@ export default function ProjectSettingsPage() {
               <button
                 type="submit"
                 data-testid="add-member-submit-btn"
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-900 text-xs font-semibold"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold"
               >
                 <Shield className="h-3.5 w-3.5" />
                 Add Account
@@ -763,7 +763,7 @@ export default function ProjectSettingsPage() {
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1">
-              <label htmlFor="slack-webhook" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
+              <label htmlFor="slack-webhook" className="block text-xs font-semibold text-zinc-700">
                 Slack Incoming Webhook URL
               </label>
               <input
@@ -772,11 +772,11 @@ export default function ProjectSettingsPage() {
                 placeholder="https://hooks.slack.com/services/..."
                 value={slackUrl}
                 onChange={(e) => setSlackUrl(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-xs font-mono text-zinc-900"
               />
             </div>
             <div className="space-y-1">
-              <label htmlFor="email-recipients" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
+              <label htmlFor="email-recipients" className="block text-xs font-semibold text-zinc-700">
                 Email Recipients (comma-separated)
               </label>
               <input
@@ -785,12 +785,12 @@ export default function ProjectSettingsPage() {
                 placeholder="oncall@company.com, eng-leads@company.com"
                 value={emailCsv}
                 onChange={(e) => setEmailCsv(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-xs text-zinc-900"
               />
             </div>
           </div>
 
-          <label className="inline-flex items-center gap-2 text-xs text-zinc-700 dark:text-slate-300 cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-xs text-zinc-700 cursor-pointer">
             <input
               type="checkbox"
               checked={githubComments}
@@ -804,19 +804,19 @@ export default function ProjectSettingsPage() {
             <button
               type="button"
               onClick={() => saveNotifications(false)}
-              className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-900 text-xs font-semibold"
+              className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold"
             >
               Save Notifications
             </button>
             <button
               type="button"
               onClick={() => saveNotifications(true)}
-              className="px-4 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 hover:bg-zinc-50 dark:hover:bg-slate-800 text-xs font-semibold text-zinc-800 dark:text-slate-200"
+              className="px-4 py-2 rounded-xl border border-zinc-300 hover:bg-zinc-50 text-xs font-semibold text-zinc-800"
             >
               Send Test Notification
             </button>
             {settings.notifications.lastTestAt && (
-              <span className="text-xs text-emerald-700 dark:text-emerald-400">
+              <span className="text-xs text-emerald-700">
                 Last tested: {new Date(settings.notifications.lastTestAt).toLocaleTimeString()}
               </span>
             )}
@@ -830,7 +830,7 @@ export default function ProjectSettingsPage() {
           <CardTitle>Jumpmaster Repo Learnings ({learnings.length})</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4 text-xs">
-          <p className="text-zinc-600 dark:text-slate-400">
+          <p className="text-zinc-600">
             Dismissed PR suggestions and 👎 feedback create persistent rules here so Jumpmaster skips those functions or files in future reviews.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -839,14 +839,14 @@ export default function ProjectSettingsPage() {
               placeholder="Pattern (e.g. legacyHelper or src/legacy.ts)"
               value={newLearningPattern}
               onChange={(e) => setNewLearningPattern(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+              className="px-3 py-2 rounded-xl border border-zinc-300 bg-white font-mono"
             />
             <input
               type="text"
               placeholder="Reason"
               value={newLearningReason}
               onChange={(e) => setNewLearningReason(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+              className="px-3 py-2 rounded-xl border border-zinc-300 bg-white"
             />
             <button
               type="button"
@@ -866,18 +866,18 @@ export default function ProjectSettingsPage() {
                   await load();
                 }
               }}
-              className="px-4 py-2 rounded-xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 font-semibold"
+              className="px-4 py-2 rounded-xl bg-zinc-900 text-white font-semibold"
             >
               Add Repo Learning
             </button>
           </div>
           {learnings.length > 0 && (
-            <div className="divide-y divide-zinc-100 dark:divide-slate-800/80">
+            <div className="divide-y divide-zinc-100">
               {learnings.map((l) => (
                 <div key={l.id} className="py-2.5 flex items-center justify-between gap-3">
                   <div>
-                    <span className="font-mono font-semibold text-zinc-900 dark:text-white">{l.pattern}</span>
-                    <span className="ml-2 text-zinc-600 dark:text-slate-400">({l.reason})</span>
+                    <span className="font-mono font-semibold text-zinc-900">{l.pattern}</span>
+                    <span className="ml-2 text-zinc-600">({l.reason})</span>
                   </div>
                   <button
                     type="button"
@@ -890,8 +890,8 @@ export default function ProjectSettingsPage() {
                     }}
                     className={`px-2.5 py-1 rounded-lg font-semibold ${
                       l.active
-                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
-                        : "bg-zinc-100 text-zinc-600 dark:bg-slate-800 dark:text-slate-400"
+                        ? "bg-emerald-100 text-emerald-800 "
+                        : "bg-zinc-100 text-zinc-600 "
                     }`}
                   >
                     {l.active ? "Active" : "Paused"}

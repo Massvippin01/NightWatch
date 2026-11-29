@@ -150,8 +150,8 @@ export default function JudgePage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-6" data-testid="judge-page">
-      <header className="space-y-1">
-        <h1 className="text-2xl font-bold tracking-tight">Judge Mode</h1>
+      <header className="space-y-2">
+        <h1 className="sky-title text-[28px] sm:text-[34px] text-zinc-950">Judge Mode</h1>
         <p className="text-sm text-[var(--sky-muted)]">
           A shared sandbox on the real Parachute stack. Traffic is scripted; the verdicts, the passkey-signed budget and the rescues are the real code. It resets every hour
           {view?.resetsAt ? ` (next reset ${new Date(view.resetsAt).toLocaleTimeString()})` : ""}.
@@ -160,7 +160,7 @@ export default function JudgePage() {
 
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Story controls">
         {!playing || step >= lastStep ? (
-          <SkyButton onClick={play} disabled={busy || step >= lastStep} data-testid="play-story">
+          <SkyButton variant="primary" onClick={play} disabled={busy || step >= lastStep} data-testid="play-story">
             <Play className="mr-1.5 h-4 w-4" aria-hidden="true" /> Play the story
           </SkyButton>
         ) : (
@@ -182,7 +182,7 @@ export default function JudgePage() {
         >
           <RotateCcw className="mr-1.5 h-4 w-4" aria-hidden="true" /> Reset
         </SkyButton>
-        <Link href={`/releases/${FLAG}`} className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-[var(--sky-accent)] hover:underline" data-testid="inspect-release">
+        <Link href={`/releases/${FLAG}`} className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-sky-700 hover:underline" data-testid="inspect-release">
           <Search className="h-4 w-4" aria-hidden="true" /> Inspect the real release page
         </Link>
       </div>
@@ -203,7 +203,7 @@ export default function JudgePage() {
         </p>
       ) : null}
       {error ? (
-        <p className="text-sm text-[var(--sky-harm)]" role="alert" data-testid="judge-error">
+        <p className="text-sm text-red-700" role="alert" data-testid="judge-error">
           {error}
         </p>
       ) : null}

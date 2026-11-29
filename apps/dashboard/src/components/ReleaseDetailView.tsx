@@ -18,7 +18,8 @@ import { BudgetBar, BudgetComposerModal, type SignedAutonomyBudgetView } from ".
 import { fetchParachuteSession, parachuteFetch, type ParachuteSessionUser } from "@/lib/parachuteAuth";
 import { formatFeatureTitle, PlainRolloutDetail } from "@/lib/plain";
 import { statusFromRelease } from "@/lib/statusModel";
-import { SkyCard, SkyStageBar, SkyTabs, UnifiedStatusPill } from "@/components/ui/sky";
+import { SkyCard, SkySkeleton, SkyStageBar, SkyTabs, UnifiedStatusPill } from "@/components/ui/sky";
+import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { HealthLine, SegmentHeat, UserRiver } from "@/components/viz/FlightViz";
 import { ReleaseProofTab, type ProofView } from "./release-room/ReleaseProofTab";
 
@@ -237,8 +238,13 @@ export function ReleaseDetailView({ id }: { id: string }) {
 
   if (!loaded) {
     return (
-      <div className="space-y-6">
-        <SkeletonCard lines={2} />
+      <div className="space-y-6" aria-busy="true" aria-label="Loading release">
+        <SkySkeleton className="h-4 w-28" />
+        <div className="sky-surface space-y-4 rounded-2xl p-8">
+          <SkySkeleton className="h-5 w-24 rounded-full" />
+          <SkySkeleton className="h-10 w-72 max-w-full" />
+          <SkySkeleton className="h-4 w-96 max-w-full" />
+        </div>
         <SkeletonCard lines={4} />
       </div>
     );
@@ -249,17 +255,17 @@ export function ReleaseDetailView({ id }: { id: string }) {
       <div className="space-y-6">
         <Link
           href="/releases"
-          className="inline-flex items-center gap-2 text-sm font-medium text-zinc-600 hover:text-zinc-950 dark:text-slate-400 dark:hover:text-white"
+          className="inline-flex items-center gap-2 text-sm font-medium text-zinc-600 hover:text-zinc-950"
         >
           <ArrowLeft className="h-4 w-4" />
           Back to Releases
         </Link>
         <Card>
           <CardContent className="py-16 text-center space-y-3">
-            <h1 className="text-lg font-semibold text-zinc-950 dark:text-white">
+            <h1 className="text-lg font-semibold text-zinc-950">
               Release Room &quot;{id}&quot; not found
             </h1>
-            <p className="text-xs text-zinc-600 dark:text-slate-400">{error}</p>
+            <p className="text-xs text-zinc-600">{error}</p>
             <Link
               href="/setup"
               className="inline-flex items-center px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold"
@@ -289,78 +295,102 @@ export function ReleaseDetailView({ id }: { id: string }) {
     <div className="space-y-6">
       <Link
         href="/releases"
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-zinc-600 hover:text-zinc-950 dark:text-slate-400 dark:hover:text-white transition-colors"
+        className="group inline-flex items-center gap-1.5 rounded text-sm font-medium text-[var(--sky-muted)] transition-colors hover:text-[var(--sky-ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
       >
-        <ArrowLeft className="h-4 w-4" />
+        <ArrowLeft className="h-4 w-4 transition-transform duration-150 group-hover:-translate-x-0.5" />
         All releases
       </Link>
 
-      {/* Release Room Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-3xl font-bold tracking-tight">
+      {/* Release hero: who it is, where it stands, what to do next */}
+      <section className="sky-surface overflow-hidden rounded-2xl" aria-labelledby="release-title">
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4 p-6 sm:p-8">
+          <div className="min-w-0 space-y-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <UnifiedStatusPill presentation={presentation} />
+              {rel?.latestProof && (
+                <span
+                  data-testid="release-proof-badge"
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${rel.latestProof.passed
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border-red-200 bg-red-50 text-red-800"
+                    }`}
+                >
+                  {rel.latestProof.summaryText}
+                </span>
+              )}
+            </div>
+            <h1 id="release-title" className="sky-title text-[34px] text-[var(--sky-ink)] sm:text-[44px]">
               {formatFeatureTitle(flagName)}
             </h1>
-            <UnifiedStatusPill presentation={presentation} />
-            {rel?.latestProof && (
-              <span
-                data-testid="release-proof-badge"
-                className={`text-xs px-2.5 py-1 rounded-full font-mono font-semibold ${rel.latestProof.passed
-                  ? "bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/35"
-                  : "bg-red-50 text-red-800 border border-red-200 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/35"
-                  }`}
-              >
-                {rel.latestProof.summaryText}
-              </span>
-            )}
+            <p data-testid="release-status-sentence" className="max-w-2xl text-[15px] leading-relaxed text-[var(--sky-muted)]">
+              {rel?.healthReason || presentation.headline}
+            </p>
+            <details className="text-xs text-[var(--sky-muted)]" data-testid="release-details">
+              <summary className="w-fit cursor-pointer select-none rounded font-medium hover:text-[var(--sky-ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500">Details</summary>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span className="font-mono">flag: {flagName}</span>
+                {rel && <span className="font-mono">mode: {rel.settings.mode} (v{rel.settings.version})</span>}
+                {rel?.flagsmithSyncStatus?.liveInFlagsmith && <span>Live in Flagsmith ✓</span>}
+              </div>
+            </details>
           </div>
-          <p data-testid="release-status-sentence" className="text-sm text-[var(--sky-muted)]">
-            {rel?.healthReason || presentation.headline}
-          </p>
-          <details className="text-xs text-[var(--sky-muted)]" data-testid="release-details">
-            <summary className="cursor-pointer select-none font-medium hover:text-[var(--sky-ink)]">Details</summary>
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span className="font-mono">flag: {flagName}</span>
-              {rel && <span className="font-mono">mode: {rel.settings.mode} (v{rel.settings.version})</span>}
-              {rel?.flagsmithSyncStatus?.liveInFlagsmith && <span>Live in Flagsmith ✓</span>}
-            </div>
-          </details>
+
+          {rel && (
+            <dl className="flex shrink-0 items-stretch gap-px overflow-hidden rounded-xl border border-[var(--sky-border)] bg-[var(--sky-border)]">
+              <div className="bg-[var(--sky-surface)] px-5 py-3">
+                <dt className="text-xs text-[var(--sky-muted)]">Users saved</dt>
+                <dd className="sky-title text-3xl tabular-nums text-emerald-700">
+                  <AnimatedNumber value={rel.metrics.usersSaved} />
+                </dd>
+              </div>
+              <div className="bg-[var(--sky-surface)] px-5 py-3">
+                <dt className="text-xs text-[var(--sky-muted)]">Harmed</dt>
+                <dd className={`sky-title text-3xl tabular-nums ${rel.metrics.usersHarmed > 0 ? "text-red-700" : "text-[var(--sky-ink)]"}`}>
+                  <AnimatedNumber value={rel.metrics.usersHarmed} />
+                </dd>
+              </div>
+            </dl>
+          )}
+
+          {rollout?.issueUrl && (
+            <a
+              href={rollout.issueUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="sky-press inline-flex items-center gap-1.5 rounded-lg border border-[var(--sky-border)] bg-white px-3.5 py-2 text-xs font-semibold text-[var(--sky-ink)] hover:border-[var(--sky-border-strong)] hover:bg-[var(--sky-surface-muted)]"
+            >
+              Open in GitHub
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          )}
         </div>
 
-        {rollout?.issueUrl && (
-          <a
-            href={rollout.issueUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-slate-700 text-xs font-semibold text-zinc-800 dark:text-slate-200 hover:bg-zinc-50 dark:hover:bg-slate-800"
-          >
-            Open in GitHub
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
+        {rel && (
+          <div className="border-t border-[var(--sky-border)] bg-[linear-gradient(180deg,#F8FAFF,#FFFFFF)] px-6 py-6 sm:px-8">
+            <SkyStageBar
+              mode={rel.settings.mode}
+              hasPassingProof={Boolean(rel.latestProof?.passed)}
+              contained={presentation.status === "Contained"}
+              exposurePct={rel.exposurePct}
+            />
+          </div>
         )}
-      </div>
 
-      {/* Release Autonomy Budget Bar (G7) */}
-      {rel && (
-        <BudgetBar
-          flag={flagName}
-          exposurePct={rel.exposurePct ?? 0}
-          budget={rel.activeBudget ?? null}
-          latestProof={rel.latestProof ?? null}
-          convergence={rel.lastConvergence ?? null}
-          onOpenComposer={() => setBudgetComposerOpen(true)}
-        />
-      )}
-
-      {rel && (
-        <SkyStageBar
-          mode={rel.settings.mode}
-          hasPassingProof={Boolean(rel.latestProof?.passed)}
-          contained={presentation.status === "Contained"}
-          exposurePct={rel.exposurePct}
-        />
-      )}
+        {/* Release Autonomy Budget Bar (G7) */}
+        {rel && (
+          <div className="border-t border-[var(--sky-border)] px-6 py-5 sm:px-8">
+            <BudgetBar
+              bare
+              flag={flagName}
+              exposurePct={rel.exposurePct ?? 0}
+              budget={rel.activeBudget ?? null}
+              latestProof={rel.latestProof ?? null}
+              convergence={rel.lastConvergence ?? null}
+              onOpenComposer={() => setBudgetComposerOpen(true)}
+            />
+          </div>
+        )}
+      </section>
 
       {/* Release Room Tab Bar */}
       <SkyTabs
@@ -371,24 +401,33 @@ export function ReleaseDetailView({ id }: { id: string }) {
         tabs={ROOM_TABS.map((t) => ({
           id: t.id,
           label: t.label,
-          badge: <span className="text-[10px] font-mono opacity-60">{t.keyHint}</span>,
+          badge: <kbd className="hidden rounded border border-[var(--sky-border)] px-1 font-mono text-[10px] leading-4 text-[var(--sky-muted)] sm:inline">{t.keyHint}</kbd>,
         }))}
       />
 
       {/* Tab Content */}
       {activeTab === "live" && rel && (
         <div className="grid gap-4 lg:grid-cols-2">
-          <SkyCard className="p-5 space-y-3 lg:col-span-2">
-            <h2 className="text-sm font-semibold">User river</h2>
-            <p className="text-xs text-[var(--sky-muted)]">Each dot is a recent user. Red means the new code failed; the canopy opens and they land safely on the current version.</p>
+          <SkyCard className="space-y-3 p-5 sm:p-6 lg:col-span-2">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <h2 className="text-[15px] font-semibold">User river</h2>
+                <p className="text-xs text-[var(--sky-muted)]">Each dot is a recent user. Red means the new code failed; the canopy opens and they land safely on the current version.</p>
+              </div>
+              <div className="flex items-center gap-3 text-[11px] text-[var(--sky-muted)]" aria-hidden="true">
+                <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-sky-600" />User</span>
+                <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-red-500" />Failed</span>
+                <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-orange-500" />Rescued</span>
+              </div>
+            </div>
             <UserRiver events={vizEvents} />
           </SkyCard>
-          <SkyCard className="p-5 space-y-3">
-            <h2 className="text-sm font-semibold">Health</h2>
+          <SkyCard className="space-y-3 p-5 sm:p-6">
+            <h2 className="text-[15px] font-semibold">Health</h2>
             <HealthLine events={vizEvents} exposureSteps={exposureSteps} />
           </SkyCard>
-          <SkyCard className="p-5 space-y-3">
-            <h2 className="text-sm font-semibold">Who is affected</h2>
+          <SkyCard className="space-y-3 p-5 sm:p-6">
+            <h2 className="text-[15px] font-semibold">Who is affected</h2>
             <SegmentHeat events={vizEvents} stops={rel.segmentStops ?? []} />
           </SkyCard>
         </div>
@@ -473,16 +512,16 @@ export function ReleaseDetailView({ id }: { id: string }) {
                 [rel.settings, ...(rel.settingsHistory || []).slice().reverse()].map((v) => (
                   <div
                     key={v.version}
-                    className="rounded-xl border border-zinc-200 dark:border-slate-800 p-3 flex flex-wrap items-center justify-between gap-2"
+                    className="rounded-xl border border-zinc-200 p-3 flex flex-wrap items-center justify-between gap-2"
                   >
                     <div className="space-y-0.5">
-                      <div className="font-semibold text-zinc-900 dark:text-white">
+                      <div className="font-semibold text-zinc-900">
                         v{v.version} — mode=<span className="font-mono">{v.mode}</span> · timeout=
                         {v.timeoutMs}ms · shadowSample={v.shadowSample}
                       </div>
-                      <div className="text-zinc-600 dark:text-slate-400">Updated by {v.updatedBy}</div>
+                      <div className="text-zinc-600">Updated by {v.updatedBy}</div>
                     </div>
-                    <span className="text-zinc-600 dark:text-slate-400 tabular-nums">
+                    <span className="text-zinc-600 tabular-nums">
                       {new Date(v.updatedAt).toLocaleString()}
                     </span>
                   </div>
@@ -494,9 +533,9 @@ export function ReleaseDetailView({ id }: { id: string }) {
             <CardHeader>
               <CardTitle>Escalations &amp; Control Events ({rel?.escalations?.length ?? 0})</CardTitle>
             </CardHeader>
-            <CardContent className="divide-y divide-zinc-100 dark:divide-slate-800/80 text-xs">
+            <CardContent className="divide-y divide-zinc-100 text-xs">
               {(rel?.escalations ?? []).length === 0 ? (
-                <p className="text-zinc-600 dark:text-slate-400">No escalations recorded yet.</p>
+                <p className="text-zinc-600">No escalations recorded yet.</p>
               ) : (
                 (rel?.escalations ?? [])
                   .slice()
@@ -504,12 +543,12 @@ export function ReleaseDetailView({ id }: { id: string }) {
                   .map((e) => (
                     <div key={e.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <span className="font-mono font-semibold text-zinc-900 dark:text-white mr-2">
+                        <span className="font-mono font-semibold text-zinc-900 mr-2">
                           {e.action}
                         </span>
-                        <span className="text-zinc-700 dark:text-slate-300">{e.reason}</span>
+                        <span className="text-zinc-700">{e.reason}</span>
                       </div>
-                      <span className="text-zinc-600 dark:text-slate-400">
+                      <span className="text-zinc-600">
                         {e.actor} · {new Date(e.timestamp).toLocaleTimeString()}
                       </span>
                     </div>

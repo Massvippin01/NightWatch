@@ -63,24 +63,24 @@ export default function DesignSystemPage() {
   return (
     <div className="space-y-8">
       <div className="space-y-1.5">
-        <span className="text-xs font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+        <span className="text-xs font-medium text-sky-700">
           Design System v1 · Sky
         </span>
-        <h1 className="text-3xl font-bold tracking-tight text-[var(--sky-ink)]">
-          Sky Component &amp; Token Gallery
+        <h1 className="sky-title text-[28px] sm:text-[34px] text-zinc-950">
+          Sky component &amp; token gallery
         </h1>
         <p className="text-sm text-[var(--sky-muted)]">
-          Daylight light mode and night-sky navy dark mode. Safety orange strictly reserved for parachute rescue moments; red strictly for confirmed user harm.
+          A bright, light-only sky palette with a periwinkle primary. Safety orange strictly reserved for parachute rescue moments; red strictly for confirmed user harm.
         </p>
       </div>
 
-      <p role="note" className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-2 text-xs text-amber-950 dark:text-amber-200">
+      <p role="note" className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-2 text-xs text-amber-950">
         Every number and event on this page is sample data for design review. Real screens never use it.
       </p>
 
       {/* Unified 6-Status Model */}
       <SkyCard className="p-5 space-y-3">
-        <div className="text-xs font-semibold uppercase tracking-wider text-[var(--sky-muted)]">
+        <div className="text-xs font-semibold text-[var(--sky-muted)]">
           Unified Status Model
         </div>
         <div className="flex flex-wrap gap-2.5">
@@ -103,7 +103,7 @@ export default function DesignSystemPage() {
       {tab === "tokens" && (
         <div className="space-y-6">
           <SkyCard className="p-5 space-y-3">
-            <div className="text-xs font-semibold uppercase tracking-wider text-[var(--sky-muted)]">Color tokens (follow the theme)</div>
+            <div className="text-xs font-semibold text-[var(--sky-muted)]">Color tokens (follow the theme)</div>
             <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="design-swatches">
               {SWATCHES.map(([v, name]) => (
                 <li key={v} className="space-y-1.5 text-xs">
@@ -115,7 +115,7 @@ export default function DesignSystemPage() {
             </ul>
           </SkyCard>
           <SkyCard className="p-5 space-y-1.5">
-            <div className="text-xs font-semibold uppercase tracking-wider text-[var(--sky-muted)]">Typography</div>
+            <div className="text-xs font-semibold text-[var(--sky-muted)]">Typography</div>
             <p className="text-3xl font-bold tracking-tight">Display 30 / Inter bold</p>
             <p className="text-base">Body 16: plain English first, details one click away.</p>
             <p className="text-xs text-[var(--sky-muted)]">Caption 12 with tabular numbers: 1,234,567 · <code>mono is for code only</code></p>
@@ -128,7 +128,7 @@ export default function DesignSystemPage() {
           </div>
 
           <SkyCard className="p-5 space-y-4">
-            <div className="text-xs font-semibold uppercase tracking-wider text-[var(--sky-muted)]">
+            <div className="text-xs font-semibold text-[var(--sky-muted)]">
               Buttons
             </div>
             <div className="flex flex-wrap gap-3">

@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { Bot, CheckCircle2, ChevronRight, Clock, Terminal } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, SkeletonCard } from "@/components/ui/primitives";
+import { SkyEmptyState } from "@/components/ui/sky";
 
 interface JumpmasterRunView {
   id: string;
@@ -65,13 +66,12 @@ export default function JumpmasterRunsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white flex items-center gap-2.5">
-            <Bot className="h-6 w-6 text-sky-700 dark:text-sky-400" />
-            Jumpmaster Runs
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-2">
+          <h1 className="sky-title text-[28px] sm:text-[34px] text-zinc-950">
+            Jumpmaster runs
           </h1>
-          <p className="text-sm text-zinc-600 dark:text-slate-400">
+          <p className="text-sm text-zinc-600">
             Plan-before-act transcripts, exact Flagsmith CLI commands, durations, and step-through audit replay.
           </p>
         </div>
@@ -79,7 +79,7 @@ export default function JumpmasterRunsPage() {
         {aiUsageSummary && (
           <div
             data-testid="runs-ai-usage-pill"
-            className="rounded-xl border border-zinc-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-mono"
+            className="rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-xs font-mono"
           >
             AI usage: {aiUsageSummary.totalCalls} call(s) · {aiUsageSummary.totalTokensEstimate} est. tokens · $
             {aiUsageSummary.estimatedCostUsd.toFixed(2)} (free tier)
@@ -88,11 +88,19 @@ export default function JumpmasterRunsPage() {
       </div>
 
       {runs.length === 0 ? (
-        <Card>
-          <CardContent className="p-8 text-center text-xs text-zinc-600 dark:text-slate-400">
-            No Jumpmaster runs recorded yet. Trigger an intake plan or watch inspection first.
-          </CardContent>
-        </Card>
+        <SkyEmptyState
+          icon={<Bot className="h-5 w-5" />}
+          title="No Jumpmaster runs yet"
+          description="No Jumpmaster runs recorded yet. Trigger an intake plan or watch inspection first."
+          action={
+            <Link
+              href="/setup"
+              className="sky-press inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-sky-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2"
+            >
+              Connect a flag to start <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          }
+        />
       ) : (
         <div data-testid="jumpmaster-runs-list" className="space-y-4">
           {runs.map((run) => {
@@ -106,20 +114,20 @@ export default function JumpmasterRunsPage() {
                 <CardHeader>
                   <div className="flex flex-wrap items-center justify-between gap-3 w-full">
                     <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300 text-[11px] font-bold uppercase">
+                      <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 text-[11px] font-bold uppercase">
                         {run.kind}
                       </span>
                       <Link
                         href={`/releases/${encodeURIComponent(run.flag)}`}
-                        className="font-mono text-sm font-bold text-zinc-950 dark:text-white hover:underline"
+                        className="font-mono text-sm font-bold text-zinc-950 hover:underline"
                       >
                         {run.flag}
                       </Link>
-                      <span className="text-xs px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-slate-800">
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-zinc-100">
                         {run.status}
                       </span>
                     </div>
-                    <div className="flex items-center gap-3 text-[11px] font-mono text-zinc-600 dark:text-slate-400">
+                    <div className="flex items-center gap-3 text-[11px] font-mono text-zinc-600">
                       <span className="inline-flex items-center gap-1">
                         <Clock className="h-3.5 w-3.5" />
                         {run.totalDurationMs} ms
@@ -132,17 +140,17 @@ export default function JumpmasterRunsPage() {
                 </CardHeader>
                 <CardContent className="p-5 space-y-4 text-xs">
                   {/* Plan Before Act */}
-                  <div className="rounded-xl border border-sky-200 dark:border-sky-500/30 bg-sky-50/60 dark:bg-sky-500/10 p-3.5 space-y-2">
-                    <div className="font-semibold text-sky-950 dark:text-sky-200">
+                  <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-3.5 space-y-2">
+                    <div className="font-semibold text-sky-950">
                       Plan Before Act: {run.plan.summary}
                     </div>
-                    <ul className="space-y-1 text-zinc-700 dark:text-slate-300">
+                    <ul className="space-y-1 text-zinc-700">
                       {run.plan.steps.map((s, idx) => (
                         <li key={idx}>{s}</li>
                       ))}
                     </ul>
                     {run.plan.budgetNeeded && (
-                      <div className="text-[11px] text-amber-800 dark:text-amber-300">
+                      <div className="text-[11px] text-amber-800">
                         Authority / Budget: {run.plan.budgetNeeded}
                       </div>
                     )}
@@ -162,7 +170,7 @@ export default function JumpmasterRunsPage() {
                   {run.executionSteps.length > 0 && (
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="font-semibold text-zinc-800 dark:text-slate-200">
+                        <div className="font-semibold text-zinc-800">
                           Step-Through Replay ({activeStepIdx + 1}/{run.executionSteps.length})
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -173,8 +181,8 @@ export default function JumpmasterRunsPage() {
                               onClick={() => setSelectedStepByRun((p) => ({ ...p, [run.id]: i }))}
                               className={`px-2 py-1 rounded-md font-mono text-[11px] ${
                                 i === activeStepIdx
-                                  ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
-                                  : "bg-zinc-100 text-zinc-700 dark:bg-slate-800 dark:text-slate-300"
+                                  ? "bg-zinc-900 text-white "
+                                  : "bg-zinc-100 text-zinc-700 "
                               }`}
                             >
                               Step {i + 1}
@@ -188,7 +196,7 @@ export default function JumpmasterRunsPage() {
                                 [run.id]: (activeStepIdx + 1) % run.executionSteps.length,
                               }))
                             }
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-300 dark:border-slate-700 text-[11px] font-semibold"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-300 text-[11px] font-semibold"
                           >
                             Next <ChevronRight className="h-3 w-3" />
                           </button>
@@ -196,18 +204,18 @@ export default function JumpmasterRunsPage() {
                       </div>
 
                       {activeStep && (
-                        <div className="rounded-xl border border-zinc-200 dark:border-slate-800 p-3 space-y-1 bg-white dark:bg-slate-950/60">
+                        <div className="rounded-xl border border-zinc-200 p-3 space-y-1 bg-white">
                           <div className="flex items-center justify-between font-semibold">
                             <span className="inline-flex items-center gap-1.5">
                               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
                               {activeStep.step}
                             </span>
-                            <span className="font-mono text-zinc-600 dark:text-slate-400">{activeStep.durationMs} ms</span>
+                            <span className="font-mono text-zinc-600">{activeStep.durationMs} ms</span>
                           </div>
                           <div>
                             <span className="font-semibold">Decision:</span> {activeStep.decision}
                           </div>
-                          <div className="text-zinc-600 dark:text-slate-400">
+                          <div className="text-zinc-600">
                             <span className="font-semibold">Result:</span> {activeStep.result}
                           </div>
                         </div>

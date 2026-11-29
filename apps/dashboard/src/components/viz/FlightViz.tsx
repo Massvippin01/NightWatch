@@ -53,7 +53,8 @@ export function UserRiver({ events, height = 150 }: { events: VizEvent[]; height
     let raf = 0;
     let last = 0;
     let frame = 0;
-    let colors = { accent: "#0284c7", canopy: "#f97316", ok: "#10b981", harm: "#ef4444", muted: "#94a3b8" };
+    let fontFamily = "system-ui, sans-serif";
+    let colors = { accent: "#3b6cf6", canopy: "#ff6b2c", ok: "#12b76a", harm: "#e5484d", muted: "#5b6787", line: "#e2e8f4" };
     const readColors = () => {
       colors = {
         accent: cssVar("--sky-accent", colors.accent),
@@ -61,7 +62,9 @@ export function UserRiver({ events, height = 150 }: { events: VizEvent[]; height
         ok: cssVar("--sky-healthy", colors.ok),
         harm: cssVar("--sky-harm", colors.harm),
         muted: cssVar("--sky-muted", colors.muted),
+        line: cssVar("--sky-border", colors.line),
       };
+      fontFamily = getComputedStyle(canvas).fontFamily || fontFamily;
     };
 
     const resize = () => {
@@ -97,21 +100,26 @@ export function UserRiver({ events, height = 150 }: { events: VizEvent[]; height
     const draw = (dt: number) => {
       const w = canvas.clientWidth;
       ctx.clearRect(0, 0, w, height);
-      // river banks
-      ctx.strokeStyle = colors.muted;
-      ctx.globalAlpha = 0.25;
+      // river banks + faint lanes
+      ctx.strokeStyle = colors.line;
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(0, 14);
-      ctx.lineTo(w, 14);
-      ctx.moveTo(0, height - 14);
-      ctx.lineTo(w, height - 14);
+      ctx.moveTo(0, 18.5);
+      ctx.lineTo(w, 18.5);
+      ctx.moveTo(0, height - 14.5);
+      ctx.lineTo(w, height - 14.5);
       ctx.stroke();
-      ctx.globalAlpha = 1;
+      ctx.setLineDash([2, 6]);
+      ctx.beginPath();
+      ctx.moveTo(0, Math.round(height / 2) + 0.5);
+      ctx.lineTo(w, Math.round(height / 2) + 0.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
       // parachute gate
       const gateX = w * 0.45;
-      ctx.setLineDash([4, 4]);
+      ctx.setLineDash([3, 4]);
       ctx.strokeStyle = colors.canopy;
-      ctx.globalAlpha = 0.5;
+      ctx.globalAlpha = 0.55;
       ctx.beginPath();
       ctx.moveTo(gateX, 14);
       ctx.lineTo(gateX, height - 14);
@@ -119,10 +127,10 @@ export function UserRiver({ events, height = 150 }: { events: VizEvent[]; height
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
       ctx.fillStyle = colors.muted;
-      ctx.font = "11px Inter, system-ui, sans-serif";
-      ctx.fillText("new code", 8, 11);
-      ctx.fillText("parachute point", gateX + 6, 11);
-      ctx.fillText("safe", w - 30, 11);
+      ctx.font = `500 11px ${fontFamily}`;
+      ctx.fillText("new code", 10, 12);
+      ctx.fillText("parachute point", gateX + 6, 12);
+      ctx.fillText("safe", w - 34, 12);
 
       particles.current.forEach((p) => {
         if (!reduce) p.x = Math.min(1.02, p.x + p.speed * dt);
@@ -155,8 +163,8 @@ export function UserRiver({ events, height = 150 }: { events: VizEvent[]; height
             ctx.fill();
           }
         } else {
-          ctx.fillStyle = colors.ok;
-          ctx.globalAlpha = 0.85;
+          ctx.fillStyle = colors.accent;
+          ctx.globalAlpha = 0.8;
           ctx.beginPath();
           ctx.arc(px, py, 3.5, 0, Math.PI * 2);
           ctx.fill();
@@ -228,7 +236,7 @@ export function UserRiver({ events, height = 150 }: { events: VizEvent[]; height
         data-testid="user-river"
         role="img"
         aria-label={summary}
-        className="w-full rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface-muted)]"
+        className="w-full rounded-xl border border-[var(--sky-border)] bg-gradient-to-b from-sky-50 to-white"
         style={{ height }}
       />
       <p className="sr-only">{summary}</p>
@@ -290,18 +298,30 @@ export function HealthLine({
   return (
     <figure data-testid="health-line">
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Health over time with exposure steps and rescue markers">
+        <defs>
+          <linearGradient id="health-area" x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0%" stopColor="var(--sky-accent)" stopOpacity="0.18" />
+            <stop offset="100%" stopColor="var(--sky-accent)" stopOpacity="0" />
+          </linearGradient>
+        </defs>
         {[0, 0.5, 1].map((f) => (
           <g key={f}>
-            <line x1={pad.l} x2={W - pad.r} y1={y(f)} y2={y(f)} stroke="var(--sky-border)" />
+            <line x1={pad.l} x2={W - pad.r} y1={y(f)} y2={y(f)} stroke="var(--sky-border)" strokeDasharray={f === 0 ? undefined : "3 4"} />
             <text x={pad.l - 6} y={y(f) + 3} textAnchor="end" fontSize="10" fill="var(--sky-muted)">
               {Math.round(f * 100)}%
             </text>
           </g>
         ))}
-        {stepPath && <path d={stepPath} fill="none" stroke="var(--sky-accent)" strokeWidth="1.5" strokeDasharray="5 3" />}
-        {line && <path d={line} fill="none" stroke="var(--sky-healthy)" strokeWidth="2.5" strokeLinejoin="round" />}
+        {stepPath && <path d={stepPath} fill="none" stroke="var(--sky-blue)" strokeWidth="1.5" strokeDasharray="5 3" />}
+        {pts.length > 1 && (
+          <path
+            d={`${line} L${pts[pts.length - 1].px.toFixed(1)},${y(0).toFixed(1)} L${pts[0].px.toFixed(1)},${y(0).toFixed(1)} Z`}
+            fill="url(#health-area)"
+          />
+        )}
+        {line && <path d={line} fill="none" stroke="var(--sky-accent)" strokeWidth="2.25" strokeLinejoin="round" strokeLinecap="round" />}
         {pts.map((p, i) => (
-          <circle key={i} cx={p.px} cy={p.py} r="3" fill="var(--sky-healthy)" />
+          <circle key={i} cx={p.px} cy={p.py} r="3.5" fill="var(--sky-surface)" stroke="var(--sky-accent)" strokeWidth="2" />
         ))}
         {rescues.slice(0, 30).map((e) => {
           const px = x(new Date(e.timestamp).getTime());
@@ -312,13 +332,13 @@ export function HealthLine({
             </g>
           );
         })}
-        <text x={W - pad.r} y={pad.t - 3} textAnchor="end" fontSize="10" fill="var(--sky-accent)">
+        <text x={W - pad.r} y={pad.t - 3} textAnchor="end" fontSize="10" fill="var(--sky-muted)">
           exposure
         </text>
       </svg>
       <figcaption className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--sky-muted)]">
-        <span><span className="mr-1 inline-block h-0.5 w-4 bg-emerald-500 align-middle" />Users served OK on the new code</span>
-        <span><span className="mr-1 inline-block h-0.5 w-4 border-t border-dashed border-sky-500 align-middle" />Signed exposure steps</span>
+        <span><span className="mr-1 inline-block h-0.5 w-4 rounded-full bg-sky-600 align-middle" />Users served OK on the new code</span>
+        <span><span className="mr-1 inline-block h-0.5 w-4 border-t border-dashed border-[#7CC4FF] align-middle" />Signed exposure steps</span>
         <span><span className="mr-1 inline-block h-2 w-2 bg-orange-500 align-middle" style={{ clipPath: "polygon(50% 0,0 100%,100% 100%)" }} />Rescue</span>
       </figcaption>
     </figure>
@@ -361,12 +381,14 @@ export function SegmentHeat({
         return (
           <li
             key={key}
-            className="rounded-xl border border-[var(--sky-border)] p-3 text-xs"
+            className="rounded-xl border p-3 text-xs"
             style={{
+              borderColor:
+                rate === 0 ? "var(--sky-border)" : `color-mix(in srgb, var(--sky-canopy) ${Math.round(30 + rate * 40)}%, var(--sky-border))`,
               background:
                 rate === 0
-                  ? "color-mix(in srgb, var(--sky-healthy) 10%, var(--sky-surface))"
-                  : `color-mix(in srgb, var(--sky-canopy) ${Math.round(12 + rate * 55)}%, var(--sky-surface))`,
+                  ? "color-mix(in srgb, var(--sky-healthy) 7%, var(--sky-surface))"
+                  : `color-mix(in srgb, var(--sky-canopy) ${Math.round(6 + rate * 14)}%, var(--sky-surface))`,
             }}
           >
             <div className="truncate font-semibold">{s.value}</div>

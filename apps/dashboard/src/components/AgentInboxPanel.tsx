@@ -1,5 +1,7 @@
 "use client";
 
+import { AnimatePresence, motion } from "framer-motion";
+import { SKY_EASE } from "@/components/ui/sky";
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -370,46 +372,61 @@ export function AgentInboxPanel({
     const n = pendingProposals.length;
     return (
       <section aria-labelledby="decisions-heading" className="space-y-3">
-        <h2 id="decisions-heading" data-testid="decisions-heading" className="text-lg font-semibold tracking-tight">
+        <h2 id="decisions-heading" data-testid="decisions-heading" className="text-base font-semibold tracking-tight">
           {n === 0 ? "Nothing needs you right now" : `${n} decision${n === 1 ? "" : "s"} need${n === 1 ? "s" : ""} you`}
         </h2>
         {error && (
-          <div role="alert" className="rounded-lg border border-red-300 bg-red-50 px-4 py-2.5 text-sm text-red-800 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-300">
+          <div role="alert" className="rounded-lg border border-red-300 bg-red-50 px-4 py-2.5 text-sm text-red-800">
             {error}
           </div>
         )}
         {stepUpModal}
         {n === 0 ? (
-          <p className="rounded-2xl border border-dashed border-[var(--sky-border)] p-6 text-sm text-[var(--sky-muted)]">
-            Jumpmaster is working inside your signed budgets. When a change needs a human, such as raising exposure beyond a budget, it shows up here with the proof and a passkey button.
-          </p>
+          <div className="flex items-start gap-4 rounded-2xl border border-dashed border-[var(--sky-border-strong)] bg-white/70 p-5">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-700">
+              <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <p className="text-sm leading-relaxed text-[var(--sky-muted)]">
+              Jumpmaster is working inside your signed budgets. When a change needs a human, such as raising exposure beyond a budget, it shows up here with the proof and a passkey button.
+            </p>
+          </div>
         ) : (
-          pendingProposals.map((prop) => (
-            <DecisionCard
-              key={prop.id}
-              proposal={prop}
-              release={releasesByFlag[prop.flag]}
-              busy={busyId === prop.id}
-              onApprove={() => handleApproveClick(prop)}
-              onReject={() => handleReject(prop)}
-            />
-          ))
+          <AnimatePresence initial={true}>
+            {pendingProposals.map((prop, i) => (
+              <motion.div
+                key={prop.id}
+                layout="position"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.15 } }}
+                transition={{ duration: 0.24, ease: SKY_EASE, delay: Math.min(i, 6) * 0.035 }}
+              >
+                <DecisionCard
+                  proposal={prop}
+                  release={releasesByFlag[prop.flag]}
+                  busy={busyId === prop.id}
+                  onApprove={() => handleApproveClick(prop)}
+                  onReject={() => handleReject(prop)}
+                />
+              </motion.div>
+            ))}
+          </AnimatePresence>
         )}
       </section>
     );
   }
 
   return (
-    <Card className="border-sky-200/80 dark:border-sky-500/30">
-      <CardHeader className="border-b border-zinc-100 dark:border-slate-800">
+    <Card className="border-sky-200/80">
+      <CardHeader className="border-b border-zinc-100">
         <div className="flex flex-wrap items-center justify-between gap-4 w-full">
           <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-xl bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 flex items-center justify-center">
-              <Bot className="h-5 w-5 text-sky-700 dark:text-sky-400" />
+            <div className="h-9 w-9 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-center">
+              <Bot className="h-5 w-5 text-sky-700" />
             </div>
             <div>
               <CardTitle>{flag ? `Jumpmaster · ${flag}` : "Jumpmaster activity"}</CardTitle>
-              <p className="text-xs text-zinc-600 dark:text-slate-400">
+              <p className="text-xs text-zinc-600">
                 Workflow agent backed by Flagsmith CLI — plans, explains, proposes; human passkey approves exposure increases.
               </p>
             </div>
@@ -419,14 +436,14 @@ export function AgentInboxPanel({
             {timeSaved && (
               <span
                 data-testid="agent-time-saved-banner"
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/30"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200"
               >
                 <Clock className="h-3.5 w-3.5" />
                 {timeSaved.summaryText}
               </span>
             )}
             {data?.lastLlmUsed && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-zinc-100 text-zinc-700 dark:bg-slate-800 dark:text-slate-300">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-zinc-100 text-zinc-700">
                 <Sparkles className="h-3 w-3" />
                 {data.lastLlmUsed.model || data.lastLlmUsed.provider || data.lastLlmUsed.label}
               </span>
@@ -434,7 +451,7 @@ export function AgentInboxPanel({
             {data?.aiUsageSummary && (
               <span
                 data-testid="agent-ai-usage-badge"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono bg-zinc-100 text-zinc-700 dark:bg-slate-800 dark:text-slate-300"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono bg-zinc-100 text-zinc-700"
               >
                 {data.aiUsageSummary.totalCalls} AI calls · {data.aiUsageSummary.totalTokensEstimate} tok · $0.00
               </span>
@@ -444,7 +461,7 @@ export function AgentInboxPanel({
                 type="button"
                 disabled={busyId === "watch-now"}
                 onClick={handleWatchNow}
-                className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-slate-700 text-xs font-semibold text-zinc-800 dark:text-slate-200 hover:bg-zinc-50 dark:hover:bg-slate-800"
+                className="px-3 py-1.5 rounded-lg border border-zinc-200 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
               >
                 {busyId === "watch-now" ? "Analyzing..." : "Watch & Explain"}
               </button>
@@ -455,7 +472,7 @@ export function AgentInboxPanel({
 
       <CardContent className="p-6 space-y-6">
         {error && (
-          <div className="rounded-lg border border-red-300 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10 px-4 py-2.5 text-sm text-red-800 dark:text-red-300 flex items-center gap-2">
+          <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-2.5 text-sm text-red-800 flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             {error}
           </div>
@@ -466,7 +483,7 @@ export function AgentInboxPanel({
         {/* Pending Proposals & Plan Cards */}
         {((mode !== "activity" && pendingProposals.length > 0) || plans.length > 0) && (
           <div className="space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-slate-400">
+            <h3 className="text-xs font-semibold text-zinc-600">
               Pending Proposals &amp; Release Plans ({pendingProposals.length})
             </h3>
             <div className="space-y-3">
@@ -485,26 +502,26 @@ export function AgentInboxPanel({
               {plans.slice(0, 3).map((plan) => (
                 <div
                   key={plan.id}
-                  className="rounded-xl border border-zinc-200/80 dark:border-slate-800 p-3.5 text-xs space-y-1 bg-white dark:bg-slate-950/40"
+                  className="rounded-xl border border-zinc-200/80 p-3.5 text-xs space-y-1 bg-white"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-zinc-900 dark:text-white">
+                    <span className="font-semibold text-zinc-900">
                       Plan Card: <span className="font-mono">{plan.flag}</span> ({plan.source}
                       {plan.prNumber ? ` #${plan.prNumber}` : ""})
                     </span>
-                    <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-slate-800 text-zinc-700 dark:text-slate-300 font-medium">
+                    <span className="px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-700 font-medium">
                       {plan.status === "pending_approval" ? "Waiting for you" : plan.status}
                     </span>
                   </div>
-                  <div className="text-zinc-600 dark:text-slate-400">
+                  <div className="text-zinc-600">
                     {plan.reasons.join(" · ")}
                   </div>
-                  <details className="text-[11px] text-zinc-600 dark:text-slate-400">
+                  <details className="text-[11px] text-zinc-600">
                     <summary className="cursor-pointer">Details</summary>
                     <span className="font-mono">sideEffects={plan.sideEffects} · shadowKind={plan.shadowKind}</span>
                   </details>
                   {plan.draftPr && (
-                    <div className="text-sky-700 dark:text-sky-400">
+                    <div className="text-sky-700">
                       Wrapper Draft PR #{plan.draftPr.number}: {plan.draftPr.url}
                     </div>
                   )}
@@ -515,15 +532,15 @@ export function AgentInboxPanel({
         )}
 
         {resolvedProposals.length > 0 && pendingProposals.length === 0 && (
-          <div className="text-xs text-zinc-600 dark:text-slate-400">
+          <div className="text-xs text-zinc-600">
             Latest proposal decision: <span className="font-semibold">{resolvedProposals[0].title}</span> —{" "}
             {resolvedProposals[0].status} by {resolvedProposals[0].resolvedBy || "human"}
           </div>
         )}
 
         {/* Interactive Agent Chat Box */}
-        <div className="space-y-2.5 pt-2 border-t border-zinc-100 dark:border-slate-800">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-slate-400">
+        <div className="space-y-2.5 pt-2 border-t border-zinc-100">
+          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-600">
             <MessageSquare className="h-3.5 w-3.5" />
             Ask Jumpmaster
           </div>
@@ -534,12 +551,12 @@ export function AgentInboxPanel({
               placeholder='e.g. "why did you stop pricing_v2?"'
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
-              className="flex-1 px-3.5 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-zinc-900 dark:text-white"
+              className="flex-1 px-3.5 py-2 rounded-xl border border-zinc-300 bg-white text-sm text-zinc-900"
             />
             <button
               type="submit"
               disabled={chatBusy || !chatInput.trim()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
             >
               <Send className="h-3.5 w-3.5" />
               {chatBusy ? "Asking..." : "Ask"}
@@ -552,22 +569,22 @@ export function AgentInboxPanel({
                 <div
                   key={turn.id}
                   className={`rounded-xl border p-3 text-xs space-y-1 ${turn.blockedRaiseRisk
-                    ? "border-amber-300 bg-amber-50/70 dark:border-amber-500/40 dark:bg-amber-500/10"
-                    : "border-zinc-200 dark:border-slate-800 bg-zinc-50/70 dark:bg-slate-900/50"
+                    ? "border-amber-300 bg-amber-50/70 "
+                    : "border-zinc-200 bg-zinc-50/70 "
                     }`}
                 >
-                  <div className="font-semibold text-zinc-900 dark:text-white">
+                  <div className="font-semibold text-zinc-900">
                     You: {turn.question}
                   </div>
-                  <div className="text-zinc-700 dark:text-slate-300 flex items-start gap-1.5">
+                  <div className="text-zinc-700 flex items-start gap-1.5">
                     {turn.blockedRaiseRisk && (
                       <ShieldAlert className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
                     )}
                     <span>{turn.reply}</span>
                   </div>
                   {turn.aiDraft && (
-                    <div className="text-zinc-600 dark:text-slate-400">
-                      <span className="font-semibold text-amber-700 dark:text-amber-400 mr-1">
+                    <div className="text-zinc-600">
+                      <span className="font-semibold text-amber-700 mr-1">
                         [{turn.aiLabel || "AI draft, may be wrong"}]
                       </span>
                       {turn.aiDraft}
@@ -580,12 +597,12 @@ export function AgentInboxPanel({
         </div>
 
         {/* Agent Activity Feed (what, why, evidence, exact Flagsmith CLI command) */}
-        <div className="space-y-2.5 pt-2 border-t border-zinc-100 dark:border-slate-800">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-slate-400">
+        <div className="space-y-2.5 pt-2 border-t border-zinc-100">
+          <h3 className="text-xs font-semibold text-zinc-600">
             Activity Feed ({activity.length})
           </h3>
           {activity.length === 0 ? (
-            <p className="text-xs text-zinc-600 dark:text-slate-400">
+            <p className="text-xs text-zinc-600">
               No agent activity recorded yet. Run <code className="font-mono">parachute agent plan</code> or trigger{" "}
               <code className="font-mono">POST /api/parachute/agent/plan</code> to inspect a PR or diff.
             </p>
@@ -594,29 +611,29 @@ export function AgentInboxPanel({
               {activity.slice(0, 20).map((entry) => (
                 <div
                   key={entry.id}
-                  className="rounded-xl border border-zinc-200/80 dark:border-slate-800 bg-white dark:bg-slate-950/60 p-3.5 text-xs space-y-1.5"
+                  className="rounded-xl border border-zinc-200/80 bg-white p-3.5 text-xs space-y-1.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-slate-800 font-semibold text-zinc-800 dark:text-slate-200 uppercase text-[10px]">
+                      <span className="px-2 py-0.5 rounded-md bg-zinc-100 font-semibold text-zinc-800 uppercase text-[10px]">
                         {STEP_LABELS[entry.stepType] ?? entry.stepType.replace(/_/g, " ")}
                       </span>
                       <Link
                         href={`/releases/${encodeURIComponent(entry.flag)}`}
-                        className="font-mono font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+                        className="font-mono font-semibold text-sky-700 hover:underline"
                       >
                         {entry.flag}
                       </Link>
-                      <span className="text-zinc-600 dark:text-slate-400">by {entry.actor}</span>
+                      <span className="text-zinc-600">by {entry.actor}</span>
                       {entry.model && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 dark:bg-purple-500/20 dark:text-purple-300">
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800">
                           {entry.model}{entry.cached ? " (cached)" : ""}
                         </span>
                       )}
                       {entry.budgetStatus === "inside_budget" && (
                         <span
                           data-testid="badge-inside-budget"
-                          className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                          className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-emerald-100 text-emerald-800"
                         >
                           inside budget (did it alone)
                         </span>
@@ -624,7 +641,7 @@ export function AgentInboxPanel({
                       {entry.budgetStatus === "needs_human" && (
                         <span
                           data-testid="badge-needs-human"
-                          className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                          className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-amber-100 text-amber-800"
                         >
                           needs you 🔐
                         </span>
@@ -632,18 +649,18 @@ export function AgentInboxPanel({
                       {entry.budgetStatus === "lower_risk" && (
                         <span
                           data-testid="badge-lower-risk"
-                          className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300"
+                          className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-sky-100 text-sky-800"
                         >
                           lowered risk
                         </span>
                       )}
                     </div>
-                    <span className="text-[11px] text-zinc-600 dark:text-slate-400 tabular-nums flex items-center gap-1.5">
+                    <span className="text-[11px] text-zinc-600 tabular-nums flex items-center gap-1.5">
                       <button
                         type="button"
                         aria-label="Helpful"
                         onClick={() => handleFeedback(entry.id, entry.flag, "up", entry.what)}
-                        className={`p-1 rounded hover:bg-zinc-100 dark:hover:bg-slate-800 ${
+                        className={`p-1 rounded hover:bg-zinc-100 ${
                           entry.feedback === "up" ? "text-emerald-600" : ""
                         }`}
                       >
@@ -653,7 +670,7 @@ export function AgentInboxPanel({
                         type="button"
                         aria-label="Not helpful"
                         onClick={() => handleFeedback(entry.id, entry.flag, "down", entry.what)}
-                        className={`p-1 rounded hover:bg-zinc-100 dark:hover:bg-slate-800 ${
+                        className={`p-1 rounded hover:bg-zinc-100 ${
                           entry.feedback === "down" ? "text-red-600" : ""
                         }`}
                       >
@@ -663,15 +680,15 @@ export function AgentInboxPanel({
                     </span>
                   </div>
 
-                  <div className="font-medium text-zinc-900 dark:text-white">{entry.what}</div>
-                  <div className="text-zinc-600 dark:text-slate-400">
+                  <div className="font-medium text-zinc-900">{entry.what}</div>
+                  <div className="text-zinc-600">
                     <span className="font-semibold">Why:</span> {entry.why}
                   </div>
                   {entry.evidence && (
-                    <div className="text-zinc-600 dark:text-slate-400 break-words">
+                    <div className="text-zinc-600 break-words">
                       <span className="font-semibold">Evidence:</span>{" "}
                       {/^https?:\/\//.test(entry.evidence) ? (
-                        <a href={entry.evidence} className="text-sky-700 dark:text-sky-400 underline">
+                        <a href={entry.evidence} className="text-sky-700 underline">
                           Open approval
                         </a>
                       ) : (
@@ -680,7 +697,7 @@ export function AgentInboxPanel({
                     </div>
                   )}
                   {entry.flagsmithCliCommand && (
-                    <div className="flex items-center gap-1.5 rounded-lg bg-zinc-900 text-zinc-100 dark:bg-black px-2.5 py-1.5 font-mono text-[11px] overflow-x-auto">
+                    <div className="flex items-center gap-1.5 rounded-lg bg-zinc-900 text-zinc-100 px-2.5 py-1.5 font-mono text-[11px] overflow-x-auto">
                       <Terminal className="h-3 w-3 text-emerald-400 shrink-0" />
                       <span>{entry.flagsmithCliCommand}</span>
                     </div>

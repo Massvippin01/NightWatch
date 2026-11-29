@@ -183,18 +183,18 @@ export default function LoginPage() {
   return (
     <div className="max-w-lg mx-auto space-y-6 py-4">
       <div className="space-y-1">
-        <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+        <div className="inline-flex items-center gap-2 text-xs font-medium text-sky-700">
           <ShieldCheck className="h-3.5 w-3.5" />
           Human-Proof Access (WebAuthn + HttpOnly Session)
         </div>
-        <h1 className="text-3xl font-bold tracking-tight text-zinc-950 dark:text-white">
+        <h1 className="sky-title text-[28px] text-zinc-950 sm:text-[34px]">
           {session.needsBootstrap
             ? "Create Initial Owner Account"
             : session.authenticated
             ? "Your Parachute Session"
             : "Sign in to Parachute"}
         </h1>
-        <p className="text-sm text-zinc-600 dark:text-slate-400">
+        <p className="text-sm text-zinc-600">
           Every risk-raising action requires an authenticated owner/approver session and a fresh passkey verification bound to the exact diff.
         </p>
       </div>
@@ -202,7 +202,7 @@ export default function LoginPage() {
       {statusMsg && (
         <div
           data-testid="login-status-msg"
-          className="rounded-xl border border-emerald-300 bg-emerald-50 dark:border-emerald-500/40 dark:bg-emerald-500/10 px-4 py-3 text-sm text-emerald-900 dark:text-emerald-200 flex items-center gap-2"
+          className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 flex items-center gap-2"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           {statusMsg}
@@ -212,7 +212,7 @@ export default function LoginPage() {
         <div
           role="alert"
           data-testid="login-error-msg"
-          className="rounded-xl border border-red-300 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10 px-4 py-3 text-sm text-red-900 dark:text-red-200"
+          className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900"
         >
           {errorMsg}
         </div>
@@ -227,23 +227,23 @@ export default function LoginPage() {
           </CardHeader>
           <CardContent className="space-y-5 text-sm">
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="rounded-xl border border-zinc-200 dark:border-slate-800 p-3">
-                <div className="text-zinc-600 dark:text-slate-400">Role</div>
-                <div className="font-mono font-bold text-zinc-950 dark:text-white mt-0.5">
+              <div className="rounded-xl border border-zinc-200 p-3">
+                <div className="text-zinc-600">Role</div>
+                <div className="font-mono font-bold text-zinc-950 mt-0.5">
                   {session.user.role}
                 </div>
               </div>
-              <div className="rounded-xl border border-zinc-200 dark:border-slate-800 p-3">
-                <div className="text-zinc-600 dark:text-slate-400">Registered Passkeys</div>
-                <div className="font-bold text-zinc-950 dark:text-white mt-0.5">
+              <div className="rounded-xl border border-zinc-200 p-3">
+                <div className="text-zinc-600">Registered Passkeys</div>
+                <div className="font-bold text-zinc-950 mt-0.5">
                   {session.user.passkeys.length}
                 </div>
               </div>
             </div>
 
-            <div className="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/50 dark:bg-emerald-500/10 p-4 space-y-3">
-              <div className="flex items-center gap-2 font-semibold text-zinc-900 dark:text-white text-xs">
-                <Fingerprint className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
+              <div className="flex items-center gap-2 font-semibold text-zinc-900 text-xs">
+                <Fingerprint className="h-4 w-4 text-emerald-600" />
                 Register a Passkey (Windows Hello / Touch ID / Security Key)
               </div>
               <div className="flex gap-2">
@@ -252,14 +252,14 @@ export default function LoginPage() {
                   aria-label="Passkey label"
                   value={passkeyLabel}
                   onChange={(e) => setPasskeyLabel(e.target.value)}
-                  className="flex-1 px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-zinc-900 dark:text-white"
+                  className="flex-1 px-3 py-2 rounded-xl border border-zinc-300 bg-white text-xs text-zinc-900"
                 />
                 <button
                   type="button"
                   disabled={busy}
                   onClick={handleRegisterPasskey}
                   data-testid="register-passkey-btn"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold"
                 >
                   <Fingerprint className="h-3.5 w-3.5" />
                   Register Passkey
@@ -271,7 +271,7 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={() => router.push("/")}
-                className="px-4 py-2 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-xs font-semibold"
+                className="px-4 py-2 rounded-xl bg-zinc-900 text-white text-xs font-semibold"
               >
                 Go to Overview →
               </button>
@@ -280,7 +280,7 @@ export default function LoginPage() {
                 disabled={busy}
                 onClick={handleLogout}
                 data-testid="logout-btn"
-                className="px-3.5 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 text-xs font-medium text-zinc-700 dark:text-slate-300"
+                className="px-3.5 py-2 rounded-xl border border-zinc-300 text-xs font-medium text-zinc-700"
               >
                 Sign out
               </button>
@@ -291,14 +291,14 @@ export default function LoginPage() {
         <Card>
           <CardHeader>
             <div className="flex items-center gap-2">
-              <UserPlus className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+              <UserPlus className="h-5 w-5 text-emerald-600" />
               <CardTitle>First-Setup Owner Bootstrap</CardTitle>
             </div>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleBootstrap} className="space-y-4">
               <div className="space-y-1">
-                <label htmlFor="boot-username" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
+                <label htmlFor="boot-username" className="block text-xs font-semibold text-zinc-700">
                   Owner Username
                 </label>
                 <input
@@ -308,12 +308,12 @@ export default function LoginPage() {
                   placeholder="alice"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-zinc-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-sm text-zinc-900"
                 />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label htmlFor="boot-display" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
+                  <label htmlFor="boot-display" className="block text-xs font-semibold text-zinc-700">
                     Display Name
                   </label>
                   <input
@@ -322,11 +322,11 @@ export default function LoginPage() {
                     placeholder="Alice"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-zinc-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-sm text-zinc-900"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="boot-email" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
+                  <label htmlFor="boot-email" className="block text-xs font-semibold text-zinc-700">
                     Email (optional)
                   </label>
                   <input
@@ -335,12 +335,12 @@ export default function LoginPage() {
                     placeholder="alice@company.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-zinc-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-sm text-zinc-900"
                   />
                 </div>
               </div>
               <div className="space-y-1">
-                <label htmlFor="boot-password" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
+                <label htmlFor="boot-password" className="block text-xs font-semibold text-zinc-700">
                   Password Fallback (min 4 chars)
                 </label>
                 <input
@@ -349,14 +349,14 @@ export default function LoginPage() {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-zinc-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-sm text-zinc-900"
                 />
               </div>
               <button
                 type="submit"
                 disabled={busy}
                 data-testid="bootstrap-submit-btn"
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-sm font-semibold"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold"
               >
                 <UserPlus className="h-4 w-4" />
                 {busy ? "Creating owner..." : "Create Owner Account & Sign In"}
@@ -368,14 +368,14 @@ export default function LoginPage() {
         <Card>
           <CardHeader>
             <div className="flex items-center gap-2">
-              <LogIn className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+              <LogIn className="h-5 w-5 text-emerald-600" />
               <CardTitle>Sign In (Passkey or Password)</CardTitle>
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
             <form onSubmit={handlePasswordLogin} className="space-y-3">
               <div className="space-y-1">
-                <label htmlFor="login-username" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
+                <label htmlFor="login-username" className="block text-xs font-semibold text-zinc-700">
                   Username or Email
                 </label>
                 <input
@@ -385,11 +385,11 @@ export default function LoginPage() {
                   placeholder="alice"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-zinc-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-sm text-zinc-900"
                 />
               </div>
               <div className="space-y-1">
-                <label htmlFor="login-password" className="block text-xs font-semibold text-zinc-700 dark:text-slate-300">
+                <label htmlFor="login-password" className="block text-xs font-semibold text-zinc-700">
                   Password
                 </label>
                 <input
@@ -398,14 +398,14 @@ export default function LoginPage() {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-zinc-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-sm text-zinc-900"
                 />
               </div>
               <button
                 type="submit"
                 disabled={busy}
                 data-testid="password-login-btn"
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-900 text-sm font-semibold"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-semibold"
               >
                 <KeyRound className="h-4 w-4" />
                 Sign in with Password
@@ -413,9 +413,9 @@ export default function LoginPage() {
             </form>
 
             <div className="relative flex items-center py-1">
-              <div className="flex-grow border-t border-zinc-200 dark:border-slate-800" />
-              <span className="mx-3 text-[11px] uppercase text-zinc-600 dark:text-slate-400">or</span>
-              <div className="flex-grow border-t border-zinc-200 dark:border-slate-800" />
+              <div className="flex-grow border-t border-zinc-200" />
+              <span className="mx-3 text-[11px] uppercase text-zinc-600">or</span>
+              <div className="flex-grow border-t border-zinc-200" />
             </div>
 
             <button
@@ -423,7 +423,7 @@ export default function LoginPage() {
               disabled={busy}
               onClick={handlePasskeyLogin}
               data-testid="passkey-login-btn"
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-emerald-500/50 bg-emerald-50/60 dark:bg-emerald-500/10 hover:bg-emerald-100/70 dark:hover:bg-emerald-500/20 text-emerald-900 dark:text-emerald-200 text-sm font-semibold"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-emerald-500/50 bg-emerald-50/60 hover:bg-emerald-100/70 text-emerald-900 text-sm font-semibold"
             >
               <Fingerprint className="h-4 w-4" />
               Sign in with Passkey

@@ -74,11 +74,11 @@ export function DecisionCard({
   const isBudget = p.kind === "budget_request";
   const raises = p.requiresConfirmationToken || isBudget;
   return (
-    <SkyCard data-testid={`agent-proposal-${p.kind}`} className="border-l-4 !border-l-amber-500 p-4 sm:p-5">
+    <SkyCard data-testid={`agent-proposal-${p.kind}`} className="relative overflow-hidden p-5 sm:p-6 before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-amber-400">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0 space-y-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-900 dark:text-amber-300">
+            <span className="sky-attention rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
               {KIND_LABEL[p.kind] ?? p.title}
             </span>
             <Link
@@ -97,7 +97,7 @@ export function DecisionCard({
               </span>
             )}
           </div>
-          <p className="text-sm">{p.title}</p>
+          <p className="text-[15px] font-medium text-[var(--sky-ink)]">{p.title}</p>
           <p className="text-xs text-[var(--sky-muted)]">{p.reason}</p>
 
           <dl className="grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
@@ -122,7 +122,7 @@ export function DecisionCard({
           )}
           {p.aiSummary && (
             <div className="rounded-lg border border-[var(--sky-border)] bg-[var(--sky-surface-muted)] p-2.5 text-xs">
-              <span className="mr-1.5 font-semibold text-amber-800 dark:text-amber-300">[{p.aiLabel || "AI draft, may be wrong"}]</span>
+              <span className="mr-1.5 font-semibold text-amber-800">[{p.aiLabel || "AI draft, may be wrong"}]</span>
               {p.aiSummary}
             </div>
           )}
@@ -147,7 +147,7 @@ export function DecisionCard({
           {isBudget ? (
             <Link
               href={`/releases/${encodeURIComponent(p.flag)}?approve_budget=1`}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:bg-sky-500 dark:text-slate-950"
+              className="sky-press inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_4px_12px_-4px_rgba(59,108,246,0.45)] hover:bg-sky-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2"
             >
               <Fingerprint className="h-4 w-4" />
               Review &amp; sign budget

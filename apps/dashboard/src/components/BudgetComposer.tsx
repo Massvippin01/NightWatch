@@ -93,6 +93,7 @@ export function BudgetBar({
   latestProof,
   convergence,
   onOpenComposer,
+  bare = false,
 }: {
   flag: string;
   exposurePct: number;
@@ -100,29 +101,32 @@ export function BudgetBar({
   latestProof?: { passed: boolean; summaryText: string } | null;
   convergence?: { expectedMoved: number; observedMoved: number; message: string } | null;
   onOpenComposer: () => void;
+  /** render without its own card, for embedding inside the release hero */
+  bare?: boolean;
 }) {
   const maxPct = budget?.spec.maxExposurePct ?? 0;
   const fillWidth = Math.max(0, Math.min(100, exposurePct));
   const capWidth = Math.max(0, Math.min(100, maxPct));
 
-  return (
-    <Card data-testid="release-budget-bar" className="border-sky-200/80 dark:border-sky-500/30">
-      <CardContent className="p-4 sm:p-5 space-y-3">
+  const body = (
+      <div className={bare ? "space-y-3" : "space-y-3 p-4 sm:p-5"}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
-            <Gauge className="h-4 w-4 text-sky-700 dark:text-sky-400" />
-            <span className="text-xs sm:text-sm font-bold text-zinc-950 dark:text-white">
-              Autonomy Budget · {flag}
+            <span className="grid h-7 w-7 place-items-center rounded-lg bg-sky-100 text-sky-700">
+              <Gauge className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <span className="text-sm font-semibold text-zinc-950">
+              Autonomy budget <span className="font-normal text-zinc-600">· {flag}</span>
             </span>
             {budget ? (
               <span
                 data-testid="budget-status-pill"
-                className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold uppercase ${
+                className={`text-[11px] px-2.5 py-0.5 rounded-full border font-semibold uppercase tracking-wide ${
                   budget.status === "active"
                     ? budget.spec.strictMode
-                      ? "bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300"
-                      : "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300"
-                    : "bg-red-100 text-red-900 dark:bg-red-500/20 dark:text-red-300"
+                      ? "border-amber-200 bg-amber-50 text-amber-900"
+                      : "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border-red-200 bg-red-50 text-red-800"
                 }`}
               >
                 {budget.status === "active" && budget.spec.strictMode ? "STRICT MODE" : budget.status}
@@ -130,13 +134,13 @@ export function BudgetBar({
             ) : (
               <span
                 data-testid="budget-status-pill"
-                className="text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-zinc-100 text-zinc-700 dark:bg-slate-800 dark:text-slate-300"
+                className="text-[11px] px-2.5 py-0.5 rounded-full border border-zinc-200 font-semibold tracking-wide bg-zinc-50 text-zinc-700"
               >
                 NO SIGNED BUDGET
               </span>
             )}
             {latestProof && (
-              <span className="font-mono text-[11px] text-zinc-600 dark:text-slate-400">
+              <span className="font-mono text-[11px] text-zinc-600">
                 {latestProof.summaryText}
               </span>
             )}
@@ -144,19 +148,19 @@ export function BudgetBar({
 
           <div className="flex flex-wrap items-center gap-3 text-xs">
             {budget && (
-              <span className="inline-flex items-center gap-1 text-zinc-600 dark:text-slate-300 font-mono">
+              <span className="inline-flex items-center gap-1 text-zinc-600 font-mono">
                 <Clock className="h-3.5 w-3.5" />
                 {formatTimeLeft(budget.spec.expiresAt)}
               </span>
             )}
-            <span className="font-mono font-bold text-zinc-950 dark:text-white">
+            <span className="font-mono font-semibold text-zinc-950">
               {budget ? `${exposurePct}% / ${maxPct}% cap` : `No budget signed · ${exposurePct}% live`}
             </span>
             <button
               type="button"
               data-testid="open-budget-composer-btn"
               onClick={onOpenComposer}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-semibold transition-colors"
+              className="sky-press inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_4px_12px_-4px_rgba(59,108,246,0.45)] hover:bg-sky-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2"
             >
               <Fingerprint className="h-3.5 w-3.5" />
               {budget?.status === "active" ? "Update Signed Budget" : budget ? "Sign Autonomy Budget" : "Sign a budget"}
@@ -165,22 +169,22 @@ export function BudgetBar({
         </div>
 
         {/* Visual fill vs allowed cap bar */}
-        <div className="relative h-3 w-full rounded-full bg-zinc-100 dark:bg-slate-800 overflow-hidden">
+        <div className="relative h-2 w-full overflow-hidden rounded-full bg-zinc-100">
           {capWidth > 0 && (
             <div
-              className="absolute inset-y-0 left-0 bg-sky-200/70 dark:bg-sky-500/25 transition-all"
+              className="absolute inset-y-0 left-0 rounded-full bg-sky-200/80 transition-all duration-500"
               style={{ width: `${capWidth}%` }}
               title={`Signed ceiling: ${capWidth}%`}
             />
           )}
           <div
-            className="relative h-full bg-emerald-500 dark:bg-emerald-400 transition-all rounded-full"
+            className="relative h-full rounded-full bg-gradient-to-r from-sky-500 to-sky-600 transition-all duration-500"
             style={{ width: `${fillWidth}%` }}
             title={`Current live exposure: ${fillWidth}%`}
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-600 dark:text-slate-400">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-600">
           <div className="flex flex-wrap items-center gap-2">
             <span>
               Allowed:{" "}
@@ -201,18 +205,22 @@ export function BudgetBar({
             </span>
           </div>
           {convergence && (
-            <span data-testid="budget-convergence-status" className="font-mono text-emerald-700 dark:text-emerald-400">
+            <span data-testid="budget-convergence-status" className="font-mono text-emerald-700">
               {convergence.message}
             </span>
           )}
           {budget?.status === "revoked" && budget.revokedReason && (
-            <span className="text-red-700 dark:text-red-300 font-semibold">
+            <span className="text-red-700 font-semibold">
               Revoked: {budget.revokedReason}
             </span>
           )}
         </div>
-      </CardContent>
-    </Card>
+      </div>
+  );
+  return bare ? (
+    <div data-testid="release-budget-bar">{body}</div>
+  ) : (
+    <Card data-testid="release-budget-bar">{body}</Card>
   );
 }
 
@@ -383,17 +391,17 @@ export function BudgetComposerModal({
       data-testid="budget-composer-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4 overflow-y-auto"
     >
-      <div className="w-full max-w-2xl rounded-2xl border border-zinc-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden my-6">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-200 dark:border-slate-800">
+      <div className="w-full max-w-2xl rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden my-6">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-200">
           <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-sky-100 dark:bg-sky-500/20 flex items-center justify-center text-sky-700 dark:text-sky-300">
+            <div className="h-8 w-8 rounded-lg bg-sky-100 flex items-center justify-center text-sky-700">
               <Gauge className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-zinc-950 dark:text-white">
+              <h2 className="text-sm font-bold text-zinc-950">
                 Sign Autonomy Budget (G7) — <span className="font-mono">{flag}</span>
               </h2>
-              <p className="text-[11px] text-zinc-600 dark:text-slate-400">
+              <p className="text-[11px] text-zinc-600">
                 Bound via passkey to canonical SHA-256 budget hash + Flagsmith Who-Moves preview
               </p>
             </div>
@@ -402,7 +410,7 @@ export function BudgetComposerModal({
             type="button"
             onClick={onClose}
             aria-label="Close budget composer"
-            className="p-1.5 rounded-lg text-zinc-600 dark:text-slate-400 hover:bg-zinc-100 dark:hover:bg-slate-800"
+            className="p-1.5 rounded-lg text-zinc-600 hover:bg-zinc-100"
           >
             <X className="h-4 w-4" />
           </button>
@@ -411,9 +419,9 @@ export function BudgetComposerModal({
         <div className="p-5 space-y-4 text-xs">
           {/* Exposure slider */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between font-semibold text-zinc-900 dark:text-white">
+            <div className="flex items-center justify-between font-semibold text-zinc-900">
               <label htmlFor="budget-max-pct">Max Autonomous Exposure</label>
-              <span data-testid="budget-slider-value" className="font-mono text-sm text-sky-700 dark:text-sky-400">
+              <span data-testid="budget-slider-value" className="font-mono text-sm text-sky-700">
                 {maxPct}%
               </span>
             </div>
@@ -432,8 +440,8 @@ export function BudgetComposerModal({
 
           {/* Segments + Duration */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-2 rounded-xl border border-zinc-200 dark:border-slate-800 p-3">
-              <div className="font-semibold text-zinc-900 dark:text-white">Segment Boundaries</div>
+            <div className="space-y-2 rounded-xl border border-zinc-200 p-3">
+              <div className="font-semibold text-zinc-900">Segment Boundaries</div>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
@@ -455,19 +463,19 @@ export function BudgetComposerModal({
                 value={customAllow}
                 onChange={(e) => setCustomAllow(e.target.value)}
                 placeholder="Extra allow traits e.g. plan=pro"
-                className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-300 bg-white font-mono"
               />
             </div>
 
-            <div className="space-y-2 rounded-xl border border-zinc-200 dark:border-slate-800 p-3">
-              <div className="font-semibold text-zinc-900 dark:text-white">Duration &amp; Step Policy</div>
+            <div className="space-y-2 rounded-xl border border-zinc-200 p-3">
+              <div className="font-semibold text-zinc-900">Duration &amp; Step Policy</div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[11px] text-zinc-600 dark:text-slate-400">Duration</label>
+                  <label className="block text-[11px] text-zinc-600">Duration</label>
                   <select
                     value={durationHours}
                     onChange={(e) => setDurationHours(Number(e.target.value))}
-                    className="w-full px-2 py-1.5 rounded-lg border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    className="w-full px-2 py-1.5 rounded-lg border border-zinc-300 bg-white"
                   >
                     <option value={1}>1 hour</option>
                     <option value={6}>6 hours</option>
@@ -476,13 +484,13 @@ export function BudgetComposerModal({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] text-zinc-600 dark:text-slate-400">Min hold (min)</label>
+                  <label className="block text-[11px] text-zinc-600">Min hold (min)</label>
                   <input
                     type="number"
                     min={0}
                     value={minHoldMinutes}
                     onChange={(e) => setMinHoldMinutes(Number(e.target.value))}
-                    className="w-full px-2 py-1.5 rounded-lg border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                    className="w-full px-2 py-1.5 rounded-lg border border-zinc-300 bg-white font-mono"
                   />
                 </div>
               </div>
@@ -491,13 +499,13 @@ export function BudgetComposerModal({
                 value={stepSizesCsv}
                 onChange={(e) => setStepSizesCsv(e.target.value)}
                 placeholder="Steps: 5, 10, 25"
-                className="w-full px-2.5 py-1 rounded-lg border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                className="w-full px-2.5 py-1 rounded-lg border border-zinc-300 bg-white font-mono"
               />
             </div>
           </div>
 
           {/* Proof requirements + strict mode */}
-          <div className="rounded-xl border border-zinc-200 dark:border-slate-800 p-3 flex flex-wrap items-center gap-4">
+          <div className="rounded-xl border border-zinc-200 p-3 flex flex-wrap items-center gap-4">
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
               <input
                 type="checkbox"
@@ -514,7 +522,7 @@ export function BudgetComposerModal({
               />
               Zero confirmed regressions
             </label>
-            <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-amber-800 dark:text-amber-300">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-amber-800">
               <input
                 type="checkbox"
                 data-testid="budget-strict-mode-toggle"
@@ -531,7 +539,7 @@ export function BudgetComposerModal({
                 min={0}
                 value={shadowMinRuns}
                 onChange={(e) => setShadowMinRuns(Number(e.target.value))}
-                className="w-14 px-2 py-0.5 rounded border border-zinc-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                className="w-14 px-2 py-0.5 rounded border border-zinc-300 bg-white font-mono"
               />
             </div>
           </div>
@@ -539,9 +547,9 @@ export function BudgetComposerModal({
           {/* Live Who-Moves Preview (evaluated by Flagsmith Engine) */}
           <div
             data-testid="who-moves-preview-box"
-            className="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 p-3.5 space-y-2"
+            className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-2"
           >
-            <div className="flex items-center justify-between font-semibold text-emerald-950 dark:text-emerald-200">
+            <div className="flex items-center justify-between font-semibold text-emerald-950">
               <span className="inline-flex items-center gap-1.5">
                 <Users className="h-4 w-4" />
                 Who Moves Preview ({preview?.evaluatedByEngine || "flagsmith-engine"})
@@ -557,9 +565,9 @@ export function BudgetComposerModal({
                 {preview.bySegment.map((g) => (
                   <div
                     key={g.segmentKey}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/80 dark:bg-slate-950/60 px-2.5 py-1.5 font-mono text-[11px]"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/80 px-2.5 py-1.5 font-mono text-[11px]"
                   >
-                    <span className="font-semibold text-zinc-900 dark:text-white">{g.segmentKey}</span>
+                    <span className="font-semibold text-zinc-900">{g.segmentKey}</span>
                     <span>
                       move={g.movingToNext} · stay={g.staying}
                       {g.sampleMovingIdentities.length > 0
@@ -570,7 +578,7 @@ export function BudgetComposerModal({
                 ))}
               </div>
             ) : (
-              <p className="text-[11px] text-emerald-900/80 dark:text-emerald-300/80">
+              <p className="text-[11px] text-emerald-900/80">
                 No recent non-synthetic traffic sampled yet; budget hash still cryptographically bounds segments &amp; percentage ceiling.
               </p>
             )}
@@ -579,7 +587,7 @@ export function BudgetComposerModal({
           {error && (
             <div
               role="alert"
-              className="rounded-xl border border-red-300 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10 px-3.5 py-2 text-red-900 dark:text-red-200 flex items-center gap-2"
+              className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2 text-red-900 flex items-center gap-2"
             >
               <AlertTriangle className="h-4 w-4 shrink-0" />
               {error}
@@ -590,7 +598,7 @@ export function BudgetComposerModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 font-medium text-zinc-700 dark:text-slate-300"
+              className="px-3.5 py-2 rounded-xl border border-zinc-300 font-medium text-zinc-700"
             >
               Cancel
             </button>
@@ -599,7 +607,7 @@ export function BudgetComposerModal({
               disabled={busySign || !user || !isRoleAllowed || !hasPasskey}
               onClick={handleSignBudget}
               data-testid="budget-sign-passkey-btn"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white font-semibold"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold"
             >
               <ShieldCheck className="h-4 w-4" />
               {busySign ? "Signing with passkey..." : "Sign with passkey"}

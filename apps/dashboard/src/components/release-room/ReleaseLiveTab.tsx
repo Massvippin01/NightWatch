@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Radio, ShieldAlert } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, Radio } from "lucide-react";
+import { SKY_EASE, SKY_SPRING, SkyLiveDot, SkyStatGroup } from "@/components/ui/sky";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/primitives";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { PasskeyStepUpModal, type StepUpRequest } from "@/components/PasskeyStepUpModal";
@@ -47,6 +49,8 @@ export function ReleaseLiveTab({
   onReload: () => Promise<void> | void;
 }) {
   const [events, setEvents] = useState<StreamEventItem[]>([]);
+  // ids that arrived live (not in the initial snapshot): only these get the rescue flash
+  const liveIds = useRef(new Set<string>());
   const [sseConnected, setSseConnected] = useState(false);
   const [sessionUser, setSessionUser] = useState<ParachuteSessionUser | null>(null);
   const [stepUpRequest, setStepUpRequest] = useState<StepUpRequest | null>(null);
@@ -107,6 +111,7 @@ export function ReleaseLiveTab({
           try {
             const item = JSON.parse(ev.data) as StreamEventItem;
             if (!closed) {
+              liveIds.current.add(item.id);
               setEvents((prev) => [item, ...prev].slice(0, 60));
               onReload();
             }
@@ -195,44 +200,16 @@ export function ReleaseLiveTab({
 
   return (
     <div className="space-y-6">
-      {/* 4 Live Counters */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4" data-testid="live-four-counters">
-        <Card>
-          <CardContent className="p-5">
-            <div className="text-xs font-medium text-zinc-600 dark:text-slate-400">Users saved</div>
-            <div className="mt-1 text-3xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-              <AnimatedNumber value={metrics.usersSaved} />
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-5">
-            <div className="text-xs font-medium text-zinc-600 dark:text-slate-400">Users harmed</div>
-            <div
-              className={`mt-1 text-3xl font-bold tabular-nums ${metrics.usersHarmed > 0 ? "text-red-700 dark:text-red-400" : "text-zinc-950 dark:text-white"
-                }`}
-            >
-              <AnimatedNumber value={metrics.usersHarmed} />
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-5">
-            <div className="text-xs font-medium text-zinc-600 dark:text-slate-400">Quarantined</div>
-            <div className="mt-1 text-3xl font-bold tabular-nums text-zinc-950 dark:text-white">
-              <AnimatedNumber value={metrics.quarantined} />
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-5">
-            <div className="text-xs font-medium text-zinc-600 dark:text-slate-400">New-code runs</div>
-            <div className="mt-1 text-3xl font-bold tabular-nums text-zinc-950 dark:text-white">
-              <AnimatedNumber value={metrics.nextExecutions} />
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      {/* Live counters: one panel, split by hairlines */}
+      <SkyStatGroup
+        data-testid="live-four-counters"
+        items={[
+          { label: "Users saved", value: <AnimatedNumber value={metrics.usersSaved} />, tone: "green" },
+          { label: "Users harmed", value: <AnimatedNumber value={metrics.usersHarmed} />, tone: metrics.usersHarmed > 0 ? "red" : "default" },
+          { label: "Quarantined", value: <AnimatedNumber value={metrics.quarantined} /> },
+          { label: "New-code runs", value: <AnimatedNumber value={metrics.nextExecutions} /> },
+        ]}
+      />
 
       {/* Mode Switcher */}
       <Card>
@@ -240,7 +217,7 @@ export function ReleaseLiveTab({
           <div className="flex flex-wrap items-center justify-between gap-3 w-full">
             <div>
               <CardTitle>Change how it runs</CardTitle>
-              <p className="text-xs text-zinc-600 dark:text-slate-400 mt-0.5">
+              <p className="text-xs text-zinc-600 mt-0.5">
                 Lowering risk takes one click. Raising it needs an approver (
                 {sessionUser ? `@${sessionUser.username} · ${sessionUser.role}` : "not signed in"}
                 ) and a fresh passkey.
@@ -249,7 +226,7 @@ export function ReleaseLiveTab({
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5" role="group" aria-label="Mode switcher">
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--sky-surface-muted)] p-1.5 sm:grid-cols-4" role="group" aria-label="Mode switcher">
             {MODE_ORDER.map((m, idx) => {
               const isCurrent = m === currentMode;
               const isRaise = idx > currentIdx;
@@ -261,19 +238,24 @@ export function ReleaseLiveTab({
                   disabled={isCurrent || busyMode}
                   onClick={() => handleModeClick(m)}
                   data-testid={`mode-switch-${m}`}
-                  className={`px-3.5 py-2.5 rounded-xl border text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${isCurrent
-                      ? "bg-sky-700 text-white border-sky-600 dark:bg-sky-400 dark:text-slate-950 dark:border-sky-400"
-                      : isLower
-                        ? "border-emerald-300 dark:border-emerald-500/40 bg-emerald-50/50 dark:bg-emerald-500/10 hover:bg-emerald-100/70 dark:hover:bg-emerald-500/20 text-emerald-950 dark:text-emerald-200"
-                        : "border-zinc-200 dark:border-slate-700 hover:bg-zinc-50 dark:hover:bg-slate-800 text-zinc-800 dark:text-slate-200"
-                    }`}
+                  className={`sky-press relative rounded-lg px-3.5 py-2.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+                    isCurrent ? "text-white" : "text-zinc-800 hover:bg-white hover:shadow-card"
+                  }`}
                 >
-                  <div className="flex items-center justify-between text-xs font-bold">
+                  {isCurrent && (
+                    <motion.span
+                      layoutId={`mode-current-${flag}`}
+                      aria-hidden="true"
+                      transition={SKY_SPRING}
+                      className="absolute inset-0 rounded-lg bg-sky-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_6px_16px_-6px_rgba(59,108,246,0.55)]"
+                    />
+                  )}
+                  <div className="relative flex items-center justify-between text-xs font-semibold">
                     <span>{MODE_LABEL[m]}</span>
-                    {isLower && <ArrowDownRight className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />}
-                    {isRaise && <ArrowUpRight className="h-3.5 w-3.5 text-amber-500" />}
+                    {isLower && <ArrowDownRight className="h-3.5 w-3.5 text-emerald-600" />}
+                    {isRaise && <ArrowUpRight className="h-3.5 w-3.5 text-amber-600" />}
                   </div>
-                  <div className="text-[11px] opacity-80 mt-0.5">
+                  <div className={`relative mt-0.5 text-[11px] ${isCurrent ? "text-white/90" : "text-zinc-600"}`}>
                     {isCurrent
                       ? "Current active"
                       : isLower
@@ -290,7 +272,7 @@ export function ReleaseLiveTab({
           {modeError && (
             <div
               role="alert"
-              className="rounded-xl border border-red-300 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10 px-4 py-2.5 text-xs text-red-900 dark:text-red-200 flex items-center gap-2"
+              className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-900 flex items-center gap-2"
             >
               <AlertTriangle className="h-4 w-4 shrink-0" />
               {modeError}
@@ -326,67 +308,87 @@ export function ReleaseLiveTab({
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between w-full">
-            <CardTitle>Live SSE Request Stream</CardTitle>
+            <CardTitle>Live requests</CardTitle>
             <span
               data-testid="sse-status-pill"
-              className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-slate-800 text-zinc-700 dark:text-slate-300"
+              className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                sseConnected ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-900"
+              }`}
             >
-              <Radio
-                className={`h-3 w-3 ${sseConnected ? "text-emerald-500 animate-pulse" : "text-amber-500"
-                  }`}
-              />
+              <SkyLiveDot className={sseConnected ? "bg-emerald-500 text-emerald-500" : "bg-amber-500 text-amber-500"} />
               {sseConnected ? "SSE Connected" : "Connecting SSE..."}
             </span>
           </div>
         </CardHeader>
         <CardContent className="p-0">
           {events.length === 0 ? (
-            <div className="p-8 text-center space-y-2">
-              <p className="text-sm font-medium text-zinc-900 dark:text-white">
+            <div className="p-10 text-center space-y-2">
+              <Radio className="mx-auto h-5 w-5 text-sky-600" aria-hidden="true" />
+              <p className="text-sm font-medium text-zinc-900">
                 Waiting for live SDK traffic on <code className="font-mono">{flag}</code>
               </p>
-              <p className="text-xs text-zinc-600 dark:text-slate-400">
+              <p className="mx-auto max-w-lg text-xs text-zinc-600">
                 Execute a request wrapped in <code className="font-mono">release(&quot;{flag}&quot;, ...)</code> to watch executions, shadow comparisons, and Parachute openings arrive in real time.
               </p>
             </div>
           ) : (
-            <div data-testid="live-sse-stream-list" className="divide-y divide-zinc-100 dark:divide-slate-800/80 max-h-80 overflow-y-auto">
-              {events.map((ev) => (
-                <div
-                  key={ev.id}
-                  className="px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    {ev.parachuteOpened ? (
-                      <ShieldAlert className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    ) : (
-                      <span className="h-2 w-2 rounded-full bg-zinc-400 shrink-0" />
-                    )}
-                    <span className="font-mono font-semibold text-zinc-900 dark:text-white">
-                      {ev.kind}
-                    </span>
-                    {ev.identity && (
-                      <span className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-slate-800 font-mono text-zinc-700 dark:text-slate-300">
-                        {ev.identity}
-                      </span>
-                    )}
-                    <span className="text-zinc-600 dark:text-slate-400">mode={ev.mode}</span>
-                    {ev.reason && (
-                      <span className="text-zinc-700 dark:text-slate-300 truncate max-w-md">
-                        — {ev.reason}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] text-zinc-600 dark:text-slate-400 tabular-nums">
-                    {ev.latencyMs ? `${ev.latencyMs}ms · ` : ""}
-                    {new Date(ev.timestamp).toLocaleTimeString()}
-                  </div>
-                </div>
-              ))}
+            <div data-testid="live-sse-stream-list" className="sky-scroll max-h-80 overflow-y-auto">
+              <AnimatePresence initial={false}>
+                {events.map((ev) => {
+                  const fresh = liveIds.current.has(ev.id);
+                  const rescue = ev.kind === "regression_recovered" || ev.parachuteOpened;
+                  return (
+                    <motion.div
+                      key={ev.id}
+                      layout="position"
+                      initial={{ opacity: 0, y: -10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.22, ease: SKY_EASE }}
+                      className={`flex flex-wrap items-center justify-between gap-3 border-b border-[var(--sky-border)] px-5 py-3 text-xs last:border-b-0 ${
+                        fresh && rescue ? "sky-canopy-flash" : ""
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        {rescue ? (
+                          <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full bg-orange-50 text-orange-600 ${fresh ? "animate-parachute-open" : ""}`}>
+                            <CanopyIcon className="h-4 w-4" />
+                          </span>
+                        ) : (
+                          <span className="grid h-6 w-6 shrink-0 place-items-center">
+                            <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
+                          </span>
+                        )}
+                        <span className="font-mono font-semibold text-zinc-900">{ev.kind}</span>
+                        {ev.identity && (
+                          <span className="rounded-md bg-zinc-100 px-2 py-0.5 font-mono text-zinc-700">{ev.identity}</span>
+                        )}
+                        <span className="text-zinc-600">mode={ev.mode}</span>
+                        {ev.reason && <span className="max-w-md truncate text-zinc-700">— {ev.reason}</span>}
+                      </div>
+                      <div className="text-[11px] tabular-nums text-zinc-600">
+                        {ev.latencyMs ? `${ev.latencyMs}ms · ` : ""}
+                        {new Date(ev.timestamp).toLocaleTimeString()}
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
             </div>
           )}
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+/* Tiny canopy glyph for rescue rows (orange is reserved for rescues) */
+function CanopyIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <path d="M3 11 C4 5, 20 5, 21 11 Q16.5 9, 12 11 Q7.5 9, 3 11 Z" fill="currentColor" />
+      <path d="M4 11 L12 19 M9 10.2 L12 19 M15 10.2 L12 19 M20 11 L12 19" stroke="currentColor" strokeWidth="1.2" fill="none" />
+      <rect x="10" y="18" width="4" height="3.5" rx="1" fill="currentColor" />
+    </svg>
   );
 }

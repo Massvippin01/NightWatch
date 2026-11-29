@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Fingerprint, Lock, ShieldCheck, X } from "lucide-react";
+import { motion } from "framer-motion";
+import { AlertTriangle, Check, Fingerprint, Lock, ShieldCheck, X } from "lucide-react";
+import { SKY_SPRING } from "@/components/ui/sky";
 import { startAuthentication } from "@simplewebauthn/browser";
 import { parachuteFetch, type ParachuteSessionUser } from "@/lib/parachuteAuth";
 
@@ -44,6 +46,7 @@ export function PasskeyStepUpModal({
   onVerified: (assertion: StepUpAssertionPayload) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [overrideReason, setOverrideReason] = useState("");
   const [proofStatus, setProofStatus] = useState<StepUpProofStatus | null>(null);
@@ -55,6 +58,7 @@ export function PasskeyStepUpModal({
 
   useEffect(() => {
     setError(null);
+    setDone(false);
     setBoundPreview(null);
     setOverrideReason("");
     setProofStatus(request?.latestProof ?? null);
@@ -135,6 +139,10 @@ export function PasskeyStepUpModal({
         response: assertionResp,
         ...(cleanOverride ? { overrideReason: cleanOverride } : {}),
       });
+      // brief success beat before the dialog closes (skipped under reduced motion)
+      setDone(true);
+      const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      await new Promise((r) => setTimeout(r, reduce ? 0 : 650));
       onClose();
     } catch (err: any) {
       setError(err?.message || "Passkey verification cancelled or failed.");
@@ -149,19 +157,22 @@ export function PasskeyStepUpModal({
       aria-modal="true"
       aria-labelledby="passkey-stepup-title"
       data-testid="passkey-stepup-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/30 p-4 backdrop-blur-sm"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-zinc-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-200 dark:border-slate-800">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-amber-100 dark:bg-amber-500/20 flex items-center justify-center text-amber-700 dark:text-amber-300">
-              <Fingerprint className="h-4 w-4" />
-            </div>
+      <motion.div
+        initial={{ opacity: 0, scale: 0.95, y: 10 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={SKY_SPRING}
+        className="max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-zinc-200 bg-white shadow-float"
+      >
+        <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-200">
+          <div className="flex items-center gap-3">
+            <FingerprintBadge state={done ? "done" : busy ? "scanning" : "idle"} />
             <div>
-              <h2 id="passkey-stepup-title" className="text-sm font-bold text-zinc-950 dark:text-white">
+              <h2 id="passkey-stepup-title" className="text-sm font-bold text-zinc-950">
                 {request.title || "Passkey Step-Up Verification Required"}
               </h2>
-              <p className="text-[11px] text-zinc-600 dark:text-slate-400 font-mono">
+              <p className="text-[11px] text-zinc-600 font-mono">
                 flag={request.flag} · bound challenge (single-use, 2 min expiry)
               </p>
             </div>
@@ -170,35 +181,35 @@ export function PasskeyStepUpModal({
             type="button"
             onClick={onClose}
             aria-label="Close verification modal"
-            className="p-1.5 rounded-lg text-zinc-600 dark:text-slate-400 hover:bg-zinc-100 dark:hover:bg-slate-800"
+            className="p-1.5 rounded-lg text-zinc-600 hover:bg-zinc-100"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="p-5 space-y-4">
-          <div className="rounded-xl border border-amber-300/80 dark:border-amber-500/40 bg-amber-50/70 dark:bg-amber-500/10 p-3.5 space-y-1.5 text-xs">
-            <div className="font-semibold text-amber-950 dark:text-amber-200">
+          <div className="rounded-xl border border-amber-300/80 bg-amber-50/70 p-3.5 space-y-1.5 text-xs">
+            <div className="font-semibold text-amber-950">
               What changes, for whom
             </div>
-            <p className="text-amber-900 dark:text-amber-300">
+            <p className="text-amber-900">
               {boundPreview?.summary || request.previewSummary || `Applying '${request.action}' to ${request.flag}`}
             </p>
             {boundPreview?.audienceImpact && (
-              <p className="text-amber-800 dark:text-amber-400">
+              <p className="text-amber-800">
                 Audience: {boundPreview.audienceImpact}
               </p>
             )}
           </div>
 
-          <div className="rounded-xl border border-zinc-200 dark:border-slate-800 bg-zinc-50 dark:bg-slate-950/60 p-3.5 flex items-center justify-between text-xs">
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 flex items-center justify-between text-xs">
             <div>
-              <div className="text-zinc-600 dark:text-slate-400">Logged-in Approver</div>
-              <div className="font-semibold text-zinc-900 dark:text-white mt-0.5">
+              <div className="text-zinc-600">Logged-in Approver</div>
+              <div className="font-semibold text-zinc-900 mt-0.5">
                 {user ? `${user.displayName} (@${user.username}) · ${user.role}` : "Not signed in"}
               </div>
             </div>
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-200/70 dark:bg-slate-800 font-mono text-[11px] text-zinc-800 dark:text-slate-200">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-200/70 font-mono text-[11px] text-zinc-800">
               <Lock className="h-3 w-3" />
               {user ? `${user.passkeys.length} passkey${user.passkeys.length === 1 ? "" : "s"}` : "locked"}
             </span>
@@ -208,10 +219,10 @@ export function PasskeyStepUpModal({
             data-testid="passkey-stepup-proof-status"
             className={`rounded-xl border p-3.5 text-xs space-y-2 ${
               proofFailed
-                ? "border-red-300 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10 text-red-900 dark:text-red-200"
+                ? "border-red-300 bg-red-50 text-red-900 "
                 : proofStatus?.passed
-                  ? "border-emerald-300 bg-emerald-50 dark:border-emerald-500/40 dark:bg-emerald-500/10 text-emerald-900 dark:text-emerald-200"
-                  : "border-zinc-200 dark:border-slate-800 bg-zinc-50 dark:bg-slate-950/60 text-zinc-700 dark:text-slate-300"
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-900 "
+                  : "border-zinc-200 bg-zinc-50 text-zinc-700 "
             }`}
           >
             <div className="flex items-center justify-between gap-2 font-semibold">
@@ -233,7 +244,7 @@ export function PasskeyStepUpModal({
               <div className="pt-1 space-y-1">
                 <label
                   htmlFor="proof-override-reason"
-                  className="block font-semibold text-red-900 dark:text-red-200"
+                  className="block font-semibold text-red-900"
                 >
                   Owner Override Reason (required to bypass failed Proof Gate)
                 </label>
@@ -244,7 +255,7 @@ export function PasskeyStepUpModal({
                   value={overrideReason}
                   onChange={(e) => setOverrideReason(e.target.value)}
                   placeholder="Explain why exposure should proceed despite failed proof..."
-                  className="w-full px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-500/50 bg-white dark:bg-slate-900 text-zinc-900 dark:text-white text-xs"
+                  className="w-full px-3 py-1.5 rounded-lg border border-red-300 bg-white text-zinc-900 text-xs"
                 />
               </div>
             )}
@@ -256,7 +267,7 @@ export function PasskeyStepUpModal({
           </div>
 
           {!user && (
-            <div className="rounded-xl border border-red-300 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10 p-3 text-xs text-red-900 dark:text-red-200 flex items-center justify-between gap-3">
+            <div className="rounded-xl border border-red-300 bg-red-50 p-3 text-xs text-red-900 flex items-center justify-between gap-3">
               <span>You must sign in first to approve risk-raising actions.</span>
               <a href="/login" className="font-semibold underline whitespace-nowrap">
                 Go to Login →
@@ -265,13 +276,13 @@ export function PasskeyStepUpModal({
           )}
 
           {user && !isRoleAllowed && (
-            <div className="rounded-xl border border-red-300 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10 p-3 text-xs text-red-900 dark:text-red-200">
+            <div className="rounded-xl border border-red-300 bg-red-50 p-3 text-xs text-red-900">
               Account <strong>@{user.username}</strong> has role <code>viewer</code> and cannot raise risk. Ask an owner to assign approver access.
             </div>
           )}
 
           {user && isRoleAllowed && !hasPasskey && (
-            <div className="rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-500/40 dark:bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3">
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 flex items-center justify-between gap-3">
               <span>Register a passkey on your account before approving risk changes.</span>
               <a href="/settings" className="font-semibold underline whitespace-nowrap">
                 Register Passkey →
@@ -283,7 +294,7 @@ export function PasskeyStepUpModal({
             <div
               role="alert"
               data-testid="passkey-stepup-error"
-              className="rounded-xl border border-red-300 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10 px-3.5 py-2.5 text-xs text-red-900 dark:text-red-200 flex items-center gap-2"
+              className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 flex items-center gap-2"
             >
               <AlertTriangle className="h-4 w-4 shrink-0" />
               {error}
@@ -294,7 +305,7 @@ export function PasskeyStepUpModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 rounded-xl border border-zinc-300 dark:border-slate-700 text-xs font-medium text-zinc-700 dark:text-slate-300 hover:bg-zinc-50 dark:hover:bg-slate-800"
+              className="px-3.5 py-2 rounded-xl border border-zinc-300 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
             >
               Cancel
             </button>
@@ -303,14 +314,42 @@ export function PasskeyStepUpModal({
               disabled={busy || !user || !isRoleAllowed || !hasPasskey || proofBlocked}
               onClick={handleVerifyAndApply}
               data-testid="passkey-stepup-confirm-btn"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+              className="sky-press inline-flex items-center gap-2 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_4px_12px_-4px_rgba(59,108,246,0.45)] hover:bg-sky-700 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2"
             >
               <ShieldCheck className="h-4 w-4" />
-              {busy ? "Verifying passkey..." : "Verify with Passkey & Push Change"}
+              {done ? "Verified" : busy ? "Verifying passkey..." : "Verify with Passkey & Push Change"}
             </button>
           </div>
         </div>
-      </div>
+      </motion.div>
+    </div>
+  );
+}
+
+/* Fingerprint that scans while WebAuthn is waiting and morphs into a check on success */
+function FingerprintBadge({ state }: { state: "idle" | "scanning" | "done" }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={`relative grid h-10 w-10 place-items-center overflow-hidden rounded-xl transition-colors duration-300 ${
+        state === "done" ? "bg-emerald-500 text-white" : "bg-sky-100 text-sky-700"
+      }`}
+    >
+      {state === "done" ? (
+        <motion.span initial={{ scale: 0.4, rotate: -20, opacity: 0 }} animate={{ scale: 1, rotate: 0, opacity: 1 }} transition={SKY_SPRING}>
+          <Check className="h-5 w-5" strokeWidth={3} />
+        </motion.span>
+      ) : (
+        <Fingerprint className={`h-5 w-5 ${state === "scanning" ? "animate-pulse" : ""}`} />
+      )}
+      {state === "scanning" && (
+        <motion.span
+          className="absolute inset-x-1 h-0.5 rounded-full bg-sky-500 shadow-[0_0_8px_2px_rgba(59,108,246,0.45)]"
+          initial={{ top: "15%" }}
+          animate={{ top: ["15%", "82%", "15%"] }}
+          transition={{ duration: 1.4, ease: "easeInOut", repeat: Infinity }}
+        />
+      )}
     </div>
   );
 }

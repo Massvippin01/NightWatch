@@ -25,11 +25,11 @@ const STAGES = ["Rehearse", "Release", "Rescue"] as const;
 
 function Stat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: "good" | "bad" | "warn" }) {
   const color =
-    tone === "good" ? "text-[var(--sky-healthy)]" : tone === "bad" ? "text-[var(--sky-harm)]" : tone === "warn" ? "text-[var(--sky-needs-you)]" : "text-[var(--sky-ink)]";
+    tone === "good" ? "text-emerald-700" : tone === "bad" ? "text-red-700" : tone === "warn" ? "text-amber-700" : "text-[var(--sky-ink)]";
   return (
-    <div className="rounded-lg border border-[var(--sky-border)] bg-[var(--sky-surface)] p-3">
-      <div className="text-xs text-[var(--sky-muted)]">{label}</div>
-      <div className={`mt-1 text-2xl font-semibold tabular-nums ${color}`}>{value}</div>
+    <div className="bg-[var(--sky-surface)] p-4 sm:p-5">
+      <div className="text-xs font-medium text-[var(--sky-muted)]">{label}</div>
+      <div className={`sky-title mt-1 text-3xl tabular-nums ${color}`}>{value}</div>
     </div>
   );
 }
@@ -57,10 +57,10 @@ export function StoryStage({ view, awaitingSignature }: { view: StoryViewSnapsho
               aria-current={on ? "step" : undefined}
               className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-medium ${
                 on
-                  ? "border-sky-500 bg-sky-500/10 text-sky-700 dark:text-sky-200"
+                  ? "sky-attention border-sky-300 bg-sky-100 text-sky-800"
                   : done
-                    ? "border-[var(--sky-healthy)]/40 text-[var(--sky-healthy)]"
-                    : "border-[var(--sky-border)] text-[var(--sky-muted)]"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border-[var(--sky-border)] bg-white text-[var(--sky-muted)]"
               }`}
             >
               {done ? <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> : null}
@@ -70,13 +70,13 @@ export function StoryStage({ view, awaitingSignature }: { view: StoryViewSnapsho
         })}
       </ol>
 
-      <div className="rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface)] p-4" aria-live="polite" data-testid="story-caption">
+      <div className="sky-surface rounded-2xl p-5" aria-live="polite" data-testid="story-caption">
         {current ? (
           <>
-            <div className="text-xs font-semibold uppercase tracking-wide text-[var(--sky-accent)]">
+            <div className="text-xs font-semibold text-sky-700">
               Step {step + 1} of {view.steps.length} · {current.stage}
             </div>
-            <h2 className="mt-1 text-lg font-semibold">{current.title}</h2>
+            <h2 className="sky-title mt-1 text-xl">{current.title}</h2>
             <p className="mt-1 text-sm text-[var(--sky-muted)]">{current.caption}</p>
           </>
         ) : (
@@ -86,7 +86,7 @@ export function StoryStage({ view, awaitingSignature }: { view: StoryViewSnapsho
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-[var(--sky-border)] bg-[var(--sky-border)] shadow-card md:grid-cols-4">
         <Stat label="Rehearsal matches" value={sa?.matches ?? 0} tone={sa?.matches ? "good" : undefined} />
         <Stat label="Rehearsal mismatches" value={sa?.mismatches ?? 0} tone={sa?.mismatches ? "bad" : undefined} />
         <Stat label="Exposure" value={`${rel?.exposurePct ?? 0}%`} tone={rel?.exposurePct ? "warn" : undefined} />
@@ -94,9 +94,9 @@ export function StoryStage({ view, awaitingSignature }: { view: StoryViewSnapsho
       </div>
 
       <div className="grid gap-3 md:grid-cols-2">
-        <div className="rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface)] p-4" data-testid="story-budget">
+        <div className="sky-surface rounded-2xl p-5" data-testid="story-budget">
           <div className="flex items-center gap-2 text-sm font-semibold">
-            {budget ? <ShieldCheck className="h-4 w-4 text-[var(--sky-healthy)]" aria-hidden="true" /> : <Lock className="h-4 w-4 text-[var(--sky-muted)]" aria-hidden="true" />}
+            {budget ? <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" /> : <Lock className="h-4 w-4 text-[var(--sky-muted)]" aria-hidden="true" />}
             Signed budget
           </div>
           {budget ? (
@@ -105,7 +105,7 @@ export function StoryStage({ view, awaitingSignature }: { view: StoryViewSnapsho
               <span className="mt-1 block font-mono text-xs">{String(budget.budgetHash).slice(0, 16)}</span>
             </p>
           ) : awaitingSignature || view.budgetSpec ? (
-            <p className="mt-2 flex items-start gap-2 text-sm text-[var(--sky-needs-you)]">
+            <p className="mt-2 flex items-start gap-2 text-sm text-amber-800">
               <Fingerprint className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               Waiting for a human signature. Jumpmaster cannot raise exposure without it.
               {view.whoMoves ? ` ${view.whoMoves.movingToNextCount} sampled users would move, ${view.whoMoves.stayingCount} stay.` : null}
@@ -114,7 +114,10 @@ export function StoryStage({ view, awaitingSignature }: { view: StoryViewSnapsho
             <p className="mt-2 text-sm text-[var(--sky-muted)]">No budget yet.</p>
           )}
         </div>
-        <div className="rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface)] p-4" data-testid="story-rescue">
+        <div
+          className={`rounded-2xl border p-5 shadow-card transition-colors duration-300 ${stops.length ? "border-orange-200 bg-orange-50/70" : "border-[var(--sky-border)] bg-[var(--sky-surface)]"}`}
+          data-testid="story-rescue"
+        >
           <div className="flex items-center gap-2 text-sm font-semibold">
             <ShieldAlert className="h-4 w-4 text-[var(--sky-canopy)]" aria-hidden="true" />
             Rescue
