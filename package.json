@@ -13,6 +13,7 @@
     "test": "pnpm --recursive run test",
     "build": "pnpm --recursive run build",
     "prove": "node --experimental-strip-types scripts/prove.ts",
+    "video-demo": "node --experimental-strip-types scripts/video-demo.ts",
     "benchmark:parachute": "node --experimental-strip-types scripts/benchmark-parachute.ts"
   },
   "devDependencies": {
