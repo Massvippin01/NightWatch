@@ -1,0 +1,46 @@
+// Builds the static replay page into site/replay/ (esbuild for the bundle, Tailwind CLI for the CSS).
+// replay.json is produced separately by scripts/record_judge_replay.py and is copied through unchanged.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const out = path.resolve(here, "../../../site/replay");
+fs.mkdirSync(out, { recursive: true });
+
+await build({
+  entryPoints: [path.join(here, "main.tsx")],
+  bundle: true,
+  minify: true,
+  format: "iife",
+  jsx: "automatic",
+  target: "es2020",
+  define: { "process.env.NODE_ENV": '"production"' },
+  outfile: path.join(out, "replay.js"),
+});
+
+const tailwindBin = path.resolve(here, "../node_modules/tailwindcss/lib/cli.js");
+execFileSync(process.execPath, [tailwindBin, "-c", path.join(here, "tailwind.config.cjs"), "-i", path.resolve(here, "../src/app/globals.css"), "-o", path.join(out, "replay.css"), "--minify"], { stdio: "inherit" });
+
+fs.writeFileSync(
+  path.join(out, "index.html"),
+  `<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Parachute: recorded Judge Mode run</title>
+<link rel="icon" href="../logo.svg" />
+<link rel="stylesheet" href="./replay.css" />
+<script>try{var d=localStorage.getItem("nw-theme");document.documentElement.classList.toggle("dark",d?d==="dark":matchMedia("(prefers-color-scheme: dark)").matches)}catch(e){}</script>
+</head>
+<body class="min-h-screen bg-[var(--sky-bg)] text-[var(--sky-ink)] antialiased">
+<main id="root">Loading the recorded run...</main>
+<script src="./replay.js"></script>
+</body>
+</html>
+`
+);
+console.log("replay page written to", out);

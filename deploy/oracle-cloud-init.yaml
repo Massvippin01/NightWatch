@@ -1,0 +1,46 @@
+#cloud-config
+# Plan B: self-hosted Flagsmith on an Oracle Cloud Always Free VM (Ubuntu 22.04, Ampere A1 or AMD micro with >=1 GB RAM + swap).
+# Paste this into "Cloud-init script" when creating the instance. Nothing here contains secrets: the Django secret and the
+# Postgres password are generated on first boot and stored only on the VM in /opt/flagsmith/.env (mode 600).
+# After boot: open TCP 8000 in the VCN security list (or put Caddy/Cloudflare Tunnel in front for HTTPS), then see docs/deploy.md.
+package_update: true
+packages: [docker.io, docker-compose-v2, curl, ufw]
+write_files:
+  - path: /opt/flagsmith/docker-compose.yml
+    permissions: "0644"
+    content: |
+      services:
+        postgres:
+          image: postgres:15.5-alpine
+          restart: unless-stopped
+          environment:
+            POSTGRES_PASSWORD: ${PG_PASSWORD}
+            POSTGRES_DB: flagsmith
+          volumes: [pgdata:/var/lib/postgresql/data]
+          healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U postgres"]
+            interval: 5s
+            retries: 20
+        flagsmith:
+          image: docker.flagsmith.com/flagsmith/flagsmith:latest
+          restart: unless-stopped
+          depends_on:
+            postgres: { condition: service_healthy }
+          environment:
+            DATABASE_URL: postgresql://postgres:${PG_PASSWORD}@postgres:5432/flagsmith
+            USE_POSTGRES_FOR_ANALYTICS: "true"
+            ENVIRONMENT: production
+            DJANGO_ALLOWED_HOSTS: "*"
+            DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY}
+            FLAGSMITH_DOMAIN: ${FLAGSMITH_DOMAIN}
+            TASK_RUN_METHOD: TASK_PROCESSOR
+            PROMETHEUS_ENABLED: "false"
+          ports: ["8000:8000"]
+      volumes:
+        pgdata: {}
+runcmd:
+  - [bash, -c, "fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab || true"]
+  - [bash, -c, "cd /opt/flagsmith && PUBIP=$(curl -fsS --max-time 5 ifconfig.me || echo localhost) && umask 077 && printf 'PG_PASSWORD=%s\\nDJANGO_SECRET_KEY=%s\\nFLAGSMITH_DOMAIN=%s:8000\\n' \"$(openssl rand -hex 16)\" \"$(openssl rand -hex 32)\" \"$PUBIP\" > .env"]
+  - [bash, -c, "systemctl enable --now docker && cd /opt/flagsmith && docker compose --env-file .env up -d"]
+  - [bash, -c, "ufw allow 22/tcp && ufw allow 8000/tcp && ufw --force enable || true"]
+final_message: "Flagsmith is starting on port 8000 (first boot migrations take a few minutes). See docs/deploy.md plan B."

@@ -57,6 +57,9 @@ importers:
       autoprefixer:
         specifier: ^10.4.20
         version: 10.7.0(postcss@8.5.33)
+      esbuild:
+        specifier: 0.21.5
+        version: 0.21.5
       postcss:
         specifier: ^8.4.49
         version: 8.5.33

@@ -445,7 +445,7 @@ export function createReadOnlyApiServer(
 }
 
 export function startReadOnlyApiServer(
-  port = parseInt(process.env.NIGHTWATCH_PORT || "4000", 10),
+  port = parseInt(process.env.NIGHTWATCH_PORT || process.env.PORT || "4000", 10),
   host = process.env.NIGHTWATCH_API_HOST || "0.0.0.0"
 ): http.Server {
   applyWizardConfigToEnv();

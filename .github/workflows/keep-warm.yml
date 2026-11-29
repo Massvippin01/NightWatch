@@ -1,0 +1,26 @@
+name: Keep hosted core warm (disabled by default)
+
+# Render's free plan sleeps after ~15 minutes idle. During judging, ping the core every 10 minutes.
+# DISABLED BY DEFAULT: the job only runs when the repository variable KEEP_WARM_ENABLED is "true"
+# and PARACHUTE_CORE_URL is set (Settings > Secrets and variables > Actions > Variables).
+# Turn it off again after judging: unscheduled GitHub cron on a public repo is free, but pinging forever is wasteful.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    if: ${{ vars.KEEP_WARM_ENABLED == 'true' && vars.PARACHUTE_CORE_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping core health (and the demo shop if configured)
+        env:
+          CORE: ${{ vars.PARACHUTE_CORE_URL }}
+          SHOP: ${{ vars.PARACHUTE_SHOP_URL }}
+        run: |
+          curl -fsS --max-time 90 --retry 2 "$CORE/api/parachute/health"
+          if [ -n "$SHOP" ]; then curl -fsS --max-time 90 --retry 2 -o /dev/null "$SHOP/"; fi

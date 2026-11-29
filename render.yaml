@@ -1,0 +1,64 @@
+# Render Blueprint: core + demo shop as long-running Docker web services (free plan). See docs/deploy.md.
+# Secrets marked sync:false are entered once in the Render dashboard; none live in this repo.
+services:
+  - type: web
+    name: parachute-core
+    runtime: docker
+    plan: free
+    dockerfilePath: ./apps/nightwatch-core/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/parachute/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JUDGE_MODE
+        value: "true"
+      - key: PARACHUTE_HOSTED
+        value: "true"
+      - key: PARACHUTE_PUBLIC_URL # the DASHBOARD url, e.g. https://parachute.vercel.app (drives WebAuthn rpID/origin)
+        sync: false
+      - key: PARACHUTE_CORE_PUBLIC_URL # this service's own public url (live stream base)
+        sync: false
+      - key: DATABASE_URL # Neon connection string
+        sync: false
+      - key: PARACHUTE_CASE_ENCRYPTION_KEY
+        generateValue: true
+      - key: PARACHUTE_STREAM_SECRET
+        generateValue: true
+      - key: PARACHUTE_BOOTSTRAP_SECRET
+        generateValue: true
+      - key: FLAGSMITH_API_URL
+        sync: false
+      - key: FLAGSMITH_CLIENT_KEY
+        sync: false
+      - key: FLAGSMITH_SERVER_SIDE_KEY
+        sync: false
+      - key: FLAGSMITH_MASTER_API_KEY
+        sync: false
+      - key: FLAGSMITH_PROJECT_ID
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: GITHUB_REPO
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+  - type: web
+    name: parachute-demo-shop
+    runtime: docker
+    plan: free
+    dockerfilePath: ./apps/demo-shop/Dockerfile
+    dockerContext: .
+    envVars:
+      - key: PARACHUTE_HOSTED
+        value: "true"
+      - key: FLAGSMITH_SDK_REFRESH_SECONDS
+        value: "60"
+      - key: PARACHUTE_INGEST_URL # https://<core>.onrender.com/api/parachute/ingest
+        sync: false
+      - key: PARACHUTE_INGEST_KEY
+        sync: false
+      - key: FLAGSMITH_API_URL
+        sync: false
+      - key: FLAGSMITH_SERVER_SIDE_KEY
+        sync: false

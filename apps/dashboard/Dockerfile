@@ -6,8 +6,10 @@ COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json ./
 COPY packages/ packages/
 COPY apps/dashboard/ apps/dashboard/
 
-RUN pnpm install --filter dashboard... --frozen-lockfile && \
-    pnpm --filter dashboard... run build
+ARG NEXT_PUBLIC_PARACHUTE_HOSTED=false
+ENV NEXT_PUBLIC_PARACHUTE_HOSTED=$NEXT_PUBLIC_PARACHUTE_HOSTED
+RUN pnpm install --filter @parachute-dev/dashboard... --frozen-lockfile && \
+    pnpm --filter @parachute-dev/dashboard... run build
 
 WORKDIR /app/apps/dashboard
 ENV PORT=3001

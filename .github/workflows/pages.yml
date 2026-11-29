@@ -1,4 +1,4 @@
-name: Deploy Nightwatch Landing Page
+name: Deploy landing site and recorded replay
 
 on:
   push:
@@ -7,6 +7,8 @@ on:
       - "site/**"
       - "docs/*.gif"
       - "docs/logo.svg"
+      - "apps/dashboard/replay/**"
+      - "apps/dashboard/src/components/judge/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -27,6 +29,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - name: Build the static replay (renders site/replay/replay.json with the same StoryStage component)
+        run: |
+          pnpm install --filter @parachute-dev/dashboard... --frozen-lockfile
+          pnpm --filter @parachute-dev/dashboard exec node replay/build.mjs
       - name: Prepare static site bundle
         run: |
           mkdir -p _site/assets
