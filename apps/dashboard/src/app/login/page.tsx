@@ -2,8 +2,10 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { motion } from "framer-motion";
+import { ParachuteLogo } from "@/components/NightwatchLogo";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Fingerprint, KeyRound, LogIn, ShieldCheck, UserPlus } from "lucide-react";
+import { ArrowLeft, Bot, CheckCircle2, Fingerprint, KeyRound, LifeBuoy, LogIn, ShieldCheck, UserPlus } from "lucide-react";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { Card, CardContent, CardHeader, CardTitle, SkeletonCard } from "@/components/ui/primitives";
 import {
@@ -15,6 +17,11 @@ import {
 
 export default function LoginPage() {
   const router = useRouter();
+  // After sign-in, go back to where the visitor came from (same-origin paths only), else the Inbox.
+  const goAfterSignIn = () => {
+    const next = new URLSearchParams(window.location.search).get("next") || "/";
+    router.push(next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/login") ? next : "/");
+  };
   const [session, setSession] = useState<ParachuteSessionState | null>(null);
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -98,7 +105,7 @@ export default function LoginPage() {
       }
       notifySessionChanged();
       setStatusMsg(`Signed in as @${json.user.username} (${json.user.role}).`);
-      await load();
+      goAfterSignIn();
     } catch (err: any) {
       setErrorMsg(err?.message || "Login failed.");
     } finally {
@@ -132,7 +139,7 @@ export default function LoginPage() {
       }
       notifySessionChanged();
       setStatusMsg(`Signed in with passkey as @${verJson.user.username} (${verJson.user.role}).`);
-      await load();
+      goAfterSignIn();
     } catch (err: any) {
       setErrorMsg(err?.message || "Passkey login cancelled or failed.");
     } finally {
@@ -192,14 +199,15 @@ export default function LoginPage() {
 
   if (!session) {
     return (
-      <div className="max-w-lg mx-auto py-8">
+      <LoginFrame>
         <SkeletonCard lines={4} />
-      </div>
+      </LoginFrame>
     );
   }
 
   return (
-    <div className="max-w-lg mx-auto space-y-6 py-4">
+    <LoginFrame>
+    <div className="space-y-6">
       <div className="space-y-1">
         <div className="inline-flex items-center gap-2 text-xs font-medium text-sky-700">
           <ShieldCheck className="h-3.5 w-3.5" />
@@ -213,7 +221,11 @@ export default function LoginPage() {
             : "Sign in to Parachute"}
         </h1>
         <p className="text-sm text-zinc-600">
-          Raising exposure always needs a signed-in owner or approver and a fresh passkey touch, bound to that exact change.
+          {session.needsBootstrap
+            ? "One-time setup for the person who runs this deployment."
+            : session.authenticated
+            ? "Manage your passkeys. Raising exposure always needs a fresh passkey touch, bound to that exact change."
+            : "Welcome back. Use your passkey, or your password as a fallback."}
         </p>
       </div>
 
@@ -486,6 +498,101 @@ export default function LoginPage() {
           </CardContent>
         </Card>
       )}
+    </div>
+    </LoginFrame>
+  );
+}
+
+const POINTS = [
+  { icon: LifeBuoy, title: "The first user is saved", body: "When new code fails, the old code answers the same request." },
+  { icon: Fingerprint, title: "A passkey signs every raise", body: "Exposure only goes up inside a budget a human signed." },
+  { icon: Bot, title: "Agents work inside the lines", body: "Jumpmaster can plan, explain and lower risk on its own." },
+];
+
+/** Full-screen sign-in layout: brand panel on the left (desktop), form on the right. */
+function LoginFrame({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-h-screen lg:grid lg:grid-cols-[1.05fr_1fr]">
+      <aside
+        className="relative hidden overflow-hidden p-10 text-white lg:flex lg:flex-col lg:justify-between"
+        style={{ background: "linear-gradient(165deg,#2C5BDC 0%,#4A82F5 46%,#9CCBFC 100%)" }}
+      >
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+          <div className="absolute -left-16 top-24 h-40 w-80 rounded-full bg-white/25 blur-2xl" />
+          <div className="absolute right-[-60px] top-1/2 h-48 w-96 rounded-full bg-white/30 blur-3xl" />
+          <div className="absolute bottom-[-40px] left-10 h-44 w-[28rem] rounded-full bg-white/40 blur-3xl" />
+          <div className="absolute right-24 top-16 h-24 w-24 rounded-full bg-amber-200/50 blur-2xl" />
+        </div>
+
+        <Link href="/" className="relative z-10 inline-flex items-center gap-2.5 text-lg font-bold tracking-tight">
+          <span className="grid h-10 w-10 place-items-center rounded-xl bg-white/90 shadow-sm">
+            <ParachuteLogo className="h-7 w-7" />
+          </span>
+          Parachute
+        </Link>
+
+        <div className="relative z-10 max-w-md space-y-8">
+          <motion.div
+            aria-hidden="true"
+            className="w-fit"
+            animate={{ y: [0, -10, 0], rotate: [-2, 2, -2] }}
+            transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
+          >
+            <ParachuteLogo className="h-24 w-24 drop-shadow-[0_18px_24px_rgba(16,24,64,0.25)]" />
+          </motion.div>
+          <div className="space-y-3">
+            <h2 className="font-display text-4xl font-bold leading-[1.05] tracking-tight xl:text-5xl">
+              The first user is saved, not the fifth.
+            </h2>
+            <p className="text-base text-white/85">Rehearse, release and rescue risky code behind Flagsmith flags.</p>
+          </div>
+          <ul className="space-y-3">
+            {POINTS.map(({ icon: Icon, title, body }, i) => (
+              <motion.li
+                key={title}
+                initial={{ opacity: 0, x: -12 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ delay: 0.15 + i * 0.1, duration: 0.4 }}
+                className="flex gap-3 rounded-2xl border border-white/25 bg-white/15 p-3.5 backdrop-blur-sm"
+              >
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/90 text-sky-700">
+                  <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
+                </span>
+                <span>
+                  <span className="block text-sm font-semibold">{title}</span>
+                  <span className="block text-sm text-white/80">{body}</span>
+                </span>
+              </motion.li>
+            ))}
+          </ul>
+        </div>
+
+        <p className="relative z-10 text-xs text-white/75">Built on Flagsmith · Passkeys by WebAuthn</p>
+      </aside>
+
+      <main id="main" className="flex min-h-screen flex-col bg-[var(--sky-bg)] px-5 py-6 sm:px-10">
+        <div className="flex items-center justify-between">
+          <Link href="/" className="inline-flex items-center gap-2 font-bold tracking-tight text-[var(--sky-ink)] lg:hidden">
+            <ParachuteLogo className="h-7 w-7" />
+            Parachute
+          </Link>
+          <Link
+            href="/"
+            className="ml-auto inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-[var(--sky-muted)] hover:bg-white hover:text-[var(--sky-ink)]"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            Back to the dashboard
+          </Link>
+        </div>
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35 }}
+          className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-10"
+        >
+          {children}
+        </motion.div>
+      </main>
     </div>
   );
 }

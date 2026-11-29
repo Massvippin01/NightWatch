@@ -157,7 +157,7 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             expect(page.get_by_test_id("login-status-msg")).to_contain_text("registered ✓", timeout=8000)
 
             # 3) Create viewer account (Bob) in Project Settings, test Viewer block, then sign back in via Passkey as Alice
-            page.get_by_role("link", name="Settings", exact=True).click()
+            page.goto(f"{DASH_URL}/settings", wait_until="networkidle")  # login is full-screen (no sidebar)
             page.wait_for_url(f"{DASH_URL}/settings")
             page.get_by_placeholder("Username (e.g. bob)").fill("bob")
             page.get_by_placeholder("Display Name (e.g. Bob)").fill("Bob Viewer")

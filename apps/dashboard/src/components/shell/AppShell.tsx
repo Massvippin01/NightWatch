@@ -58,7 +58,18 @@ const SHORTCUTS: Array<[string, string]> = [
   ["This help", "?"],
 ];
 
+/** Full-screen pages (no sidebar or top bar). */
+const BARE_ROUTES = new Set(["/login"]);
+
 export function AppShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  if (pathname && BARE_ROUTES.has(pathname)) {
+    return <MotionConfig reducedMotion="user">{children}</MotionConfig>;
+  }
+  return <ShellChrome>{children}</ShellChrome>;
+}
+
+function ShellChrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [session, setSession] = useState<ParachuteSessionState | null>(null);

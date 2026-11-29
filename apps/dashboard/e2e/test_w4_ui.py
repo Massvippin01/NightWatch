@@ -420,7 +420,8 @@ def test_w4_ui_end_to_end(tmp_path: Path) -> None:
             page.get_by_test_id("session-user-badge").click()
             page.get_by_test_id("menu-signout").click()
             page.wait_for_url(f"{DASH_URL}/login")
-            expect(page.get_by_test_id("header-signin-link")).to_be_visible(timeout=8000)
+            expect(page.get_by_role("heading", name="Sign in to Parachute")).to_be_visible(timeout=8000)
+            expect(page.get_by_test_id("header-signin-link")).to_have_count(0)  # login is full-screen, no shell
             for theme in ("light",):  # the dashboard is light-only
                 goto(page, "/login", theme)
                 page.screenshot(path=str(UI_DIR / f"login-{theme}.png"), full_page=True)
