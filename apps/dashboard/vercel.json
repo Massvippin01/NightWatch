@@ -5,7 +5,7 @@
   "installCommand": "cd ../.. && corepack enable && pnpm install --frozen-lockfile",
   "buildCommand": "cd ../.. && pnpm --filter @parachute-dev/dashboard run build",
   "outputDirectory": ".next",
-  "functions": { "src/app/api/**/*.ts": { "maxDuration": 10 } },
+  "functions": { "src/app/api/**/*.ts": { "maxDuration": 60 } },
   "headers": [
     {
       "source": "/(.*)",
