@@ -451,13 +451,32 @@ export async function createSegmentConfigOverride(
       { multivariate_feature_option: spec.mvOptionId, percentage_allocation: 0 },
     ];
   }
-  const created = flagsmithCliApi<{
-    id: number;
-    feature_segment?: { id: number; priority: number };
-  }>(
-    `/api/v1/environments/${encodeURIComponent(envApiKey)}/features/${featureId}/create-segment-override/`,
-    { ...cliOpts, method: "POST", body }
-  );
+  let created: { id: number; feature_segment?: { id: number; priority: number } };
+  try {
+    created = flagsmithCliApi<{
+      id: number;
+      feature_segment?: { id: number; priority: number };
+    }>(
+      `/api/v1/environments/${encodeURIComponent(envApiKey)}/features/${featureId}/create-segment-override/`,
+      { ...cliOpts, method: "POST", body }
+    );
+  } catch (err) {
+    // v2 feature versioning: create the segment override inside a new, immediately published feature version.
+    if (!/v2 feature versioning/i.test(String((err as Error)?.message ?? err))) throw err;
+    const envId =
+      spec.envId ?? flagsmithCliApi<{ id: number }>(`/api/v1/environments/${encodeURIComponent(envApiKey)}/`, cliOpts).id;
+    const already = (await listFeatureSegments(envId, featureId, cliOpts)).find((fs) => fs.segment === spec.segmentId);
+    if (!already) {
+      flagsmithCliApi(`/api/v1/environments/${envId}/features/${featureId}/versions/`, {
+        ...cliOpts,
+        method: "POST",
+        body: { publish_immediately: true, feature_states_to_create: [{ ...body, feature_segment: { segment: spec.segmentId, priority: 0 } }] },
+      });
+    }
+    const fsNow = (await listFeatureSegments(envId, featureId, cliOpts)).find((fs) => fs.segment === spec.segmentId);
+    if (!fsNow) throw new Error("Flagsmith did not create the segment override in the new feature version.");
+    return { featureStateId: 0, featureSegmentId: fsNow.id };
+  }
   const featureSegmentId = created.feature_segment?.id;
   if (!featureSegmentId) {
     throw new Error("Flagsmith did not return feature_segment.id when creating segment config override.");
