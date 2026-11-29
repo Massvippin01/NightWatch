@@ -137,3 +137,36 @@ def test_hosted_mode_different_origins() -> None:
             except Exception:
                 pass
         shutil.rmtree(db_dir, ignore_errors=True)
+
+
+def test_hosted_first_owner_needs_setup_secret() -> None:
+    """A fresh hosted deploy: the first owner can be created from the login page only with PARACHUTE_BOOTSTRAP_SECRET."""
+    db_dir = tempfile.mkdtemp(prefix="parachute-hosted-boot-")
+    core = start_core(db_dir, {"PARACHUTE_BOOTSTRAP_SECRET": "test-setup-secret"})
+    env_dash = {**os.environ, "NIGHTWATCH_CORE_URL": CORE_URL, "PARACHUTE_PUBLIC_URL": DASH_URL, "PARACHUTE_CORE_PUBLIC_URL": CORE_URL}
+    dash = subprocess.Popen(f"pnpm --filter @parachute-dev/dashboard start -p {DASH_PORT}", cwd=str(REPO_ROOT), env=env_dash, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        wait_http(f"{DASH_URL}/", 60)
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.goto(f"{DASH_URL}/login", wait_until="networkidle")
+            page.fill("#boot-username", "owner1")
+            page.fill("#boot-password", "pass1234")
+            page.get_by_test_id("bootstrap-submit-btn").click()
+            expect(page.get_by_test_id("bootstrap-secret-input")).to_be_visible()
+            expect(page.get_by_test_id("login-error-msg")).to_contain_text("setup secret")
+            page.get_by_test_id("bootstrap-secret-input").fill("wrong")
+            page.get_by_test_id("bootstrap-submit-btn").click()
+            expect(page.get_by_test_id("login-error-msg")).to_contain_text("setup secret")
+            page.get_by_test_id("bootstrap-secret-input").fill("test-setup-secret")
+            page.get_by_test_id("bootstrap-submit-btn").click()
+            expect(page.get_by_test_id("login-status-msg")).to_contain_text("Owner account '@owner1' created", timeout=10000)
+            browser.close()
+    finally:
+        for proc in (dash, core):
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        shutil.rmtree(db_dir, ignore_errors=True)

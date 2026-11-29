@@ -24,6 +24,9 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // Hosted deploys need PARACHUTE_BOOTSTRAP_SECRET for the first owner, so a stranger cannot claim a fresh deployment.
+  const [bootstrapSecret, setBootstrapSecret] = useState("");
+  const [needSecret, setNeedSecret] = useState(process.env.NEXT_PUBLIC_PARACHUTE_HOSTED === "true");
 
   const load = useCallback(async () => {
     const s = await fetchParachuteSession();
@@ -55,10 +58,16 @@ export default function LoginPage() {
           displayName: displayName.trim() || username.trim(),
           email: email.trim() || undefined,
           password,
+          bootstrapSecret: bootstrapSecret.trim() || undefined,
         }),
       });
       const json = await res.json();
       if (!res.ok) {
+        if (res.status === 403 && /BOOTSTRAP_SECRET/.test(json.error || "")) {
+          setNeedSecret(true);
+          setErrorMsg("Enter the setup secret: the value of PARACHUTE_BOOTSTRAP_SECRET in your Render environment.");
+          return;
+        }
         setErrorMsg(json.error || "Could not create initial owner account.");
         return;
       }
@@ -361,6 +370,23 @@ export default function LoginPage() {
                   className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-sm text-zinc-900"
                 />
               </div>
+              {needSecret && (
+                <div className="space-y-1">
+                  <label htmlFor="boot-secret" className="block text-xs font-semibold text-zinc-700">
+                    Setup secret (PARACHUTE_BOOTSTRAP_SECRET on the server)
+                  </label>
+                  <input
+                    id="boot-secret"
+                    type="password"
+                    required
+                    autoComplete="off"
+                    value={bootstrapSecret}
+                    onChange={(e) => setBootstrapSecret(e.target.value)}
+                    data-testid="bootstrap-secret-input"
+                    className="w-full px-3 py-2 rounded-xl border border-zinc-300 bg-white text-sm text-zinc-900"
+                  />
+                </div>
+              )}
               <button
                 type="submit"
                 disabled={busy}
