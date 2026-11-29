@@ -14,6 +14,7 @@ import {
   estimateTimeToDecisionMinutes,
 } from "./rules.js";
 import { startReadOnlyApiServer } from "./api.js";
+import { initStorage } from "./parachute/store.js";
 import {
   startExperiment,
   patchRollout,
@@ -2258,6 +2259,7 @@ export async function runWatchLoop(options: WatchLoopOptions = {}): Promise<void
     consecutiveKillBreaches: 0,
   };
 
+  await initStorage(); // Postgres when DATABASE_URL is set, JSON file otherwise
   const apiServer = options.runOnce ? null : startReadOnlyApiServer();
 
   await sweepOrphanedSyntheticIdentities(process.env.FLAGSMITH_CLIENT_KEY || "").catch(() => 0);

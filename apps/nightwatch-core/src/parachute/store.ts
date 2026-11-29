@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { getStateFilePath } from "../state.js";
+import { PgBackend, compose } from "./pg_storage.js";
 import type {
   AuditEntryRecord,
   ConfirmationTokenRecord,
@@ -142,103 +143,97 @@ export function ensureAgentState(db: ParachuteDbState): NonNullable<ParachuteDbS
   return db.agent;
 }
 
-export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState {
-  if (!fs.existsSync(dbPath)) {
-    return {
-      apiKeys: [],
-      confirmations: [],
-      releases: {},
-      agent: createDefaultAgentState(),
-      projectSettings: createDefaultProjectSettings(),
-      users: [],
-      sessions: [],
-      webauthnChallenges: [],
-      auditLog: [],
-      cases: {},
-      proofs: {},
-      updatedAt: new Date().toISOString(),
-    };
-  }
+function emptyDb(): ParachuteDbState {
+  return normalizeDb({});
+}
+
+function normalizeDb(parsed: Partial<ParachuteDbState>): ParachuteDbState {
+  const arr = <T,>(v: T[] | undefined): T[] => (Array.isArray(v) ? v : []);
+  const obj = <T,>(v: T | undefined): T => (v && typeof v === "object" ? v : ({} as T));
+  return {
+    apiKeys: arr(parsed.apiKeys),
+    confirmations: arr(parsed.confirmations),
+    releases: obj(parsed.releases),
+    agent: parsed.agent
+      ? {
+        plans: arr(parsed.agent.plans),
+        proposals: arr(parsed.agent.proposals),
+        activity: arr(parsed.agent.activity),
+        runs: arr(parsed.agent.runs),
+        learnings: arr(parsed.agent.learnings),
+        feedbackLog: arr(parsed.agent.feedbackLog),
+        humanClicksByFlag: parsed.agent.humanClicksByFlag || {},
+        releasedAtByFlag: parsed.agent.releasedAtByFlag || {},
+        aiCallsByFlag: parsed.agent.aiCallsByFlag || {},
+        ...(parsed.agent.lastLlmUsed ? { lastLlmUsed: parsed.agent.lastLlmUsed } : {}),
+      }
+      : createDefaultAgentState(),
+    projectSettings: parsed.projectSettings || createDefaultProjectSettings(),
+    users: arr(parsed.users),
+    sessions: arr(parsed.sessions),
+    webauthnChallenges: arr(parsed.webauthnChallenges),
+    auditLog: arr(parsed.auditLog),
+    cases: obj(parsed.cases),
+    proofs: obj(parsed.proofs),
+    budgets: obj(parsed.budgets),
+    budgetHistory: arr(parsed.budgetHistory),
+    recentIdentities: obj(parsed.recentIdentities),
+    updatedAt: parsed.updatedAt || new Date().toISOString(),
+  };
+}
+
+// --- Postgres mode (DATABASE_URL): in-memory cache + write-behind row diffs; see pg_storage.ts ---
+let pgBackend: PgBackend | null = null;
+
+export function storageMode(): "postgres" | "json" {
+  return pgBackend ? "postgres" : "json";
+}
+
+/** Call once at startup. No-op (JSON file mode) unless DATABASE_URL is set. */
+export async function initStorage(url = process.env.DATABASE_URL): Promise<void> {
+  if (!url || !url.trim() || pgBackend) return;
+  const be = new PgBackend(url.trim());
+  await be.migrate();
+  const { tables, singles } = await be.hydrate();
+  be.cache = normalizeDb(compose(tables, singles));
+  pgBackend = be;
+}
+
+/** Wait for queued Postgres writes (tests, graceful shutdown). */
+export async function flushStorage(): Promise<void> {
+  await pgBackend?.flush();
+}
+
+export async function closeStorage(): Promise<void> {
+  if (!pgBackend) return;
+  await pgBackend.close();
+  pgBackend = null;
+}
+
+export function loadParachuteDb(dbPath?: string): ParachuteDbState {
+  if (!dbPath && pgBackend?.cache) return structuredClone(pgBackend.cache);
+  const file = dbPath ?? getParachuteDbPath();
+  if (!fs.existsSync(file)) return emptyDb();
   try {
-    const raw = fs.readFileSync(dbPath, "utf8");
-    if (!raw.trim()) {
-      return {
-        apiKeys: [],
-        confirmations: [],
-        releases: {},
-        agent: createDefaultAgentState(),
-        projectSettings: createDefaultProjectSettings(),
-        users: [],
-        sessions: [],
-        webauthnChallenges: [],
-        auditLog: [],
-        cases: {},
-        proofs: {},
-        updatedAt: new Date().toISOString(),
-      };
-    }
-    const parsed = JSON.parse(raw) as Partial<ParachuteDbState>;
-    return {
-      apiKeys: Array.isArray(parsed.apiKeys) ? parsed.apiKeys : [],
-      confirmations: Array.isArray(parsed.confirmations) ? parsed.confirmations : [],
-      releases: parsed.releases && typeof parsed.releases === "object" ? parsed.releases : {},
-      agent: parsed.agent
-        ? {
-          plans: Array.isArray(parsed.agent.plans) ? parsed.agent.plans : [],
-          proposals: Array.isArray(parsed.agent.proposals) ? parsed.agent.proposals : [],
-          activity: Array.isArray(parsed.agent.activity) ? parsed.agent.activity : [],
-          runs: Array.isArray(parsed.agent.runs) ? parsed.agent.runs : [],
-          learnings: Array.isArray(parsed.agent.learnings) ? parsed.agent.learnings : [],
-          feedbackLog: Array.isArray(parsed.agent.feedbackLog) ? parsed.agent.feedbackLog : [],
-          humanClicksByFlag: parsed.agent.humanClicksByFlag || {},
-          releasedAtByFlag: parsed.agent.releasedAtByFlag || {},
-          aiCallsByFlag: parsed.agent.aiCallsByFlag || {},
-          ...(parsed.agent.lastLlmUsed ? { lastLlmUsed: parsed.agent.lastLlmUsed } : {}),
-        }
-        : createDefaultAgentState(),
-      projectSettings: parsed.projectSettings || createDefaultProjectSettings(),
-      users: Array.isArray(parsed.users) ? parsed.users : [],
-      sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-      webauthnChallenges: Array.isArray(parsed.webauthnChallenges) ? parsed.webauthnChallenges : [],
-      auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : [],
-      cases: parsed.cases && typeof parsed.cases === "object" ? parsed.cases : {},
-      proofs: parsed.proofs && typeof parsed.proofs === "object" ? parsed.proofs : {},
-      budgets: parsed.budgets && typeof parsed.budgets === "object" ? parsed.budgets : {},
-      budgetHistory: Array.isArray(parsed.budgetHistory) ? parsed.budgetHistory : [],
-      recentIdentities:
-        parsed.recentIdentities && typeof parsed.recentIdentities === "object"
-          ? parsed.recentIdentities
-          : {},
-      updatedAt: parsed.updatedAt || new Date().toISOString(),
-    };
+    const raw = fs.readFileSync(file, "utf8");
+    return raw.trim() ? normalizeDb(JSON.parse(raw) as Partial<ParachuteDbState>) : emptyDb();
   } catch {
-    return {
-      apiKeys: [],
-      confirmations: [],
-      releases: {},
-      agent: createDefaultAgentState(),
-      projectSettings: createDefaultProjectSettings(),
-      users: [],
-      sessions: [],
-      webauthnChallenges: [],
-      auditLog: [],
-      cases: {},
-      proofs: {},
-      budgets: {},
-      budgetHistory: [],
-      recentIdentities: {},
-      updatedAt: new Date().toISOString(),
-    };
+    return emptyDb();
   }
 }
 
-export function saveParachuteDb(db: ParachuteDbState, dbPath = getParachuteDbPath()): void {
-  const dir = path.dirname(dbPath);
-  fs.mkdirSync(dir, { recursive: true });
+export function saveParachuteDb(db: ParachuteDbState, dbPath?: string): void {
   db.updatedAt = new Date().toISOString();
-  const tmpPath = `${dbPath}.tmp`;
+  if (!dbPath && pgBackend) {
+    pgBackend.cache = structuredClone(db);
+    pgBackend.persist(pgBackend.cache);
+    return;
+  }
+  const file = dbPath ?? getParachuteDbPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmpPath = `${file}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), "utf8");
-  fs.renameSync(tmpPath, dbPath);
+  fs.renameSync(tmpPath, file);
 }
 
 export function hashApiKey(rawKey: string): string {
@@ -587,7 +582,7 @@ export function computeReleaseMetrics(rel: ReleaseRecord, nowMs = Date.now()): R
   };
 }
 
-export function countActiveQuarantinesByFlag(dbPath = getParachuteDbPath()): {
+export function countActiveQuarantinesByFlag(dbPath?: string): {
   activeCount: number;
   cap: number;
   flag?: string;
