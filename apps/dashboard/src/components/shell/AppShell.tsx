@@ -399,10 +399,10 @@ function ShellChrome({ children }: { children: React.ReactNode }) {
                     {user.username.slice(0, 1).toUpperCase()}
                   </span>
                   <span className="hidden sm:inline">
-                    @{user.username} ({user.role})
+                    @{user.username} ({(user as any).sandbox ? "demo" : user.role})
                   </span>
                   <span className="sr-only sm:hidden">
-                    @{user.username} ({user.role})
+                    @{user.username} ({(user as any).sandbox ? "demo" : user.role})
                   </span>
                 </button>
               ) : (

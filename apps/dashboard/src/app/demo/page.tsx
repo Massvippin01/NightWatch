@@ -188,7 +188,7 @@ export default function LiveDemoPage() {
               <b>Your turn.</b> The AI agent wants to put the new code in front of customers. Approve the limits: at most 25% of customers, never guests.
             </p>
             <SkyButton onClick={signBudget} disabled={busy} data-testid="sign-budget">
-              Approve as a human
+              {busy ? "Approving... (writing to Flagsmith)" : "Approve as a human"}
             </SkyButton>
           </div>
         ) : null}

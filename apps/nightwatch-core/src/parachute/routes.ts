@@ -184,6 +184,7 @@ function toPublicUser(u: UserAccountRecord) {
     displayName: u.displayName,
     email: u.email,
     role: u.role,
+    sandbox: Boolean(u.sandbox),
     passkeys: (u.passkeys ?? []).map((pk) => ({
       id: pk.id,
       name: pk.name,
@@ -258,7 +259,7 @@ export async function handleParachuteRoutes(
       const sess = authenticateHumanSession(req, db, { requireCsrf: false });
       sendJson(res, 200, {
         authenticated: Boolean(sess),
-        needsBootstrap: (db.users ?? []).length === 0,
+        needsBootstrap: (db.users ?? []).filter((u) => !u.sandbox).length === 0,
         demoMode: process.env.DEMO_MODE === "true",
         user: sess ? toPublicUser(sess.user) : null,
       });
@@ -572,7 +573,7 @@ export async function handleParachuteRoutes(
 
     // --- Authentication, Passkey Registration & Bound Step-Up (G5) ---
     if (urlPath === "/api/parachute/auth/bootstrap") {
-      if ((db.users ?? []).length > 0) {
+      if ((db.users ?? []).filter((u) => !u.sandbox).length > 0) {
         sendJson(res, 403, { error: "Owner account already exists. Sign in instead." });
         return true;
       }
