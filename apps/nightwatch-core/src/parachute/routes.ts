@@ -34,7 +34,7 @@ import { enforceUnifiedExposurePolicy } from "./exposure_policy.js";
 import { reviewPublicPullRequestReadOnly } from "./judge_pr.js";
 import {
   JudgeError, advanceStory, checkStoryRate, createSandboxAccount, judgeEnabled, maybeAutoReset,
-  resetJudgeSandbox, sandboxMayAccess, storyView, ensureJudgeWorkspace, hostedJudgeWorkspace, connectSandboxFlag, sendSandboxTraffic, runSandboxAgent, isJudgeFlag,
+  resetJudgeSandbox, sandboxMayAccess, storyView, ensureJudgeWorkspace, hostedJudgeWorkspace, connectSandboxFlag, sendSandboxTraffic, runSandboxAgent, approveStoryBudget, isJudgeFlag,
 } from "./judge.js";
 import { computeWhoMovesPreview } from "./who_moves.js";
 import { loadFunctionMap } from "./function_map.js";
@@ -1558,6 +1558,21 @@ export async function handleParachuteRoutes(
           const out = await connectSandboxFlag(db, syncAdapter, String(body?.name ?? ""), ip);
           saveParachuteDb(db);
           sendJson(res, out.created ? 201 : 200, { ok: true, ...out });
+          return true;
+        }
+        if (method === "POST" && urlPath === "/api/parachute/judge/approve") {
+          // Human approval of the story budget with a click (sandbox only). Visitors without a session get a demo account.
+          const sess = authenticateHumanSession(req, db, { requireCsrf: false });
+          let user = sess?.user;
+          let cookies: string[] | undefined;
+          if (!user) {
+            const acct = createSandboxAccount(db, ip);
+            user = acct.user;
+            cookies = buildSessionSetCookieHeaders(acct.rawToken, acct.csrfToken);
+          }
+          await approveStoryBudget(db, syncAdapter, user);
+          saveParachuteDb(db);
+          sendJson(res, 200, await storyView(db), cookies);
           return true;
         }
         if (method === "POST" && urlPath === "/api/parachute/judge/agent") {

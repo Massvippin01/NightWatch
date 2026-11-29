@@ -127,6 +127,8 @@ export async function signAutonomyBudget(params: {
   spec: AutonomyBudgetSpec;
   sessionUser: UserAccountRecord | null | undefined;
   passkeyAssertion: { challengeId?: string; response?: any } | undefined;
+  /** Hosted demo only: a signed-in human approves a judge_* sandbox budget with a click instead of a passkey. */
+  sandboxHumanClick?: boolean;
 }): Promise<SignedAutonomyBudget> {
   if (!params.sessionUser) {
     throw new ParachuteAuthError(
@@ -159,7 +161,13 @@ export async function signAutonomyBudget(params: {
     },
   });
 
-  const ver = await verifyPasskeyStepUpAssertion(
+  const sandboxClick =
+    params.sandboxHumanClick === true &&
+    params.flag.startsWith("judge_") &&
+    (process.env.JUDGE_MODE === "true" || process.env.DEMO_MODE === "true");
+  const ver = sandboxClick
+    ? { verifiedBy: params.sessionUser, credentialId: "human-approval-click (sandbox)" }
+    : await verifyPasskeyStepUpAssertion(
     params.db,
     params.sessionUser,
     params.passkeyAssertion,
@@ -234,7 +242,7 @@ export async function signAutonomyBudget(params: {
     category: "settings",
     action: "budget_signed",
     actor: ver.verifiedBy.username,
-    actorRole: `${ver.verifiedBy.role}+passkey`,
+    actorRole: sandboxClick ? `${ver.verifiedBy.role}+approval-click` : `${ver.verifiedBy.role}+passkey`,
     detail: `Signed G7 budget ${spec.id}: max=${spec.maxExposurePct}% (${spec.allowedSegments.map((s) => `${s.trait}=${s.value}`).join(",") || "all"}; excl=${spec.excludedSegments.map((s) => `${s.trait}=${s.value}`).join(",") || "none"}; hash=${budgetHash.slice(0, 12)})`,
   });
   recordBudgetActivity(params.db, {

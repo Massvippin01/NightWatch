@@ -22,6 +22,7 @@ export interface StoryViewSnapshot {
 }
 
 const STAGES = ["Rehearse", "Release", "Rescue"] as const;
+const STAGE_LABEL: Record<(typeof STAGES)[number], string> = { Rehearse: "1. Tested in secret", Release: "2. Human approves", Rescue: "3. Rescued" };
 
 function Stat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: "good" | "bad" | "warn" }) {
   const color =
@@ -64,7 +65,7 @@ export function StoryStage({ view, awaitingSignature }: { view: StoryViewSnapsho
               }`}
             >
               {done ? <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> : null}
-              {s}
+              {STAGE_LABEL[s]}
             </li>
           );
         })}
@@ -81,37 +82,37 @@ export function StoryStage({ view, awaitingSignature }: { view: StoryViewSnapsho
           </>
         ) : (
           <p className="text-sm text-[var(--sky-muted)]">
-            Press <strong>Play the story</strong>. A scripted checkout bug goes through Rehearse, Release and Rescue on the real Parachute brain, in a sandbox.
+            Press <strong>Play the story</strong>. A checkout price change is tested in secret, approved by a human, rolled out, and rescued when it breaks.
           </p>
         )}
       </div>
 
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-[var(--sky-border)] bg-[var(--sky-border)] shadow-card md:grid-cols-4">
-        <Stat label="Rehearsal matches" value={sa?.matches ?? 0} tone={sa?.matches ? "good" : undefined} />
-        <Stat label="Rehearsal mismatches" value={sa?.mismatches ?? 0} tone={sa?.mismatches ? "bad" : undefined} />
-        <Stat label="Exposure" value={`${rel?.exposurePct ?? 0}%`} tone={rel?.exposurePct ? "warn" : undefined} />
-        <Stat label="Users rescued" value={rel?.metrics?.usersSaved ?? 0} tone={rel?.metrics?.usersSaved ? "good" : undefined} />
+        <Stat label="Prices matched (secret test)" value={sa?.matches ?? 0} tone={sa?.matches ? "good" : undefined} />
+        <Stat label="Wrong prices caught" value={sa?.mismatches ?? 0} tone={sa?.mismatches ? "bad" : undefined} />
+        <Stat label="Customers on the new code" value={`${rel?.exposurePct ?? 0}%`} tone={rel?.exposurePct ? "warn" : undefined} />
+        <Stat label="Customers rescued" value={rel?.metrics?.usersSaved ?? 0} tone={rel?.metrics?.usersSaved ? "good" : undefined} />
       </div>
 
       <div className="grid gap-3 md:grid-cols-2">
         <div className="sky-surface rounded-2xl p-5" data-testid="story-budget">
           <div className="flex items-center gap-2 text-sm font-semibold">
             {budget ? <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" /> : <Lock className="h-4 w-4 text-[var(--sky-muted)]" aria-hidden="true" />}
-            Signed budget
+            Human approval
           </div>
           {budget ? (
             <p className="mt-2 text-sm text-[var(--sky-muted)]">
-              Up to {budget.spec.maxExposurePct}%, guests excluded. Signed by @{budget.signedBy} with a passkey ({budget.status}).
+              Up to {budget.spec.maxExposurePct}% of customers, never guests. Approved by @{budget.signedBy} ({budget.status === "revoked" ? "withdrawn automatically after the bug" : budget.status}).
               <span className="mt-1 block font-mono text-xs">{String(budget.budgetHash).slice(0, 16)}</span>
             </p>
           ) : awaitingSignature || view.budgetSpec ? (
             <p className="mt-2 flex items-start gap-2 text-sm text-amber-800">
               <Fingerprint className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              Waiting for a human signature. Jumpmaster cannot raise exposure without it.
-              {view.whoMoves ? ` ${view.whoMoves.movingToNextCount} sampled users would move, ${view.whoMoves.stayingCount} stay.` : null}
+              Waiting for a human to approve. The AI agent cannot roll out without it.
+              {view.whoMoves ? ` ${view.whoMoves.movingToNextCount} sample customers would get the new code, ${view.whoMoves.stayingCount} would not.` : null}
             </p>
           ) : (
-            <p className="mt-2 text-sm text-[var(--sky-muted)]">No budget yet.</p>
+            <p className="mt-2 text-sm text-[var(--sky-muted)]">Nothing to approve yet.</p>
           )}
         </div>
         <div
@@ -124,7 +125,7 @@ export function StoryStage({ view, awaitingSignature }: { view: StoryViewSnapsho
           </div>
           {stops.length ? (
             <p className="mt-2 text-sm text-[var(--sky-muted)]">
-              Stopped segment: {stops.map((s: any) => `${s.trait}=${s.value}`).join(", ")}. Every affected user got the current code.
+              New code switched off for: {stops.map((s: any) => `${s.trait}=${s.value}`).join(", ")}. Every affected customer got the old, working code.
             </p>
           ) : (
             <p className="mt-2 text-sm text-[var(--sky-muted)]">Nothing to rescue yet.</p>

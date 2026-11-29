@@ -88,10 +88,10 @@ def test_hosted_mode_different_origins() -> None:
             page.get_by_test_id("next-step").click()
             expect(page.get_by_test_id("sign-panel")).to_be_visible()
             page.get_by_test_id("sign-budget").click()
-            expect(page.get_by_test_id("story-budget")).to_contain_text("Signed by @visitor-", timeout=15000)
+            expect(page.get_by_test_id("story-budget")).to_contain_text("Approved by @visitor-", timeout=15000)
             page.get_by_test_id("next-step").click()
             expect(page.get_by_test_id("story-rescue")).to_contain_text("user_type=guest", timeout=15000)
-            expect(page.get_by_test_id("story-stage")).to_contain_text("Users rescued")
+            expect(page.get_by_test_id("story-stage")).to_contain_text("Customers rescued")
 
             # 2. cookies are first-party to the dashboard only; HttpOnly session cookie
             cookies = ctx.cookies()

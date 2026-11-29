@@ -25,7 +25,7 @@ def test_replay_page_runs_without_backend() -> None:
             expect(page.get_by_test_id("replay-pos")).to_contain_text("Frame 1 of")
             for _ in range(6):
                 page.get_by_role("button", name="Next frame").click()
-            expect(page.get_by_test_id("story-budget")).to_contain_text("Signed by @judge-")
+            expect(page.get_by_test_id("story-budget")).to_contain_text("Approved by @judge-")
             expect(page.get_by_test_id("story-rescue")).to_contain_text("user_type=guest")
             assert not [u for u in requests if "/api/" in u], requests
             b.close()

@@ -29,7 +29,7 @@ interface Entry {
 }
 
 /** Runs real Jumpmaster commands on sandbox releases and shows the CLI line plus its JSON. */
-export function AgentConsole() {
+export function AgentConsole({ bare = false }: { bare?: boolean } = {}) {
   const [flag, setFlag] = useState(FLAGS[0].id);
   const [busy, setBusy] = useState<Command | null>(null);
   const [log, setLog] = useState<Entry[]>([]);
@@ -53,7 +53,7 @@ export function AgentConsole() {
   return (
     <section className="space-y-3 rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface)] p-4" aria-label="Agent console" data-testid="agent-console">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
+        <div className={bare ? "hidden" : undefined}>
           <h2 className="flex items-center gap-2 text-lg font-semibold">
             <TerminalSquare className="h-5 w-5 text-sky-600" aria-hidden="true" /> Run Jumpmaster yourself
           </h2>

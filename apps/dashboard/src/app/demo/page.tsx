@@ -2,8 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Fingerprint, GitPullRequest, Pause, Play, RotateCcw, Search } from "lucide-react";
-import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
+import { Pause, Play, RotateCcw, Search, UserCheck } from "lucide-react";
 import { StoryStage, type StoryViewSnapshot } from "@/components/judge/StoryStage";
 import { SkyButton } from "@/components/ui/sky";
 import { SandboxTraffic } from "@/components/SandboxTraffic";
@@ -78,52 +77,16 @@ export default function LiveDemoPage() {
   };
 
   const signBudget = async () => {
-    if (!view?.budgetSpec) return;
     setBusy(true);
     setError(null);
     try {
-      let s = await fetchParachuteSession();
-      if (!s.authenticated) {
-        setNote("Creating a sandbox account (limited to this sandbox)...");
-        const r = await parachuteFetch("/api/parachute/judge/sandbox/signup", { method: "POST", body: "{}" });
-        const j = await r.json();
-        if (!r.ok) throw new Error(j.error || "Could not create a sandbox account.");
+      const res = await parachuteFetch("/api/parachute/judge/approve", { method: "POST", body: "{}" });
+      if (await apply(res)) {
         notifySessionChanged();
-        s = await fetchParachuteSession();
+        setNote("Approved. The agent may now roll out, but only inside these limits.");
       }
-      if (!s.user || s.user.passkeys.length === 0) {
-        setNote("Register a sandbox passkey (it only works on this sandbox)...");
-        const o = await parachuteFetch("/api/parachute/auth/passkey/register/options", { method: "POST", body: "{}" });
-        const oj = await o.json();
-        if (!o.ok) throw new Error(oj.error || "Could not start passkey registration.");
-        const reg = await startRegistration({ optionsJSON: oj.options });
-        const v = await parachuteFetch("/api/parachute/auth/passkey/register/verify", {
-          method: "POST",
-          body: JSON.stringify({ challengeId: oj.challengeId, response: reg, name: "Judge sandbox passkey" }),
-        });
-        const vj = await v.json();
-        if (!v.ok) throw new Error(vj.error || "Passkey registration failed.");
-      }
-      setNote("Confirm with your passkey to sign the budget...");
-      const budgetSpec = view.budgetSpec;
-      const opt = await parachuteFetch("/api/parachute/auth/passkey/step-up/options", {
-        method: "POST",
-        body: JSON.stringify({ flag: FLAG, action: "sign_budget", budgetSpec }),
-      });
-      const oj = await opt.json();
-      if (!opt.ok) throw new Error(oj.error || "Could not create the signing challenge.");
-      const assertion = await startAuthentication({ optionsJSON: oj.options });
-      const sign = await parachuteFetch(`/api/parachute/releases/${FLAG}/budget/sign`, {
-        method: "POST",
-        body: JSON.stringify({ budgetSpec, passkeyAssertion: { challengeId: oj.challengeId, response: assertion } }),
-      });
-      const sj = await sign.json();
-      if (!sign.ok) throw new Error(sj.error || "Signing was refused.");
-      notifySessionChanged();
-      setNote("Budget signed. Jumpmaster may now move inside it.");
-      await load();
     } catch (e: any) {
-      setError(e?.message || "Signing cancelled or failed.");
+      setError(e?.message || "Approval failed.");
     } finally {
       setBusy(false);
     }
@@ -150,78 +113,102 @@ export default function LiveDemoPage() {
     return <p className="p-6 text-sm text-[var(--sky-muted)]">The live demo is not switched on for this deployment (set JUDGE_MODE=true on the core).</p>;
   }
 
+  const stepHead = (n: number, title: string, text: string) => (
+    <div className="flex gap-3">
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-sky-600 text-sm font-bold text-white">{n}</span>
+      <div>
+        <h2 className="text-xl font-semibold text-zinc-950">{title}</h2>
+        <p className="text-sm text-[var(--sky-muted)]">{text}</p>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-6" data-testid="demo-page">
-      <header className="space-y-2">
-        <h1 className="sky-title text-[28px] sm:text-[34px] text-zinc-950">Live demo</h1>
-        <p className="text-sm text-[var(--sky-muted)]">
-          A shared sandbox on the real Parachute stack. Traffic is scripted; the verdicts, the passkey-signed budget and the rescues are the real code. It resets every hour
+    <div className="mx-auto max-w-5xl space-y-8 p-4 md:p-6" data-testid="demo-page">
+      <header className="space-y-3 rounded-2xl border border-sky-200 bg-gradient-to-br from-sky-50 to-white p-6">
+        <div className="text-xs font-semibold uppercase tracking-wide text-sky-700">Live sandbox · real engine · real Flagsmith</div>
+        <h1 className="sky-title text-[30px] text-zinc-950 sm:text-[38px]">See Parachute work in 2 minutes</h1>
+        <p className="max-w-3xl text-[15px] text-zinc-700">
+          When new code fails for a customer, Parachute answers <b>that same request</b> with the old code, so nobody sees an error.
+          An AI agent, <b>Jumpmaster</b>, runs the rollout in Flagsmith, but <b>only a human can approve</b> showing new code to more customers.
+        </p>
+        <ol className="flex flex-wrap gap-2 text-sm">
+          {["Watch a release go wrong, safely", "Try to make the AI agent cheat", "Break it yourself", "Review a real pull request"].map((t, i) => (
+            <li key={t} className="rounded-full border border-sky-200 bg-white px-3 py-1 text-sky-800">
+              <b>{i + 1}</b> {t}
+            </li>
+          ))}
+        </ol>
+        <p className="text-xs text-[var(--sky-muted)]">
+          The customers are simulated; the decisions, rescues and Flagsmith changes are real. The sandbox resets every hour
           {view?.resetsAt ? ` (next reset ${new Date(view.resetsAt).toLocaleTimeString()})` : ""}.
         </p>
       </header>
 
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Story controls">
-        {!playing || step >= lastStep ? (
-          <SkyButton variant="primary" onClick={play} disabled={busy || step >= lastStep} data-testid="play-story">
-            <Play className="mr-1.5 h-4 w-4" aria-hidden="true" /> Play the story
+      <section className="space-y-4" aria-label="Step 1">
+        {stepHead(1, "Watch a release go wrong, safely", "Press Play. A checkout price change is tested in secret, approved by a human, rolled out by the agent, and rescued when it breaks.")}
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Story controls">
+          {!playing || step >= lastStep ? (
+            <SkyButton variant="primary" onClick={play} disabled={busy || step >= lastStep} data-testid="play-story">
+              <Play className="mr-1.5 h-4 w-4" aria-hidden="true" /> Play the story
+            </SkyButton>
+          ) : (
+            <SkyButton variant="secondary" onClick={() => setPlaying(false)} data-testid="pause-story">
+              <Pause className="mr-1.5 h-4 w-4" aria-hidden="true" /> Pause
+            </SkyButton>
+          )}
+          <SkyButton variant="secondary" onClick={() => void call("story/next")} disabled={busy || step >= lastStep} data-testid="next-step">
+            Next step
           </SkyButton>
-        ) : (
-          <SkyButton variant="secondary" onClick={() => setPlaying(false)} data-testid="pause-story">
-            <Pause className="mr-1.5 h-4 w-4" aria-hidden="true" /> Pause
+          <SkyButton
+            variant="ghost"
+            onClick={() => {
+              setPlaying(false);
+              void call("story/reset");
+            }}
+            disabled={busy}
+            data-testid="reset-story"
+          >
+            <RotateCcw className="mr-1.5 h-4 w-4" aria-hidden="true" /> Start over
           </SkyButton>
-        )}
-        <SkyButton variant="secondary" onClick={() => void call("story/next")} disabled={busy || step >= lastStep} data-testid="next-step">
-          Next step
-        </SkyButton>
-        <SkyButton
-          variant="ghost"
-          onClick={() => {
-            setPlaying(false);
-            void call("story/reset");
-          }}
-          disabled={busy}
-          data-testid="reset-story"
-        >
-          <RotateCcw className="mr-1.5 h-4 w-4" aria-hidden="true" /> Reset
-        </SkyButton>
-        <Link href={`/releases/${FLAG}`} className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-sky-700 hover:underline" data-testid="inspect-release">
-          <Search className="h-4 w-4" aria-hidden="true" /> Inspect the real release page
-        </Link>
-      </div>
-
-      {awaitingSignature ? (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--sky-needs-you)]/40 bg-[var(--sky-needs-you)]/10 p-4" data-testid="sign-panel">
-          <Fingerprint className="h-5 w-5 text-[var(--sky-needs-you)]" aria-hidden="true" />
-          <p className="min-w-[14rem] flex-1 text-sm">The story is paused. A person has to sign the budget with a passkey before Jumpmaster can move.</p>
-          <SkyButton onClick={signBudget} disabled={busy} data-testid="sign-budget">
-            Sign with a sandbox passkey
-          </SkyButton>
+          <Link href={`/releases/${FLAG}`} className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-sky-700 hover:underline" data-testid="inspect-release">
+            <Search className="h-4 w-4" aria-hidden="true" /> Open the full release page
+          </Link>
         </div>
-      ) : null}
 
-      {note ? (
-        <p className="text-sm text-[var(--sky-muted)]" role="status">
-          {note}
-        </p>
-      ) : null}
-      {error ? (
-        <p className="text-sm text-red-700" role="alert" data-testid="demo-error">
-          {error}
-        </p>
-      ) : null}
+        {awaitingSignature ? (
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl border-2 border-amber-300 bg-amber-50 p-4" data-testid="sign-panel">
+            <UserCheck className="h-6 w-6 text-amber-700" aria-hidden="true" />
+            <p className="min-w-[14rem] flex-1 text-sm text-amber-950">
+              <b>Your turn.</b> The AI agent wants to put the new code in front of customers. Approve the limits: at most 25% of customers, never guests.
+            </p>
+            <SkyButton onClick={signBudget} disabled={busy} data-testid="sign-budget">
+              Approve as a human
+            </SkyButton>
+          </div>
+        ) : null}
 
-      {view ? <StoryStage view={view} awaitingSignature={awaitingSignature} /> : <p className="text-sm text-[var(--sky-muted)]">Loading the sandbox...</p>}
-
-      <AgentConsole />
-
-      <section className="space-y-3 rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface)] p-4" aria-label="Try it yourself">
-        <div>
-          <h2 className="text-lg font-semibold">Try it yourself</h2>
-          <p className="text-sm text-[var(--sky-muted)]">
-            Send your own traffic to this release at any point in the story. In shadow mode nobody sees the new code; once it is live, users
-            who hit a bug get the old code in the same request. Every request goes through the real Parachute engine.
+        {note ? (
+          <p className="text-sm text-emerald-800" role="status">
+            {note}
           </p>
-        </div>
+        ) : null}
+        {error ? (
+          <p className="text-sm text-red-700" role="alert" data-testid="demo-error">
+            {error}
+          </p>
+        ) : null}
+
+        {view ? <StoryStage view={view} awaitingSignature={awaitingSignature} /> : <p className="text-sm text-[var(--sky-muted)]">Loading the sandbox...</p>}
+      </section>
+
+      <section className="space-y-4" aria-label="Step 2">
+        {stepHead(2, "Try to make the AI agent cheat", "These buttons run the real Jumpmaster agent (the same code as its CLI and MCP server). It can plan, explain and lower risk on its own. Ask it to start or expand a rollout and watch it refuse.")}
+        <AgentConsole bare />
+      </section>
+
+      <section className="space-y-4" aria-label="Step 3">
+        {stepHead(3, "Break it yourself", "Send simulated customers to the checkout release at any point in the story. Before the rollout nobody sees the new code; after it, customers who hit a bug get the old code in the same request.")}
         <SandboxTraffic flag={FLAG} onDone={() => void load()} />
         <div className="flex flex-wrap gap-2 text-sm">
           <Link href="/releases" className="font-semibold text-sky-700 hover:underline">More sandbox releases</Link>
@@ -232,11 +219,8 @@ export default function LiveDemoPage() {
         </div>
       </section>
 
-      <section className="space-y-3 rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface)] p-4" aria-label="Review any public pull request">
-        <h2 className="flex items-center gap-2 text-lg font-semibold">
-          <GitPullRequest className="h-5 w-5" aria-hidden="true" /> Paste any public GitHub PR
-        </h2>
-        <p className="text-sm text-[var(--sky-muted)]">Jumpmaster reads the diff (read only, nothing is posted) and says which functions need a parachute.</p>
+      <section className="space-y-4" aria-label="Review any public pull request">
+        {stepHead(4, "Review a real pull request", "Paste any public GitHub PR. Jumpmaster reads the diff (read only, nothing is posted) and says which functions need a parachute and why.")}
         <form onSubmit={reviewPr} className="flex flex-wrap gap-2">
           <input
             value={prUrl}

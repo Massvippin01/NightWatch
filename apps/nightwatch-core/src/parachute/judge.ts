@@ -3,7 +3,7 @@
 // shortcut: one shared sandbox story at a time (module state), reset hourly; give each visitor a flag if traffic grows.
 import crypto from "node:crypto";
 import { processIngestEvents, buildReleaseApiView } from "./brain.js";
-import { getActiveBudgetForFlag, requestExposure } from "./budget.js";
+import { getActiveBudgetForFlag, requestExposure, signAutonomyBudget } from "./budget.js";
 import { ensureReleaseRecord, appendAuditLog } from "./store.js";
 import { computeWhoMovesPreview, recordObservedRealIdentity } from "./who_moves.js";
 import { createUserSession } from "./webauthn.js";
@@ -45,11 +45,11 @@ const signupLimiter = new RateWindow(5, 60 * 60 * 1000); // sandbox accounts per
 const globalSignups = new RateWindow(60, 60 * 60 * 1000);
 
 export const STORY_STEPS = [
-  { key: "rehearse", stage: "Rehearse", title: "Rehearse the new pricing code on real traffic", caption: "A pull request changes the checkout price. Before any user sees it, Parachute runs it in the shadows next to the current code on scripted sandbox traffic. It finds guests with a coupon getting a different price." },
-  { key: "fixed", stage: "Rehearse", title: "Jumpmaster proposes a fix and rehearses again", caption: "After the fix the same traffic produces identical answers. The release now has enough clean rehearsals to be allowed to ask for exposure." },
-  { key: "budget", stage: "Release", title: "A human signs the budget with a passkey", caption: "Jumpmaster may only move the release inside a budget a person signed: up to 25%, never to guests. Sign it with a sandbox passkey (it only works on this sandbox)." },
-  { key: "rescue", stage: "Rescue", title: "A bug slips through. The users are rescued.", caption: "Inside the budget Jumpmaster raised exposure to 25%. Then guests start hitting a crash the rehearsal missed. Each user gets the old, working code instantly, and after 3 distinct users the whole guest segment is stopped." },
-  { key: "done", stage: "Done", title: "Contained, with proof", caption: "Users were saved before any human noticed, the budget was revoked, and a replay test is ready for the fix. Everything above is on the release page." },
+  { key: "rehearse", stage: "Rehearse", title: "The new code is tested in secret", caption: "A pull request changes how checkout prices are calculated. Before any customer sees it, Parachute runs the new code silently next to the old code on real requests. Customers still get the old price. It catches that guests with a coupon would be charged the wrong price." },
+  { key: "fixed", stage: "Rehearse", title: "The fix is tested the same way", caption: "The developer fixes the bug. The same requests now give identical prices, so the release is allowed to ask for real customers." },
+  { key: "budget", stage: "Release", title: "A human approves the limits", caption: "The AI agent (Jumpmaster) wants to show the new code to customers. It may only do that inside limits a person approves: at most 25% of customers, never guests. Click Approve as a human." },
+  { key: "rescue", stage: "Rescue", title: "A bug slips through, nobody is hurt", caption: "The agent rolls out to 25%. Then guests hit a crash the tests missed. Each of those guests silently gets the old, working code in the same request. After 3 guests, Parachute switches the new code off for guests in Flagsmith, automatically." },
+  { key: "done", stage: "Done", title: "Contained, with proof", caption: "Zero customers saw an error. The approval was withdrawn automatically, and a test that reproduces the bug is ready for the fix. Open the release page to see every step." },
 ] as const;
 
 interface Story { id: string; step: number; startedAt: string; resetAt: number; log: Array<{ at: string; step: number; note: string }> }
@@ -158,7 +158,7 @@ export async function advanceStory(db: ParachuteDbState, sync: FlagsmithSyncAdap
         }));
       }
       await ingest(events);
-      note("shadow rehearsal: 40 matches, 4 guest price mismatches");
+      note("secret test: 40 prices matched, 4 guests would get a wrong price");
     } else if (story.step === 1) {
       const events: IncomingParachuteEvent[] = [];
       for (let i = 0; i < 40; i++) events.push(ev("shadow_match", i % 3 ? `member-${(i % 32) + 1}` : `guest-${(i % 16) + 1}`, { traits: i % 3 ? member(i) : guest(i) }));
@@ -168,17 +168,17 @@ export async function advanceStory(db: ParachuteDbState, sync: FlagsmithSyncAdap
         id: `judge-proof-${Date.now().toString(36)}`, flag: JUDGE_FLAG, totalReal: 40, realPassed: 40, totalSynthetic: 200, syntheticMismatches: 0, passed: true,
         summaryText: "40/40 sandbox cases passed, 0/200 generated mismatches (scripted sandbox traffic)", runnerDurationMs: 180, createdAt: new Date().toISOString(),
       } as any);
-      note("fix rehearsed: 40 matches, 0 mismatches, proof gate passes");
+      note("fix tested: 40 of 40 prices match, the proof gate passes");
     } else if (story.step === 2) {
-      note("waiting for a human passkey signature on the budget");
+      note("waiting for a human to approve the limits");
     } else if (story.step === 3) {
       const budget = getActiveBudgetForFlag(db, JUDGE_FLAG);
       if (!budget) {
         story.step -= 1;
-        throw new JudgeError(409, "Sign the budget with your passkey first. Jumpmaster is not allowed to move without it.");
+        throw new JudgeError(409, "A human has to approve the limits first. The agent is not allowed to roll out without it.");
       }
       const res = await requestExposure({ db, sync, flag: JUDGE_FLAG, targetPct: 25, actor: "jumpmaster", source: "agent" });
-      note(`exposure raised to ${res.toPct}% inside the signed budget`);
+      note(`the agent rolled out to ${res.toPct}% of customers, inside the approved limits`);
       const live: IncomingParachuteEvent[] = [];
       for (let i = 0; i < 20; i++) live.push(ev("execution", `member-${(i % 32) + 1}`, { mode: "live", traits: member(i) }));
       for (let i = 0; i < 3; i++) {
@@ -189,7 +189,7 @@ export async function advanceStory(db: ParachuteDbState, sync: FlagsmithSyncAdap
         }));
       }
       await ingest(live);
-      note("3 guests hit a crash on the new code and were served the old code; guest segment stopped");
+      note("3 guests hit a crash and silently got the old code; new code switched off for guests in Flagsmith");
     } else {
       note("finished");
     }
@@ -482,4 +482,9 @@ export async function runSandboxAgent(db: ParachuteDbState, sync: FlagsmithSyncA
   }
   appendAuditLog(db, { flag, category: "agent", action: `agent_console_${command}`, actor: "sandbox-agent-console", detail: `${cli} -> ${outcome}` });
   return { command, flag, cli, outcome, output };
+}
+
+/** Story step 3 on the hosted demo: a signed-in human (or a fresh demo account) approves the budget with a click. */
+export async function approveStoryBudget(db: ParachuteDbState, sync: FlagsmithSyncAdapter, user: UserAccountRecord) {
+  return signAutonomyBudget({ db, sync, flag: JUDGE_FLAG, spec: budgetSpec(), sessionUser: user, passkeyAssertion: undefined, sandboxHumanClick: true });
 }
