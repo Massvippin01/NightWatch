@@ -66,6 +66,9 @@ jobs:
               });
             }`;
 
+// Hosted deploys connect Flagsmith and GitHub through server env vars; the wizard is localhost-only.
+const HOSTED = process.env.NEXT_PUBLIC_PARACHUTE_HOSTED === "true";
+
 export default function SetupWizardPage() {
   const router = useRouter();
   const [step, setStep] = useState(1);
@@ -105,6 +108,7 @@ export default function SetupWizardPage() {
   const [startingRelease, setStartingRelease] = useState(false);
 
   useEffect(() => {
+    if (HOSTED) return;
     fetch("/api/setup/status", { cache: "no-store" })
       .then((r) => r.json())
       .then((data) => {
@@ -303,6 +307,40 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
       ))}
     </div>
   );
+
+  if (HOSTED) {
+    return (
+      <div className="max-w-3xl mx-auto py-4 space-y-6">
+        <Card>
+          <CardContent className="p-6 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="h-10 w-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center">
+                <ShieldCheck className="h-5 w-5 text-emerald-600" />
+              </div>
+              <div>
+                <h1 className="text-lg font-bold text-zinc-950">Connected by the server</h1>
+                <p className="text-xs text-zinc-600">
+                  On this hosted deploy, Flagsmith and GitHub are connected through the server&apos;s environment settings, so nobody can rewire them from the browser.
+                </p>
+              </div>
+            </div>
+            <p className="text-sm text-zinc-700">
+              To connect your own project, run Parachute yourself with <code className="rounded bg-zinc-100 px-1">docker compose up</code> and open this page on localhost: the 2-minute wizard names the flag, generates the code to wrap, and waits for the first live event.
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Link href="/demo" className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold">
+                Try the live demo
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+              <Link href="/releases" className="px-4 py-2 rounded-xl border border-zinc-300 text-sm font-semibold text-zinc-800 hover:bg-zinc-50">
+                See releases
+              </Link>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   if (alreadyConfigured) {
     return (

@@ -22,11 +22,13 @@ export default function AuditLogPage() {
   const [entries, setEntries] = useState<AuditEntry[] | null>(null);
   const [category, setCategory] = useState<string>("");
   const [search, setSearch] = useState("");
+  const [needSignIn, setNeedSignIn] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const qs = category ? `?category=${encodeURIComponent(category)}` : "";
       const res = await fetch(`/api/parachute/audit${qs}`, { cache: "no-store" });
+      setNeedSignIn(res.status === 401 || res.status === 403);
       if (!res.ok) {
         setEntries([]);
         return;
@@ -107,11 +109,16 @@ export default function AuditLogPage() {
         <Card>
           <CardContent className="py-14 text-center space-y-2">
             <h2 className="text-base font-semibold text-zinc-900">
-              No audit events match this filter
+              {needSignIn ? "Sign in to see the audit log" : "No audit events match this filter"}
             </h2>
             <p className="text-xs text-zinc-600 max-w-md mx-auto">
               Every Flagsmith push, human approval confirmation, quarantine, and key change is recorded here automatically.
             </p>
+            {needSignIn && (
+              <Link href="/login" className="inline-block pt-2 text-sm font-semibold text-sky-700 hover:underline">
+                Sign in
+              </Link>
+            )}
           </CardContent>
         </Card>
       ) : (
