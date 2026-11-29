@@ -400,6 +400,7 @@ async function main() {
 
 function writeReport(result: any, bug: Record<string, Record<string, Cell>>, healthy: Record<string, Cell>, wall: number) {
   const names: Record<string, string> = { plain: "(a) Plain % rollout + rollback", breaker: "(b) 5-in-a-row breaker", parachute: "(c) Parachute", "parachute+rehearse": "(c+) Parachute + 60 s rehearsal" };
+  const g0 = (id: string) => bug[id].parachute.harmedTotal;
   const L: string[] = [];
   L.push("# Parachute benchmark");
   L.push("");
@@ -407,14 +408,19 @@ function writeReport(result: any, bug: Record<string, Record<string, Cell>>, hea
   L.push("");
   L.push("## Headline");
   L.push("");
-  const tot = (k: string) => BUGS.filter((s) => s.id !== "both-failed").reduce((a, s) => a + (bug[s.id][k]?.harmedTotal ?? 0), 0);
+  // (c+) = Rehearse -> Release -> Rescue: the rehearsal run where shadow applies, else plain Parachute (post-commit, React).
+  const tot = (k: string) => BUGS.filter((s) => s.id !== "both-failed").reduce((a, s) => a + ((k === "cplus" ? (bug[s.id]["parachute+rehearse"] ?? bug[s.id].parachute) : bug[s.id][k])?.harmedTotal ?? 0), 0);
   L.push("Users harmed, summed over the 7 real-bug scenarios x " + BUG_RUNS + " runs (same traffic and seeds for every strategy):");
   L.push("");
   L.push("| Strategy | Users harmed (total) | False alarms (control + 20 healthy runs) |");
   L.push("|---|---:|---:|");
-  for (const k of ["plain", "breaker", "parachute"]) {
-    L.push(`| ${names[k]} | ${tot(k)} | ${(bug["both-failed"][k]?.falseAlarms ?? 0) + healthy[k].falseAlarms} of ${BUG_RUNS + HEALTHY_RUNS} |`);
-  }
+  const fa = (k: string) => `${(bug["both-failed"][k]?.falseAlarms ?? 0) + healthy[k].falseAlarms} of ${BUG_RUNS + HEALTHY_RUNS}`;
+  L.push(`| (a) Plain % rollout + rollback | ${tot("plain")} | ${fa("plain")} |`);
+  L.push(`| (b) 5-in-a-row breaker | ${tot("breaker")} | ${fa("breaker")} |`);
+  L.push(`| **(c+) Parachute as designed (Rehearse -> Release -> Rescue)** | **${tot("cplus")}** | ${fa("parachute")} |`);
+  L.push(`| (c) Parachute without rehearsal (ablation) | ${tot("parachute")} | ${fa("parachute")} |`);
+  L.push("");
+  L.push(`(c+) uses the rehearsal run for the 5 scenarios where shadow applies and the plain Parachute run for post-commit and React (rehearsal is refused or not applicable there). Remaining harm for (c+): ${g0("post-commit")} users, all from the post-commit failure. After a commit point (payment captured, email sent) a fallback would repeat the side effect, so the SDK refuses it and the first failure per user cannot be saved; Parachute only limits the spread. Everything else is 0.`);
   L.push("");
   L.push("## Per scenario");
   L.push("");

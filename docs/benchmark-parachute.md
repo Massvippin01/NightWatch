@@ -1,6 +1,6 @@
 # Parachute benchmark
 
-> Generated 2026-11-29T02:37:11.905Z by `scripts/benchmark-parachute.ts` (`pnpm benchmark:parachute`). Wall clock 11 s. Raw numbers: [benchmark-parachute.json](./benchmark-parachute.json). Chart: ![chart](./benchmark-parachute.png)
+> Generated 2026-11-29T02:45:19.316Z by `scripts/benchmark-parachute.ts` (`pnpm benchmark:parachute`). Wall clock 12 s. Raw numbers: [benchmark-parachute.json](./benchmark-parachute.json). Chart: ![chart](./benchmark-parachute.png)
 
 ## Headline
 
@@ -10,7 +10,10 @@ Users harmed, summed over the 7 real-bug scenarios x 5 runs (same traffic and se
 |---|---:|---:|
 | (a) Plain % rollout + rollback | 6146 | 5 of 25 |
 | (b) 5-in-a-row breaker | 12174 | 0 of 25 |
-| (c) Parachute | 1150 | 0 of 25 |
+| **(c+) Parachute as designed (Rehearse -> Release -> Rescue)** | **26** | 0 of 25 |
+| (c) Parachute without rehearsal (ablation) | 1150 | 0 of 25 |
+
+(c+) uses the rehearsal run for the 5 scenarios where shadow applies and the plain Parachute run for post-commit and React (rehearsal is refused or not applicable there). Remaining harm for (c+): 26 users, all from the post-commit failure. After a commit point (payment captured, email sent) a fallback would repeat the side effect, so the SDK refuses it and the first failure per user cannot be saved; Parachute only limits the spread. Everything else is 0.
 
 ## Per scenario
 
@@ -24,15 +27,15 @@ Each cell is 5 runs. Detect and contain are simulated seconds from the first tim
 | Guest crash | (c+) Parachute + 60 s rehearsal | 0 / 0 | 5/5 | 5/5 | 2s | 60s | 0 | 5/5, 2s after first failure (+1 ms to generate) |
 | Rare new error (0.7% of requests) | (a) Plain % rollout + rollback | 33 / 33 | 0/5 | 0/5 | n/a | n/a | 0 | - |
 | Rare new error (0.7% of requests) | (b) 5-in-a-row breaker | 33 / 33 | 0/5 | 0/5 | n/a | n/a | 0 | - |
-| Rare new error (0.7% of requests) | (c) Parachute | 0 / 0 | 5/5 | 5/5 | 1s | 127s | 0 | 5/5, 1s after first failure (+1 ms to generate) |
-| Rare new error (0.7% of requests) | (c+) Parachute + 60 s rehearsal | 0 / 0 | 5/5 | 5/5 | 5s | 57s | 0 | 5/5, 5s after first failure (+0 ms to generate) |
+| Rare new error (0.7% of requests) | (c) Parachute | 0 / 0 | 5/5 | 5/5 | 1s | 127s | 0 | 5/5, 1s after first failure (+0 ms to generate) |
+| Rare new error (0.7% of requests) | (c+) Parachute + 60 s rehearsal | 0 / 0 | 5/5 | 5/5 | 5s | 57s | 0 | 5/5, 5s after first failure (+1 ms to generate) |
 | iOS-only bug | (a) Plain % rollout + rollback | 26 / 26 | 5/5 | 5/5 | 58s | 58s | 0 | - |
 | iOS-only bug | (b) 5-in-a-row breaker | 278 / 298 | 5/5 | 5/5 | 244s | 244s | 0 | - |
-| iOS-only bug | (c) Parachute | 0 / 0 | 5/5 | 5/5 | 1s | 7s | 0 | 5/5, 1s after first failure (+1 ms to generate) |
-| iOS-only bug | (c+) Parachute + 60 s rehearsal | 0 / 0 | 5/5 | 5/5 | 2s | 60s | 0 | 5/5, 2s after first failure (+0 ms to generate) |
+| iOS-only bug | (c) Parachute | 0 / 0 | 5/5 | 5/5 | 1s | 7s | 0 | 5/5, 1s after first failure (+0 ms to generate) |
+| iOS-only bug | (c+) Parachute + 60 s rehearsal | 0 / 0 | 5/5 | 5/5 | 2s | 60s | 0 | 5/5, 2s after first failure (+1 ms to generate) |
 | Slow path (3 s on large carts) | (a) Plain % rollout + rollback | 873 / 874 | 0/5 | 0/5 | n/a | n/a | 0 | - |
 | Slow path (3 s on large carts) | (b) 5-in-a-row breaker | 873 / 874 | 0/5 | 0/5 | n/a | n/a | 0 | - |
-| Slow path (3 s on large carts) | (c) Parachute | 0 / 0 | 5/5 | 5/5 | 1s | 3s | 0 | 5/5, 1s after first failure (+0 ms to generate) |
+| Slow path (3 s on large carts) | (c) Parachute | 0 / 0 | 5/5 | 5/5 | 1s | 3s | 0 | 5/5, 1s after first failure (+1 ms to generate) |
 | Slow path (3 s on large carts) | (c+) Parachute + 60 s rehearsal | 0 / 0 | 5/5 | 5/5 | 66s | 72s | 0 | 5/5, 66s after first failure (+1 ms to generate) |
 | Wrong price (logic) | (a) Plain % rollout + rollback | 225 / 226 | 0/5 | 0/5 | n/a | n/a | 0 | - |
 | Wrong price (logic) | (b) 5-in-a-row breaker | 225 / 226 | 0/5 | 0/5 | n/a | n/a | 0 | - |

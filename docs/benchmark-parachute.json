@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-11-29T02:37:11.905Z",
-  "wallSeconds": 10.941,
+  "generatedAt": "2026-11-29T02:45:19.316Z",
+  "wallSeconds": 11.698,
   "config": {
     "RPS": 30,
     "HORIZON_S": 480,
@@ -163,7 +163,7 @@
         "falseAlarms": 0,
         "exportMed": 1,
         "exportRuns": 5,
-        "exportMs": 1
+        "exportMs": 0
       },
       "parachute+rehearse": {
         "harmedMed": 0,
@@ -177,7 +177,7 @@
         "falseAlarms": 0,
         "exportMed": 5,
         "exportRuns": 5,
-        "exportMs": 0
+        "exportMs": 1
       }
     },
     "ios-only": {
@@ -221,7 +221,7 @@
         "falseAlarms": 0,
         "exportMed": 1,
         "exportRuns": 5,
-        "exportMs": 1
+        "exportMs": 0
       },
       "parachute+rehearse": {
         "harmedMed": 0,
@@ -235,7 +235,7 @@
         "falseAlarms": 0,
         "exportMed": 2,
         "exportRuns": 5,
-        "exportMs": 0
+        "exportMs": 1
       }
     },
     "slow": {
@@ -279,7 +279,7 @@
         "falseAlarms": 0,
         "exportMed": 1,
         "exportRuns": 5,
-        "exportMs": 0
+        "exportMs": 1
       },
       "parachute+rehearse": {
         "harmedMed": 0,
