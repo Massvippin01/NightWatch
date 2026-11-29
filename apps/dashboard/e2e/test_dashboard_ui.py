@@ -183,9 +183,10 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             # Sign out and sign in as Alice using her Passkey!
             page.goto(f"{DASH_URL}/login", wait_until="networkidle")
             page.get_by_test_id("logout-btn").click()
-            expect(page.get_by_test_id("passkey-login-btn")).to_be_visible(timeout=8000)
+            expect(page.get_by_test_id("passkey-login-btn")).to_have_count(0)  # sign-in is password only; passkeys approve raises
             page.get_by_label("Username or Email").fill("alice")
-            page.get_by_test_id("passkey-login-btn").click()
+            page.get_by_label("Password").fill("alice-pass-123")
+            page.get_by_test_id("password-login-btn").click()
             expect(page.get_by_test_id("session-user-badge")).to_contain_text("@alice (owner)", timeout=8000)
 
             # 4) Connect Wizard (/setup): Flag snippets + Live first-event check

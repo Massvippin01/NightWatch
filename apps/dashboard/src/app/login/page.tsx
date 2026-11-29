@@ -225,7 +225,7 @@ export default function LoginPage() {
             ? "One-time setup for the person who runs this deployment."
             : session.authenticated
             ? "Manage your passkeys. Raising exposure always needs a fresh passkey touch, bound to that exact change."
-            : "Welcome back. Use your passkey, or your password as a fallback."}
+            : "Welcome back. Sign in with your username and password."}
         </p>
       </div>
 
@@ -471,22 +471,6 @@ export default function LoginPage() {
               </button>
             </form>
 
-            <div className="relative flex items-center py-1">
-              <div className="flex-grow border-t border-zinc-200" />
-              <span className="mx-3 text-[11px] uppercase text-zinc-600">or</span>
-              <div className="flex-grow border-t border-zinc-200" />
-            </div>
-
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handlePasskeyLogin}
-              data-testid="passkey-login-btn"
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-emerald-500/50 bg-emerald-50/60 hover:bg-emerald-100/70 text-emerald-900 text-sm font-semibold"
-            >
-              <Fingerprint className="h-4 w-4" />
-              Sign in with Passkey
-            </button>
 
             {sandboxOn && <p className="pt-1 text-center text-xs text-zinc-600">
               No account yet?{" "}

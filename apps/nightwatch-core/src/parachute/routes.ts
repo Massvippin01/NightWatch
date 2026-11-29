@@ -394,7 +394,12 @@ export async function handleParachuteRoutes(
         return true;
       }
       try {
-        const out = exportRegressionTests({ flag, format, db, cases, dryRun: true });
+        // Sandbox releases have no entry in parachute.functions.json; map them to the snippet the Connect page shows.
+        const base = flag.replace(/^judge_/, "").replace(/_([a-z0-9])/g, (_m, c: string) => c.toUpperCase());
+        const entryOverride = isJudgeFlag(flag)
+          ? { module: format === "pytest" ? `app/${flag.replace(/^judge_/, "")}.py` : `src/lib/${flag.replace(/^judge_/, "")}.ts`, current: `${base}Legacy`, next: base, language: (format === "pytest" ? "python" : "ts") as "python" | "ts" }
+          : undefined;
+        const out = exportRegressionTests({ flag, format, db, cases, dryRun: true, entryOverride });
         sendJson(res, 200, {
           flag,
           format,

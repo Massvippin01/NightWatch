@@ -31,12 +31,26 @@ export async function priceCart(user, cart) {
   }, { identity: user.id, traits: { user_type: user.plan } });
 }`;
 
+const PHASES = [
+  "Creating the companion flag in Flagsmith...",
+  "Adding the parachute and mismatch metrics...",
+  "Linking a Flagsmith experiment...",
+  "Almost there: checking the flag is live...",
+];
+
 /** Hosted Connect: create a sandbox flag in the real Flagsmith project, get the code, then simulate the app. */
 export function SandboxConnect() {
   const [name, setName] = useState("new_checkout");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ConnectResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [phase, setPhase] = useState(0);
+  React.useEffect(() => {
+    if (!busy) return;
+    setPhase(0);
+    const t = setInterval(() => setPhase((p) => Math.min(p + 1, PHASES.length - 1)), 2200);
+    return () => clearInterval(t);
+  }, [busy]);
 
   const connect = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,6 +115,12 @@ export function SandboxConnect() {
           >
             {busy ? "Creating in Flagsmith..." : "Create it in Flagsmith"}
           </button>
+          {busy ? (
+            <p className="flex w-full items-center gap-2 text-sm text-sky-800" role="status" data-testid="sandbox-connect-progress">
+              <span className="h-3 w-3 animate-spin rounded-full border-2 border-sky-600 border-t-transparent" aria-hidden="true" />
+              {PHASES[phase]} <span className="text-xs text-zinc-500">(real Flagsmith API calls, about 8 seconds)</span>
+            </p>
+          ) : null}
           {error ? <p role="alert" className="w-full text-sm text-red-700">{error}</p> : null}
           {result ? (
             <p className="flex w-full items-center gap-2 text-sm" data-testid="sandbox-connect-result">

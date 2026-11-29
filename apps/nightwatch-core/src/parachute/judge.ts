@@ -306,6 +306,11 @@ export async function ensureJudgeWorkspace(db: ParachuteDbState): Promise<boolea
     for (let i = 0; i < 32; i++) recordObservedRealIdentity(db, "judge_pricing", `member-${i + 1}`, member(i));
     for (let i = 0; i < 16; i++) recordObservedRealIdentity(db, "judge_pricing", `guest-${i + 1}`, guest(i));
     seedNote("judge_pricing", "shadow_rehearsal", "120 matching answers, 9 guest prices differ with LOYALTY10");
+    db.proofs ??= {};
+    (db.proofs["judge_pricing"] ??= []).push({
+      id: `judge-proof-pricing-${Date.now().toString(36)}`, flag: "judge_pricing", totalReal: 9, realPassed: 0, totalSynthetic: 200, syntheticMismatches: 14, passed: false,
+      summaryText: "Blocked: 0/9 captured real cases pass on the new pricing, 14/200 generated carts differ (sample sandbox history)", runnerDurationMs: 240, createdAt: new Date().toISOString(),
+    } as any);
   }
 
   // 2. Released: a search refactor that reached 100% with zero harm.
