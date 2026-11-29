@@ -327,17 +327,40 @@ export async function patchEnvironmentFeatureConfig(
   if (!existing) {
     throw new Error(`No environment featurestate found for feature #${featureId}.`);
   }
-  flagsmithCliApi(
-    `/api/v1/environments/${encodeURIComponent(envApiKey)}/featurestates/${existing.id}/`,
-    {
-      ...cliOpts,
-      method: "PATCH",
-      body: {
-        enabled: true,
-        feature_state_value: configJson,
-      },
-    }
-  );
+  try {
+    flagsmithCliApi(
+      `/api/v1/environments/${encodeURIComponent(envApiKey)}/featurestates/${existing.id}/`,
+      {
+        ...cliOpts,
+        method: "PATCH",
+        body: {
+          enabled: true,
+          feature_state_value: configJson,
+        },
+      }
+    );
+  } catch (err) {
+    // Environments with v2 feature versioning (Flagsmith Cloud default) reject direct feature-state edits:
+    // publish the new value as a new environment feature version instead.
+    if (!/v2 feature versioning/i.test(String((err as Error)?.message ?? err))) throw err;
+    flagsmithCliApi(
+      `/api/v1/environments/${encodeURIComponent(envApiKey)}/features/${featureId}/versions/`,
+      {
+        ...cliOpts,
+        method: "POST",
+        body: {
+          publish_immediately: true,
+          feature_states_to_update: [
+            {
+              feature_segment: null,
+              enabled: true,
+              feature_state_value: { type: "unicode", string_value: configJson },
+            },
+          ],
+        },
+      }
+    );
+  }
   return { featureStateId: existing.id };
 }
 
