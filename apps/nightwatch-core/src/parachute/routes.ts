@@ -1570,7 +1570,9 @@ export async function handleParachuteRoutes(
             user = acct.user;
             cookies = buildSessionSetCookieHeaders(acct.rawToken, acct.csrfToken);
           }
-          await approveStoryBudget(db, syncAdapter, user);
+          const flagArg = typeof body?.flag === "string" ? body.flag : undefined;
+          const specArg = body?.budgetSpec && typeof body.budgetSpec === "object" ? body.budgetSpec : undefined;
+          await approveStoryBudget(db, syncAdapter, user, flagArg, specArg);
           saveParachuteDb(db);
           sendJson(res, 200, await storyView(db), cookies);
           return true;

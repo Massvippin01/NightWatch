@@ -21,6 +21,8 @@ export default function LiveDemoPage() {
   const [note, setNote] = useState<string | null>(null);
   const [prUrl, setPrUrl] = useState("");
   const [pr, setPr] = useState<any | null>(null);
+  const [prPhase, setPrPhase] = useState(0);
+  const PR_PHASES = ["Fetching the diff from GitHub...", "Finding risky functions...", "Checking side effects and commit points...", "Writing wrapper suggestions..."];
   const busyRef = useRef(false);
 
   const apply = async (res: Response) => {
@@ -93,6 +95,9 @@ export default function LiveDemoPage() {
   };
 
   const reviewPr = async (e: React.FormEvent) => {
+    setPrPhase(0);
+    const tick = setInterval(() => setPrPhase((x) => x + 1), 700);
+    window.setTimeout(() => clearInterval(tick), 8000);
     e.preventDefault();
     setBusy(true);
     setError(null);
@@ -231,9 +236,15 @@ export default function LiveDemoPage() {
             data-testid="pr-url"
           />
           <SkyButton type="submit" disabled={busy || !prUrl.trim()} data-testid="pr-review">
-            Review
+            {busy && prPhase >= 0 && !pr ? "Reviewing..." : "Review"}
           </SkyButton>
         </form>
+        {busy && !pr && prUrl.trim() ? (
+          <p className="flex items-center gap-2 text-sm text-sky-800" role="status" data-testid="pr-progress">
+            <span className="h-3 w-3 animate-spin rounded-full border-2 border-sky-600 border-t-transparent" aria-hidden="true" />
+            {PR_PHASES[Math.min(prPhase, PR_PHASES.length - 1)]}
+          </p>
+        ) : null}
         {pr ? (
           <div className="space-y-2 text-sm" data-testid="pr-result">
             <p className="font-medium">

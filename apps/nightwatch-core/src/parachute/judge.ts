@@ -487,6 +487,9 @@ export async function runSandboxAgent(db: ParachuteDbState, sync: FlagsmithSyncA
 }
 
 /** Story step 3 on the hosted demo: a signed-in human (or a fresh demo account) approves the budget with a click. */
-export async function approveStoryBudget(db: ParachuteDbState, sync: FlagsmithSyncAdapter, user: UserAccountRecord) {
-  return signAutonomyBudget({ db, sync, flag: JUDGE_FLAG, spec: budgetSpec(), sessionUser: user, passkeyAssertion: undefined, sandboxHumanClick: true });
+export async function approveStoryBudget(db: ParachuteDbState, sync: FlagsmithSyncAdapter, user: UserAccountRecord, flag?: string, spec?: AutonomyBudgetSpec) {
+  const target = flag && isJudgeFlag(flag) ? flag : JUDGE_FLAG;
+  if (flag && !isJudgeFlag(flag)) throw new JudgeError(400, "Click approval only works on sandbox releases.");
+  const s = target === JUDGE_FLAG && !spec ? budgetSpec() : ({ ...(spec as AutonomyBudgetSpec), flag: target } as AutonomyBudgetSpec);
+  return signAutonomyBudget({ db, sync, flag: target, spec: s, sessionUser: user, passkeyAssertion: undefined, sandboxHumanClick: true });
 }

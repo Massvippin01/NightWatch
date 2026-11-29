@@ -341,6 +341,18 @@ export function BudgetComposerModal({
         strictMode,
       };
 
+      if (flag.startsWith("judge_")) {
+        // Hosted sandbox: a signed-in human approves the limits with a click.
+        const r = await parachuteFetch("/api/parachute/judge/approve", { method: "POST", body: JSON.stringify({ flag, budgetSpec }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          setError(j.error || "Approval failed.");
+          return;
+        }
+        await onSigned();
+        onClose();
+        return;
+      }
       const optRes = await parachuteFetch("/api/parachute/auth/passkey/step-up/options", {
         method: "POST",
         body: JSON.stringify({
@@ -610,7 +622,7 @@ export function BudgetComposerModal({
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold"
             >
               <ShieldCheck className="h-4 w-4" />
-              {busySign ? "Signing with passkey..." : "Sign with passkey"}
+              {busySign ? (flag.startsWith("judge_") ? "Approving..." : "Signing with passkey...") : flag.startsWith("judge_") ? "Approve as a human" : "Sign with passkey"}
             </button>
           </div>
         </div>

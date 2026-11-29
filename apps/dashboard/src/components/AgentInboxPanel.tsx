@@ -223,7 +223,8 @@ export function AgentInboxPanel({
 
   const handleApproveClick = async (prop: AgentProposalView) => {
     setError(null);
-    if (prop.requiresConfirmationToken) {
+    const sandboxClick = prop.flag.startsWith("judge_") && prop.kind === "setup_shadow";
+    if (prop.requiresConfirmationToken && !sandboxClick) {
       const targetMode = (prop.targetMode || (prop.kind === "setup_shadow" ? "shadow" : prop.kind === "go_live" ? "live" : "released")) as "off" | "shadow" | "live" | "released";
       const req: StepUpRequest =
         prop.kind === "setup_shadow"

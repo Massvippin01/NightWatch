@@ -521,7 +521,11 @@ export async function applyApprovedShadowSetup(
       "G5 violation: enabling shadow requires a logged-in owner/approver session and bound passkey assertion."
     );
   }
-  const ver = await verifyPasskeyStepUpAssertion(db, params.sessionUser, params.passkeyAssertion, {
+  const sandboxClick =
+    params.flag.startsWith("judge_") && (process.env.JUDGE_MODE === "true" || process.env.DEMO_MODE === "true") && !params.passkeyAssertion;
+  const ver = sandboxClick
+    ? { verifiedBy: params.sessionUser, credentialId: "human-approval-click (sandbox)" }
+    : await verifyPasskeyStepUpAssertion(db, params.sessionUser, params.passkeyAssertion, {
     flag: params.flag,
     actionType: "setup_shadow",
     fromMode: rel.settings.mode,
