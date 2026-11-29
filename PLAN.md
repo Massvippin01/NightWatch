@@ -703,6 +703,14 @@ Closed 6 correctness/latency holes discovered during SDK review, each verified w
 
 ---
 
+## Phase S0 Snapshot & Toggle Wars Draft
+- **Safe Submit Tag**: Created and pushed annotated tag `safe-submit-1` on pre-W2 `main` (`c34521e`).
+- **Submission Draft ([docs/submission.md](docs/submission.md))**: Captured ready-to-paste Toggle Wars submission fields grounded strictly in implemented, verified functionality (`SNAPSHOT — will be updated in W7`), word-counted summary (`168` words `<= 250`), Flagsmith features, Track 2/3/4 answers, and real Flagsmith friction points (`eventsApiUrl`, unkeyed MV variant `key`, `use_identity_overrides_in_local_eval`, CLI master-key bootstrap).
+
+**PHASE S0 SNAPSHOT: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.
