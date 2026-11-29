@@ -123,6 +123,13 @@ interface ChatTurn {
   approvalUrl?: string;
 }
 
+const STEP_LABELS: Record<string, string> = {
+  blocked_raise_risk: "Needs you",
+  lower_risk: "Lowered risk",
+  fix_pr: "Fix PR",
+  cleanup_pr: "Cleanup PR",
+};
+
 export function AgentInboxPanel({
   flag,
   mode = "full",
@@ -486,12 +493,16 @@ export function AgentInboxPanel({
                       {plan.prNumber ? ` #${plan.prNumber}` : ""})
                     </span>
                     <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-slate-800 text-zinc-700 dark:text-slate-300 font-medium">
-                      sideEffects={plan.sideEffects} · shadowKind={plan.shadowKind} · {plan.status}
+                      {plan.status === "pending_approval" ? "Waiting for you" : plan.status}
                     </span>
                   </div>
                   <div className="text-zinc-600 dark:text-slate-400">
                     {plan.reasons.join(" · ")}
                   </div>
+                  <details className="text-[11px] text-zinc-600 dark:text-slate-400">
+                    <summary className="cursor-pointer">Details</summary>
+                    <span className="font-mono">sideEffects={plan.sideEffects} · shadowKind={plan.shadowKind}</span>
+                  </details>
                   {plan.draftPr && (
                     <div className="text-sky-700 dark:text-sky-400">
                       Wrapper Draft PR #{plan.draftPr.number}: {plan.draftPr.url}
@@ -514,7 +525,7 @@ export function AgentInboxPanel({
         <div className="space-y-2.5 pt-2 border-t border-zinc-100 dark:border-slate-800">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-slate-400">
             <MessageSquare className="h-3.5 w-3.5" />
-            Ask Jumpmaster (grounded in deterministic brain &amp; CLI log)
+            Ask Jumpmaster
           </div>
           <form onSubmit={handleChatSubmit} className="flex gap-2">
             <input
@@ -588,7 +599,7 @@ export function AgentInboxPanel({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-slate-800 font-semibold text-zinc-800 dark:text-slate-200 uppercase text-[10px]">
-                        {entry.stepType}
+                        {STEP_LABELS[entry.stepType] ?? entry.stepType.replace(/_/g, " ")}
                       </span>
                       <Link
                         href={`/releases/${encodeURIComponent(entry.flag)}`}
@@ -658,7 +669,14 @@ export function AgentInboxPanel({
                   </div>
                   {entry.evidence && (
                     <div className="text-zinc-600 dark:text-slate-400 break-words">
-                      <span className="font-semibold">Evidence:</span> {entry.evidence}
+                      <span className="font-semibold">Evidence:</span>{" "}
+                      {/^https?:\/\//.test(entry.evidence) ? (
+                        <a href={entry.evidence} className="text-sky-700 dark:text-sky-400 underline">
+                          Open approval
+                        </a>
+                      ) : (
+                        entry.evidence
+                      )}
                     </div>
                   )}
                   {entry.flagsmithCliCommand && (

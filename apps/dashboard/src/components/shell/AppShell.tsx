@@ -262,7 +262,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <div className="flex min-h-screen">
         {/* Desktop sidebar */}
-        <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-[var(--sky-border)] bg-[var(--sky-surface)] px-3 py-4 lg:flex">
+        <div className="hidden w-60 shrink-0 border-r border-[var(--sky-border)] bg-[var(--sky-surface)] lg:block">
+        <aside className="sticky top-0 flex h-screen flex-col px-3 py-4">
           <Link
             href="/"
             className="mb-4 flex items-center gap-2.5 rounded-lg px-2 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
@@ -323,6 +324,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         </aside>
+        </div>
 
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Top bar */}

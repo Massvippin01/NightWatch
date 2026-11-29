@@ -362,7 +362,7 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             assert server_500s == [], f"HTTP 5xx errors: {server_500s}"
             browser.close()
     finally:
-        dash_proc.terminate()
+        subprocess.run(["taskkill", "/PID", str(dash_proc.pid), "/F", "/T"], capture_output=True) if os.name == "nt" else dash_proc.terminate()
         core_proc.terminate()
         try:
             dash_proc.wait(timeout=5)

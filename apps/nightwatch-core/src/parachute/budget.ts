@@ -93,8 +93,14 @@ function recordBudgetActivity(
     id: crypto.randomUUID(),
     timestamp: new Date().toISOString(),
     ...entry,
+    ...(entry.flagsmithCliCommand ? { flagsmithCliCommand: resolveCliEnv(entry.flagsmithCliCommand) } : {}),
   });
   if (st.activity.length > 500) st.activity.shift();
+}
+
+/** Substitute the real environment key into recorded CLI commands (shell var when unset). */
+export function resolveCliEnv(cmd: string): string {
+  return cmd.replace(/\{env\}/g, process.env.FLAGSMITH_CLIENT_KEY?.trim() || "$FLAGSMITH_CLIENT_KEY");
 }
 
 export function getActiveBudgetForFlag(

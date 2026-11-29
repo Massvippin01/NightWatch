@@ -1,0 +1,9 @@
+{
+  "totals_refactor": {
+    "module": "src/totals.ts",
+    "current": "totalLegacy",
+    "next": "total",
+    "language": "ts",
+    "sideEffects": "none"
+  }
+}

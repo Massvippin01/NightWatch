@@ -22,6 +22,8 @@ export interface ExportTestsOptions {
   cases?: ParachuteCase[];
   entryOverride?: FunctionMapEntry;
   settingsOverride?: ParachuteSettings;
+  /** Render only: return file contents instead of writing them. */
+  dryRun?: boolean;
 }
 
 export interface ExportTestsResult {
@@ -30,6 +32,8 @@ export interface ExportTestsResult {
   testFilePath: string;
   fixturesFilePath: string;
   casesCount: number;
+  content?: string;
+  fixturesContent?: string;
 }
 
 export function exportRegressionTests(options: ExportTestsOptions): ExportTestsResult {
@@ -68,8 +72,10 @@ export function exportRegressionTests(options: ExportTestsOptions): ExportTestsR
       path.join(path.dirname(testFilePath), `${safeFlag}.fixtures.json`)
   );
 
-  fs.mkdirSync(path.dirname(testFilePath), { recursive: true });
-  fs.mkdirSync(path.dirname(fixturesFilePath), { recursive: true });
+  if (!options.dryRun) {
+    fs.mkdirSync(path.dirname(testFilePath), { recursive: true });
+    fs.mkdirSync(path.dirname(fixturesFilePath), { recursive: true });
+  }
 
   const fixturePayload = cases.map((c) => ({
     id: c.id,
@@ -78,7 +84,9 @@ export function exportRegressionTests(options: ExportTestsOptions): ExportTestsR
     traits: c.traits,
     input: c.input,
   }));
-  fs.writeFileSync(fixturesFilePath, JSON.stringify(fixturePayload, null, 2) + "\n", "utf8");
+  const fixturesContent = JSON.stringify(fixturePayload, null, 2) + "\n";
+  if (!options.dryRun) fs.writeFileSync(fixturesFilePath, fixturesContent, "utf8");
+  let content = "";
 
   const relModule = path
     .relative(path.dirname(testFilePath), path.resolve(cwd, entry.module))
@@ -137,7 +145,8 @@ describe("Parachute exported regression suite: ${options.flag}", () => {
   }
 });
 `;
-    fs.writeFileSync(testFilePath, vitestCode, "utf8");
+    content = vitestCode;
+    if (!options.dryRun) fs.writeFileSync(testFilePath, vitestCode, "utf8");
   } else {
     const absModDir = path.resolve(cwd, path.dirname(entry.module));
     const modName = path.basename(entry.module, path.extname(entry.module));
@@ -193,7 +202,8 @@ def test_parachute_${safeFlag}_regression(fixture):
             assert next_out == cur_out
 `;
     void absModDir;
-    fs.writeFileSync(testFilePath, pytestCode, "utf8");
+    content = pytestCode;
+    if (!options.dryRun) fs.writeFileSync(testFilePath, pytestCode, "utf8");
   }
 
   return {
@@ -202,5 +212,7 @@ def test_parachute_${safeFlag}_regression(fixture):
     testFilePath,
     fixturesFilePath,
     casesCount: cases.length,
+    content,
+    fixturesContent,
   };
 }

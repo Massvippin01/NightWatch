@@ -256,12 +256,13 @@ def test_w4_ui_end_to_end(tmp_path: Path) -> None:
             page.get_by_test_id("release-tab-proof").click()
             expect(page.get_by_test_id("proof-summary")).to_contain_text("12/12")
             expect(page.get_by_test_id("proof-download-cases")).to_be_disabled()
+            expect(page.get_by_test_id("proof-download-test")).to_be_disabled()
 
             # ───────── E. Inbox: decision card with a real passkey signature ─────────
             st, res = post_json(
                 f"{CORE_URL}/api/parachute/agent/plan",
                 {"source": "pr", "prNumber": 42, "title": "Refactor totals", "flagName": "totals_refactor",
-                 "files": [{"path": "src/totals.ts", "patch": "@@ -1,1 +1,3 @@\n+export const total = (a: number[]) => a.reduce((x, y) => x + y, 0);\n"}]},
+                 "files": [{"path": "src/totals.ts", "oldContent": "export function total(a: number[]) { return a.reduce((x, y) => x + y, 0); }", "newContent": "export function total(a: number[]) { let t = 0; for (const x of a) t += x; return t; }"}]},
                 headers={"x-parachute-key": agent_key},
             )
             assert st == 201, res
@@ -272,7 +273,7 @@ def test_w4_ui_end_to_end(tmp_path: Path) -> None:
             expect(card).to_contain_text("Start rehearsing")
             expect(card).to_contain_text("Who moves")
             expect(card.get_by_test_id("decision-proof")).to_be_visible()
-            expect(card.get_by_test_id("proposal-confidence-abstain")).to_be_visible()
+            expect(card.get_by_test_id("proposal-confidence-certain")).to_be_visible()
             card.get_by_role("button", name="Sign with passkey").click()
             expect(page.get_by_test_id("passkey-stepup-modal")).to_be_visible()
             page.get_by_test_id("passkey-stepup-confirm-btn").click()
@@ -283,13 +284,31 @@ def test_w4_ui_end_to_end(tmp_path: Path) -> None:
             post_json(
                 f"{CORE_URL}/api/parachute/agent/plan",
                 {"source": "pr", "prNumber": 43, "title": "Tweak copy", "flagName": "copy_tweak",
-                 "files": [{"path": "src/copy.ts", "patch": "@@ -1,1 +1,2 @@\n+export const hello = () => 'hi';\n"}]},
+                 "files": [{"path": "src/copy.ts", "oldContent": "export function hello() { return 1; }", "newContent": "export function hello() { return 2; }"}]},
                 headers={"x-parachute-key": agent_key},
             )
             page.reload(wait_until="networkidle")
             expect(page.get_by_test_id("decisions-heading")).to_contain_text("1 decision needs you", timeout=10000)
             page.get_by_test_id("agent-proposal-setup_shadow").get_by_role("button", name="Reject").click()
             expect(page.get_by_test_id("decisions-heading")).to_contain_text("Nothing needs you right now", timeout=10000)
+
+            # nothing risky: plain message, no proposal, no wrapper
+            st, res = post_json(
+                f"{CORE_URL}/api/parachute/agent/plan",
+                {"source": "pr", "prNumber": 44, "title": "Docs only", "flagName": "docs_only",
+                 "files": [{"path": "README.md", "oldContent": "# a", "newContent": "# b"}]},
+                headers={"x-parachute-key": agent_key},
+            )
+            assert st == 201, res
+            assert res["plan"]["codemodFiles"] == [] and res["plan"]["reasons"] == ["No risky changes found — nothing to protect"], res
+            page.reload(wait_until="networkidle")
+            expect(page.get_by_test_id("decisions-heading")).to_contain_text("Nothing needs you right now", timeout=10000)
+            expect(page.get_by_test_id("agent-activity-feed")).to_contain_text("nothing to protect")
+            # W4 fixups: no jargon / raw placeholders on the Inbox
+            body = page.inner_text("body")
+            for bad in ("BLOCKED_RAISE_RISK", "GROUNDED IN", "{env}", "prepared default wrapper"):
+                i = body.lower().find(bad.lower())
+                assert i < 0, f"inbox still shows jargon: {bad}: ...{body[max(0, i - 150):i + 100]}"
 
             # ───────── F. Budget composer (who-moves preview) + budget_request decision ─────────
             goto(page, "/releases/checkout_w2", "light")
@@ -435,6 +454,8 @@ def test_w4_ui_end_to_end(tmp_path: Path) -> None:
         assert axe_found == [], f"axe WCAG A/AA violations: {axe_found}"
         assert console_errors == [], f"console/page errors: {console_errors[:8]}"
     finally:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(dash.pid), "/F", "/T"], capture_output=True)
         for proc in (dash, core):
             proc.terminate()
         for proc in (dash, core):

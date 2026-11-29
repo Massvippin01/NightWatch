@@ -237,7 +237,7 @@ def test_w2_release_budget_flow_and_capture_media(tmp_path: Path) -> None:
 
             browser.close()
     finally:
-        dash_proc.terminate()
+        subprocess.run(["taskkill", "/PID", str(dash_proc.pid), "/F", "/T"], capture_output=True) if os.name == "nt" else dash_proc.terminate()
         core_proc.terminate()
         try:
             dash_proc.wait(timeout=5)

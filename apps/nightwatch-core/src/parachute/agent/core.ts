@@ -19,6 +19,7 @@ import {
   performRiskAction,
   updateReleaseSettings,
 } from "../brain.js";
+import { resolveCliEnv } from "../budget.js";
 import { getLatestProofForFlag } from "../case_store.js";
 import { buildInvestigationBoard, type CauseInvestigationBoard } from "../investigation.js";
 import { getFunctionMapPath, upsertFunctionMapEntry } from "../function_map.js";
@@ -98,6 +99,7 @@ export function recordAgentActivity(
     id: crypto.randomUUID(),
     timestamp: new Date().toISOString(),
     ...entry,
+    ...(entry.flagsmithCliCommand ? { flagsmithCliCommand: resolveCliEnv(entry.flagsmithCliCommand) } : {}),
   };
   st.activity.push(full);
   if (st.activity.length > 500) {
@@ -345,7 +347,8 @@ export async function runAgentIntake(
     ? "yes"
     : "none";
   const shadowKind = primary?.shadowKind ?? "refactor";
-  const codemodFiles = buildReleaseWrapperCodemod(flag, functions);
+  const nothingRisky = functions.length === 0;
+  const codemodFiles = nothingRisky ? [] : buildReleaseWrapperCodemod(flag, functions);
   const inferredLang = primary?.filePath?.endsWith(".py")
     ? ("python" as const)
     : primary?.filePath?.endsWith(".js") || primary?.filePath?.endsWith(".jsx")
@@ -363,9 +366,11 @@ export async function runAgentIntake(
   const reasons =
     functions.length > 0
       ? functions.map((f) => `${f.filePath}::${f.functionName} -> ${f.reason}`)
-      : [`No risky function diffs detected automatically; prepared default wrapper for '${flag}'.`];
+      : ["No risky changes found — nothing to protect"];
 
-  const deterministicSummary = `Found ${functions.length} changed function/component(s) in ${input.files.length} file(s); recommended flag '${flag}' with mode SHADOW, sideEffects="${sideEffects}", shadowKind="${shadowKind}".`;
+  const deterministicSummary = nothingRisky
+    ? `No risky changes found in ${input.files.length} file(s) — nothing to protect.`
+    : `Found ${functions.length} changed function/component(s) in ${input.files.length} file(s); recommended flag '${flag}' with mode SHADOW, sideEffects="${sideEffects}", shadowKind="${shadowKind}".`;
 
   const llm = await runOptionalAgentLlm(
     db,
@@ -388,7 +393,7 @@ export async function runAgentIntake(
       `3. Await human passkey sign-off for pc_${flag} shadow provisioning`,
     ],
     budgetNeeded: sideEffects === "yes" ? "Passkey step-up required (shadow disallowed on side effects)" : "Passkey setup approval -> optional signed autonomy budget later",
-    flagsmithCliCommands: planCliCommands,
+    flagsmithCliCommands: planCliCommands.map(resolveCliEnv),
     createdAt: new Date().toISOString(),
   };
 
@@ -449,7 +454,7 @@ export async function runAgentIntake(
     createdAt: new Date().toISOString(),
     approvalUrl,
   };
-  st.plans.push(plan);
+  if (!nothingRisky) st.plans.push(plan);
 
   const proposal: AgentProposal = {
     id: crypto.randomUUID(),
@@ -467,12 +472,14 @@ export async function runAgentIntake(
     ...(llm.text ? { aiSummary: llm.text, aiLabel: llm.label } : {}),
     createdAt: new Date().toISOString(),
   };
-  st.proposals.push(proposal);
+  if (!nothingRisky) st.proposals.push(proposal);
 
   const activity = recordAgentActivity(db, {
     flag,
     stepType: "intake",
-    what: `Intake scanned ${input.files.length} changed file(s) -> planned release('${flag}', sideEffects='${sideEffects}')`,
+    what: nothingRisky
+      ? `Intake scanned ${input.files.length} changed file(s): no risky changes found, nothing to protect`
+      : `Intake scanned ${input.files.length} changed file(s) -> planned release('${flag}', sideEffects='${sideEffects}')`,
     why: reasons[0],
     evidence: deterministicSummary,
     runId: run.id,
@@ -1400,12 +1407,14 @@ export function buildAgentInboxView(db: ParachuteDbState, flagFilter?: string) {
   const activity = (flagFilter ? st.activity.filter((a) => a.flag === flagFilter) : st.activity)
     .slice()
     .reverse()
-    .slice(0, 100);
+    .slice(0, 100)
+    .map((a) => ({ ...a, ...(a.flagsmithCliCommand ? { flagsmithCliCommand: resolveCliEnv(a.flagsmithCliCommand) } : {}), ...(a.evidence ? { evidence: resolveCliEnv(a.evidence) } : {}) }));
   const allRuns = st.runs ?? [];
   const runs = (flagFilter ? allRuns.filter((r) => r.flag === flagFilter) : allRuns)
     .slice()
     .reverse()
-    .slice(0, 40);
+    .slice(0, 40)
+    .map((r) => (r.plan?.flagsmithCliCommands ? { ...r, plan: { ...r.plan, flagsmithCliCommands: r.plan.flagsmithCliCommands.map(resolveCliEnv) } } : r));
   const totalCalls = runs.reduce((sum, r) => sum + (r.aiUsage?.calls ?? 0), 0);
   const totalTokensEstimate = runs.reduce((sum, r) => sum + (r.aiUsage?.tokensEstimate ?? 0), 0);
   return {

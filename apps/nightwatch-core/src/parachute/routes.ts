@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import path from "node:path";
 import type * as http from "node:http";
 import {
   IngestRateLimiter,
@@ -33,6 +34,7 @@ import { enforceUnifiedExposurePolicy } from "./exposure_policy.js";
 import { reviewPublicPullRequestReadOnly } from "./judge_pr.js";
 import { computeWhoMovesPreview } from "./who_moves.js";
 import { loadFunctionMap } from "./function_map.js";
+import { exportRegressionTests } from "./export_tests.js";
 import {
   createCliFlagsmithSyncAdapter,
   type FlagsmithSyncAdapter,
@@ -348,6 +350,33 @@ export async function handleParachuteRoutes(
         cases: cases.slice().reverse(),
         functionMapping: fnMap[flag] ?? null,
       });
+      return true;
+    }
+
+    if (method === "GET" && urlPath.startsWith("/api/parachute/releases/") && urlPath.endsWith("/export-test")) {
+      const flag = decodeURIComponent(
+        urlPath.slice("/api/parachute/releases/".length, -"/export-test".length)
+      );
+      const format = new URL(req.url ?? "", "http://x").searchParams.get("format") === "pytest" ? "pytest" : "vitest";
+      const cases = listDecryptedCases(db, flag);
+      if (cases.length === 0) {
+        sendJson(res, 404, { error: `No captured cases for '${flag}' yet, nothing to export.` });
+        return true;
+      }
+      try {
+        const out = exportRegressionTests({ flag, format, db, cases, dryRun: true });
+        sendJson(res, 200, {
+          flag,
+          format,
+          casesCount: cases.length,
+          filename: path.basename(out.testFilePath),
+          fixturesFilename: path.basename(out.fixturesFilePath),
+          content: out.content,
+          fixtures: out.fixturesContent,
+        });
+      } catch (err: any) {
+        sendJson(res, 404, { error: err?.message ?? "export failed" });
+      }
       return true;
     }
 

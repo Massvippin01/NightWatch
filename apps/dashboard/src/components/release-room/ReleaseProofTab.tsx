@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { useState } from "react";
 import { Download, FlaskConical } from "lucide-react";
 import { SkyButton, SkyCard, SkyCodeBlock, SkyEmptyState, SkyStat, SkyStatusPill, SkyTable } from "@/components/ui/sky";
 
@@ -42,6 +43,22 @@ export function ReleaseProofTab({
   proofHistory: ProofView[];
   cases: any[];
 }) {
+  const [exportErr, setExportErr] = useState<string | null>(null);
+  const downloadTest = async (format: "vitest" | "pytest") => {
+    setExportErr(null);
+    try {
+      const r = await fetch(`/api/parachute/releases/${encodeURIComponent(flag)}/export-test?format=${format}`, { cache: "no-store" });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || "Export failed");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([j.content], { type: "text/plain" }));
+      a.download = j.filename;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (e: any) {
+      setExportErr(e?.message || "Export failed");
+    }
+  };
   const download = () => {
     const blob = new Blob([JSON.stringify({ flag, exportedAt: new Date().toISOString(), cases }, null, 2)], {
       type: "application/json",
@@ -116,11 +133,20 @@ export function ReleaseProofTab({
             <h3 className="text-sm font-semibold">Captured cases ({cases.length})</h3>
             <p className="text-xs text-[var(--sky-muted)]">Opt-in, redacted and encrypted at rest; they expire automatically.</p>
           </div>
-          <SkyButton variant="secondary" onClick={download} disabled={cases.length === 0} data-testid="proof-download-cases">
-            <Download className="h-3.5 w-3.5" />
-            Download cases
-          </SkyButton>
+          <div className="flex flex-wrap gap-2">
+            <SkyButton variant="primary" onClick={() => downloadTest("vitest")} disabled={cases.length === 0} data-testid="proof-download-test">
+              <Download className="h-3.5 w-3.5" />
+              Download test (vitest)
+            </SkyButton>
+            <SkyButton variant="secondary" onClick={() => downloadTest("pytest")} disabled={cases.length === 0} data-testid="proof-download-pytest">
+              pytest
+            </SkyButton>
+            <SkyButton variant="secondary" onClick={download} disabled={cases.length === 0} data-testid="proof-download-cases">
+              Cases as JSON
+            </SkyButton>
+          </div>
         </div>
+        {exportErr && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{exportErr}</p>}
         {cases.length === 0 ? (
           <SkyEmptyState title="No captured cases yet" description="The first real failure or shadow mismatch will appear here and become a regression test." />
         ) : (

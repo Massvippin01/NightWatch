@@ -150,7 +150,7 @@ export function BudgetBar({
               </span>
             )}
             <span className="font-mono font-bold text-zinc-950 dark:text-white">
-              {exposurePct}% / {maxPct}% cap
+              {budget ? `${exposurePct}% / ${maxPct}% cap` : `No budget signed · ${exposurePct}% live`}
             </span>
             <button
               type="button"
@@ -159,7 +159,7 @@ export function BudgetBar({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-semibold transition-colors"
             >
               <Fingerprint className="h-3.5 w-3.5" />
-              {budget?.status === "active" ? "Update Signed Budget" : "Sign Autonomy Budget"}
+              {budget?.status === "active" ? "Update Signed Budget" : budget ? "Sign Autonomy Budget" : "Sign a budget"}
             </button>
           </div>
         </div>
