@@ -15,6 +15,7 @@
 
 <p align="center">
   <a href="https://massvippin01.github.io/NightWatch/"><strong>🌐 Website</strong></a> ·
+  <a href="https://www.youtube.com/watch?v=CGvI9BdFBEM"><strong>🎬 Demo video</strong></a> ·
   <a href="https://parachute-dashboard-ruby.vercel.app/demo"><strong>▶ Live demo (no sign-up)</strong></a> ·
   <a href="https://massvippin01.github.io/NightWatch/replay/">Recorded replay</a> ·
   <a href="#quickstart">Self-host in one command</a>
@@ -25,6 +26,12 @@
 Built for the WeMakeDevs x Flagsmith **"Toggle Wars"** hackathon, entered in **Track 2 (AI Agents and Feature Flags)** as the main track, plus Tracks 1, 3 and 4. The agent is called **Jumpmaster**. Everything below is measured and reproducible from this repo; the limits are listed honestly at the end.
 
 ---
+
+## Watch the demo
+
+[![Parachute demo video](https://img.youtube.com/vi/CGvI9BdFBEM/maxresdefault.jpg)](https://www.youtube.com/watch?v=CGvI9BdFBEM)
+
+**[Watch on YouTube (under 3 minutes)](https://www.youtube.com/watch?v=CGvI9BdFBEM)**
 
 ## Try it in 2 minutes
 
