@@ -7,6 +7,7 @@ import { startAuthentication, startRegistration } from "@simplewebauthn/browser"
 import { StoryStage, type StoryViewSnapshot } from "@/components/judge/StoryStage";
 import { SkyButton } from "@/components/ui/sky";
 import { SandboxTraffic } from "@/components/SandboxTraffic";
+import { AgentConsole } from "@/components/AgentConsole";
 import { fetchParachuteSession, notifySessionChanged, parachuteFetch } from "@/lib/parachuteAuth";
 
 const FLAG = "judge_checkout";
@@ -210,6 +211,8 @@ export default function LiveDemoPage() {
       ) : null}
 
       {view ? <StoryStage view={view} awaitingSignature={awaitingSignature} /> : <p className="text-sm text-[var(--sky-muted)]">Loading the sandbox...</p>}
+
+      <AgentConsole />
 
       <section className="space-y-3 rounded-xl border border-[var(--sky-border)] bg-[var(--sky-surface)] p-4" aria-label="Try it yourself">
         <div>

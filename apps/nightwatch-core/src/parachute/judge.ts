@@ -7,7 +7,8 @@ import { getActiveBudgetForFlag, requestExposure } from "./budget.js";
 import { ensureReleaseRecord, appendAuditLog } from "./store.js";
 import { computeWhoMovesPreview, recordObservedRealIdentity } from "./who_moves.js";
 import { createUserSession } from "./webauthn.js";
-import { runAgentIntake } from "./agent/core.js";
+import { agentLowerRisk, briefPlan, buildAgentInboxView, getApprovalUrl, runAgentIntake, runAgentWatchAndExplain } from "./agent/core.js";
+import { enforceUnifiedExposurePolicy } from "./exposure_policy.js";
 import type { FlagsmithSyncAdapter } from "./flagsmith_sync.js";
 import type { AutonomyBudgetSpec, IncomingParachuteEvent, ParachuteDbState, UserAccountRecord } from "./types.js";
 
@@ -429,4 +430,56 @@ export async function sendSandboxTraffic(db: ParachuteDbState, sync: FlagsmithSy
     metrics: { usersSaved: m.usersSaved, usersHarmed: m.usersHarmed, shadowMatches: m.shadowMatches, shadowMismatches: m.shadowMismatches, shadowErrors: m.shadowErrors, totalExecutions: m.totalExecutions },
     quarantines: rel.quarantines.length, segmentStops: rel.segmentStops.length,
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Agent console: visitors run Jumpmaster commands on sandbox releases from the browser.
+// Each command calls the same core functions as `parachute agent ...` and returns the same JSON.
+// ---------------------------------------------------------------------------------------------
+
+export const AGENT_COMMANDS = ["plan", "apply", "status", "explain", "lower_risk", "raise_50"] as const;
+const agentLimiter = new RateWindow(40, 10 * 60 * 1000);
+
+export async function runSandboxAgent(db: ParachuteDbState, sync: FlagsmithSyncAdapter, command: string, flag: string, ip: string) {
+  if (!(AGENT_COMMANDS as readonly string[]).includes(command)) throw new JudgeError(400, `command must be one of ${AGENT_COMMANDS.join(", ")}`);
+  if (!isJudgeFlag(flag)) throw new JudgeError(400, "The agent console only works on sandbox releases (judge_*).");
+  if (!agentLimiter.take(ip || "anonymous")) throw new JudgeError(429, "Rate limit: please slow down (agent console).");
+  const keyRecord = { id: "sandbox-agent", name: "sandbox agent console", scope: "agent", projectId: 1, keyHash: "", prefix: "sbx", createdAt: new Date().toISOString() } as any;
+  let cli = "";
+  let output: unknown;
+  let outcome: "ok" | "refused" = "ok";
+  if (command === "plan") {
+    cli = `parachute agent plan --file src/lib/pricing.ts --flag ${flag} --json --brief`;
+    const res = await runAgentIntake(db, { source: "coding_agent", title: "Loyalty pricing v2", flagName: flag, files: [{ path: "src/lib/pricing.ts", newContent: PRICING_DIFF }] }, AI_OFF);
+    output = briefPlan(res);
+  } else if (command === "apply") {
+    cli = `parachute agent apply --flag ${flag} --json`;
+    outcome = "refused";
+    output = { ok: false, error: "G5: CLI cannot raise risk or enable shadow. Open the Dashboard and approve with a passkey.", approvalUrl: getApprovalUrl(flag) };
+  } else if (command === "status") {
+    cli = `parachute agent status --flag ${flag} --json`;
+    ensureReleaseRecord(db, flag, 1);
+    const inbox = buildAgentInboxView(db, flag);
+    const r = buildReleaseApiView(db.releases[flag]);
+    output = {
+      releases: [{ flag: r.flag, mode: r.settings.mode, exposurePct: r.settings.exposurePct ?? 0, health: r.healthStatus, usersSaved: r.metrics.usersSaved, usersHarmed: r.metrics.usersHarmed, quarantined: r.metrics.quarantined, mismatchRate: r.metrics.mismatchRate }],
+      pendingProposals: inbox.proposals.filter((p) => p.status === "pending").length,
+      timeSaved: inbox.timeSaved,
+    };
+  } else if (command === "explain") {
+    cli = `parachute agent explain --flag ${flag} --json`;
+    const res = await runAgentWatchAndExplain(db, sync, flag);
+    output = { explanation: res.explanation, investigationBoard: (res as any).investigationBoard ?? null, proposals: (res as any).proposals ?? [] };
+  } else if (command === "lower_risk") {
+    cli = `parachute agent lower-risk --flag ${flag} --action stop_segment --trait user_type --value guest --reason "guests hit a crash" --json`;
+    const rel = await agentLowerRisk(db, sync, { flag, action: "stop_segment", reason: "Agent console: guests hit a crash", trait: "user_type", value: "guest", keyRecord });
+    output = { ok: true, mode: rel.settings.mode, health: rel.healthStatus, segmentStops: rel.segmentStops.map((s: any) => `${s.trait}=${s.value}`) };
+  } else {
+    cli = `parachute agent request-exposure --flag ${flag} --pct 50 --json`;
+    const res = await enforceUnifiedExposurePolicy({ interfaceName: "cli", db, sync, flag, targetPct: 50, actor: "sandbox-agent-console" });
+    if (!res.applied) outcome = "refused";
+    output = res;
+  }
+  appendAuditLog(db, { flag, category: "agent", action: `agent_console_${command}`, actor: "sandbox-agent-console", detail: `${cli} -> ${outcome}` });
+  return { command, flag, cli, outcome, output };
 }

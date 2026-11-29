@@ -34,7 +34,7 @@ import { enforceUnifiedExposurePolicy } from "./exposure_policy.js";
 import { reviewPublicPullRequestReadOnly } from "./judge_pr.js";
 import {
   JudgeError, advanceStory, checkStoryRate, createSandboxAccount, judgeEnabled, maybeAutoReset,
-  resetJudgeSandbox, sandboxMayAccess, storyView, ensureJudgeWorkspace, hostedJudgeWorkspace, connectSandboxFlag, sendSandboxTraffic, isJudgeFlag,
+  resetJudgeSandbox, sandboxMayAccess, storyView, ensureJudgeWorkspace, hostedJudgeWorkspace, connectSandboxFlag, sendSandboxTraffic, runSandboxAgent, isJudgeFlag,
 } from "./judge.js";
 import { computeWhoMovesPreview } from "./who_moves.js";
 import { loadFunctionMap } from "./function_map.js";
@@ -1558,6 +1558,12 @@ export async function handleParachuteRoutes(
           const out = await connectSandboxFlag(db, syncAdapter, String(body?.name ?? ""), ip);
           saveParachuteDb(db);
           sendJson(res, out.created ? 201 : 200, { ok: true, ...out });
+          return true;
+        }
+        if (method === "POST" && urlPath === "/api/parachute/judge/agent") {
+          const out = await runSandboxAgent(db, syncAdapter, String(body?.command ?? ""), String(body?.flag ?? ""), ip);
+          saveParachuteDb(db);
+          sendJson(res, 200, { ok: true, ...out });
           return true;
         }
         if (method === "POST" && urlPath === "/api/parachute/judge/traffic") {

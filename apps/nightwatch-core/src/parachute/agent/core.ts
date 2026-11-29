@@ -84,7 +84,7 @@ export interface AgentRuntimeOptions {
 }
 
 const DEFAULT_DASHBOARD_URL = () =>
-  (process.env.PARACHUTE_DASHBOARD_URL || "http://localhost:3001").replace(/\/$/, "");
+  (process.env.PARACHUTE_DASHBOARD_URL || process.env.PARACHUTE_PUBLIC_URL || "http://localhost:3001").replace(/\/$/, "");
 
 export function getApprovalUrl(flag: string, baseUrl = DEFAULT_DASHBOARD_URL()): string {
   return `${baseUrl}/?approve=${encodeURIComponent(flag)}`;
