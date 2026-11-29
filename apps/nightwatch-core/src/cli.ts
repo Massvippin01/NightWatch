@@ -60,8 +60,10 @@ import { loadParachuteDb, saveParachuteDb } from "./parachute/store.js";
 import { buildReleaseApiView } from "./parachute/brain.js";
 import { createCliFlagsmithSyncAdapter } from "./parachute/flagsmith_sync.js";
 import { exportRegressionTests } from "./parachute/export_tests.js";
+import { requestExposure } from "./parachute/budget.js";
 import { formatReplayReport, runReplay } from "./parachute/replay.js";
 import { formatSynthReport, runSynthesize } from "./parachute/synth.js";
+import { computeWhoMovesPreview } from "./parachute/who_moves.js";
 import {
   agentLowerRisk,
   agentProposeRaiseRiskInstead,
@@ -274,31 +276,31 @@ async function cmdStart(
     const decId =
       rolloutMode === "autopilot"
         ? await gh.postComment(
-            issue.issueNumber,
-            formatDecisionComment("approve_plan", {
-              holdMinutes: rulesCfg.HOLD_MINUTES,
-              shipMode,
-              minExposed: rulesCfg.MIN_IDENTITIES_PER_VARIANT,
-              minErrors: rulesCfg.MIN_ERROR_IDENTITIES,
-              minRatio: rulesCfg.KILL_MIN_RATIO,
-              killConfidencePct: Math.round(rulesCfg.KILL_CONFIDENCE * 100),
-              stagePlanSummary: planFields.stagePlanSummary,
-              targetingSummary: planFields.targetingSummary,
-              riskSummary,
-              aiRiskHints: riskAssessment?.aiRiskHints,
-              releaseWindowNote,
-            })
-          )
+          issue.issueNumber,
+          formatDecisionComment("approve_plan", {
+            holdMinutes: rulesCfg.HOLD_MINUTES,
+            shipMode,
+            minExposed: rulesCfg.MIN_IDENTITIES_PER_VARIANT,
+            minErrors: rulesCfg.MIN_ERROR_IDENTITIES,
+            minRatio: rulesCfg.KILL_MIN_RATIO,
+            killConfidencePct: Math.round(rulesCfg.KILL_CONFIDENCE * 100),
+            stagePlanSummary: planFields.stagePlanSummary,
+            targetingSummary: planFields.targetingSummary,
+            riskSummary,
+            aiRiskHints: riskAssessment?.aiRiskHints,
+            releaseWindowNote,
+          })
+        )
         : await gh.postComment(
-            issue.issueNumber,
-            formatDecisionComment("approve_step", {
-              stepNumber: 1,
-              treatmentShare: step1.expectedTreatmentShare,
-              stageLabel: cfg.stages?.[0] ? planFields.firstStageLabel : undefined,
-              riskSummary,
-              aiRiskHints: riskAssessment?.aiRiskHints,
-            })
-          );
+          issue.issueNumber,
+          formatDecisionComment("approve_step", {
+            stepNumber: 1,
+            treatmentShare: step1.expectedTreatmentShare,
+            stageLabel: cfg.stages?.[0] ? planFields.firstStageLabel : undefined,
+            riskSummary,
+            aiRiskHints: riskAssessment?.aiRiskHints,
+          })
+        );
     state.decisionCommentId = decId;
     state.pendingDecision = rolloutMode === "autopilot" ? "approve_plan" : "approve_step";
     state.lastGithubPollAt = nowIso;
@@ -308,7 +310,7 @@ async function cmdStart(
     console.warn("[nightwatch] GITHUB_TOKEN / GITHUB_REPO not configured; skipping GitHub issue creation.");
   }
 
-  await syncFlagsmithDescription(state, "healthy", setFeatureDescription).catch(() => {});
+  await syncFlagsmithDescription(state, "healthy", setFeatureDescription).catch(() => { });
   archiveAndStartNewRollout(state);
 
   console.log(`[nightwatch] Experiment created (id: ${exp.id}, status: waiting).`);
@@ -326,7 +328,7 @@ async function cmdPause(featureName?: string) {
   await pauseExperiment(envApiKey, state.experimentId);
   const timeline = [...(state.timeline || []), { timestamp: new Date().toISOString(), actor: "cli", source: "cli" as const, action: "pause" }];
   const updated = updateState({ status: "paused", pauseReason: "cli_pause", timeline });
-  await syncFlagsmithDescription(updated, "paused", setFeatureDescription).catch(() => {});
+  await syncFlagsmithDescription(updated, "paused", setFeatureDescription).catch(() => { });
   updateState({ lastFlagDescription: updated.lastFlagDescription });
 
   const gh = createGithubClientFromEnv();
@@ -382,7 +384,7 @@ async function cmdKill(featureName?: string) {
       console.log(`[nightwatch] Verified live: treatment stopped reaching checkout in ${(probe.elapsedMs / 1000).toFixed(2)}s.`);
     }
   }
-  await finalizeRolloutRelease(loadState() ?? state, "killed", gh).catch(() => {});
+  await finalizeRolloutRelease(loadState() ?? state, "killed", gh).catch(() => { });
 }
 
 async function cmdStatus(jsonFlag: boolean) {
@@ -469,7 +471,7 @@ async function cmdVerifySafety(jsonFlag: boolean) {
     const fakeReq = { method: m, url: "/api/rollouts" } as any;
     const fakeRes = {
       statusCode: 0,
-      setHeader() {},
+      setHeader() { },
       end(chunk?: string) {
         statusCode = this.statusCode;
         if (chunk) body += String(chunk);
@@ -838,13 +840,75 @@ async function main() {
         process.exit(1);
       }
 
-      console.error("Usage: parachute agent <plan|apply|status|explain|lower-risk> [options]");
+      if (sub === "request-exposure") {
+        const flag = flagArg || args[2];
+        const pctStr = parseFlagArg(args, "--pct");
+        if (!flag || pctStr === undefined) {
+          console.error("Usage: parachute agent request-exposure --flag <name> --pct <0-100> [--json]");
+          process.exit(1);
+        }
+        const expRes = await requestExposure({
+          db,
+          sync,
+          flag,
+          targetPct: Number(pctStr),
+          actor: "parachute-cli",
+          source: "cli",
+        });
+        saveParachuteDb(db);
+        if (jsonOut) {
+          console.log(JSON.stringify(expRes));
+        } else {
+          console.log(`${expRes.status}: ${expRes.reason}`);
+        }
+        if (!expRes.applied) process.exit(1);
+        break;
+      }
+
+      console.error("Usage: parachute agent <plan|apply|status|explain|lower-risk|request-exposure> [options]");
       process.exit(1);
       break;
     }
     case "mcp":
       startParachuteMcpServer();
       break;
+    case "who-moves": {
+      const jsonOut = args.includes("--json");
+      const flag = args[1] || parseFlagArg(args, "--flag");
+      if (!flag || flag.startsWith("-")) {
+        console.error("Usage: parachute who-moves <flag> [--pct <n>] [--allow <trait=val>] [--exclude <trait=val>] [--json]");
+        process.exit(1);
+      }
+      const db = loadParachuteDb();
+      const pctStr = parseFlagArg(args, "--pct");
+      const parseSeg = (raw?: string) =>
+        raw
+          ? raw
+            .split(",")
+            .map((p) => p.trim().split("="))
+            .filter(([t, v]) => t && v !== undefined)
+            .map(([trait, value]) => ({ trait, value }))
+          : [];
+      const preview = await computeWhoMovesPreview({
+        flag,
+        db,
+        proposed: {
+          mode: "live",
+          exposurePct: pctStr ? Number(pctStr) : 100,
+          allowedSegments: parseSeg(parseFlagArg(args, "--allow")),
+          excludedSegments: parseSeg(parseFlagArg(args, "--exclude")),
+        },
+      });
+      if (jsonOut) {
+        console.log(JSON.stringify(preview));
+      } else {
+        console.log(`Who Moves [${flag}]: ${preview.movingToNextCount} move to next, ${preview.stayingCount} stay (${preview.sampledTotal} sampled)`);
+        for (const g of preview.bySegment) {
+          console.log(`  - ${g.segmentKey}: move=${g.movingToNext}, stay=${g.staying}, samples=[${g.sampleMovingIdentities.join(", ")}]`);
+        }
+      }
+      break;
+    }
     case "replay": {
       const jsonOut = args.includes("--json");
       const sub = args[1];
@@ -953,6 +1017,10 @@ Commands:
                                         Explain shadow mismatches, failures & escalations in plain English
   agent lower-risk --flag <name> --action <lower_mode|quarantine|stop_segment>
                                         Autonomously lower risk on companion flag pc_<flag>
+  agent request-exposure --flag <name> --pct <0-100> [--json]
+                                        Request exposure change under G7 signed autonomy budget
+  who-moves <flag> [--pct <0-100>] [--mode <live|shadow>] [--json]
+                                        Evaluate recent real identities with Flagsmith local-eval engine
   mcp                                   Start stdio JSON-RPC 2.0 MCP server for coding agents
   status [feature] [--json]             Show current rollout state
   pause [feature]                       Pause active rollout via Flagsmith CLI

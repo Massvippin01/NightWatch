@@ -4,12 +4,14 @@ import { PlainStatusLabel, SemanticTone } from "@/lib/plain";
 export function Card({
   children,
   className = "",
-}: {
+  ...rest
+}: React.HTMLAttributes<HTMLElement> & {
   children: React.ReactNode;
   className?: string;
 }) {
   return (
     <section
+      {...rest}
       className={`rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-slate-800 dark:bg-[#101622] dark:shadow-none ${className}`}
     >
       {children}

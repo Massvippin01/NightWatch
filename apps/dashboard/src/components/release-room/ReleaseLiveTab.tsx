@@ -67,34 +67,76 @@ export function ReleaseLiveTab({
 
   useEffect(() => {
     let closed = false;
-    const es = new EventSource(`/api/parachute/releases/${encodeURIComponent(flag)}/stream`);
-    es.onopen = () => {
-      if (!closed) setSseConnected(true);
-    };
-    es.addEventListener("snapshot", (ev: MessageEvent) => {
+    let es: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryMs = 1000;
+
+    const connectStream = async () => {
       try {
-        const payload = JSON.parse(ev.data);
-        if (!closed && Array.isArray(payload.events)) {
-          setEvents(payload.events.slice().reverse());
-          setSseConnected(true);
+        const tokRes = await parachuteFetch("/api/parachute/stream-token", {
+          method: "POST",
+          body: JSON.stringify({ flag }),
+        });
+        if (!tokRes.ok || closed) {
+          throw new Error("stream-token unavailable");
         }
-      } catch { }
-    });
-    es.addEventListener("parachute", (ev: MessageEvent) => {
-      try {
-        const item = JSON.parse(ev.data) as StreamEventItem;
+        const tokJson = await tokRes.json();
+        const url = `${tokJson.streamUrl}?token=${encodeURIComponent(tokJson.token)}`;
+        if (closed) return;
+
+        es = new EventSource(url, { withCredentials: false });
+        es.onopen = () => {
+          if (!closed) {
+            retryMs = 1000;
+            setSseConnected(true);
+          }
+        };
+        es.addEventListener("snapshot", (ev: MessageEvent) => {
+          try {
+            const payload = JSON.parse(ev.data);
+            if (!closed && Array.isArray(payload.events)) {
+              retryMs = 1000;
+              setEvents(payload.events.slice().reverse());
+              setSseConnected(true);
+            }
+          } catch { }
+        });
+        es.addEventListener("parachute", (ev: MessageEvent) => {
+          try {
+            const item = JSON.parse(ev.data) as StreamEventItem;
+            if (!closed) {
+              setEvents((prev) => [item, ...prev].slice(0, 60));
+              onReload();
+            }
+          } catch { }
+        });
+        es.onerror = () => {
+          if (closed) return;
+          setSseConnected(false);
+          es?.close();
+          es = null;
+          reconnectTimer = setTimeout(() => {
+            retryMs = Math.min(10_000, retryMs * 2);
+            void connectStream();
+          }, retryMs);
+        };
+      } catch {
         if (!closed) {
-          setEvents((prev) => [item, ...prev].slice(0, 60));
-          onReload();
+          setSseConnected(false);
+          reconnectTimer = setTimeout(() => {
+            retryMs = Math.min(10_000, retryMs * 2);
+            void connectStream();
+          }, retryMs);
         }
-      } catch { }
-    });
-    es.onerror = () => {
-      if (!closed) setSseConnected(false);
+      }
     };
+
+    void connectStream();
+
     return () => {
       closed = true;
-      es.close();
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      es?.close();
     };
   }, [flag, onReload]);
 

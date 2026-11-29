@@ -12,17 +12,17 @@ Legend: **DONE** = implemented & tested · **PARTIAL** = core mechanism exists, 
 | Item | Status | Implementing Files & Notes |
 |---|---|---|
 | **Shadow execution** (`sideEffects: "none"`, noise-cancelled diffs, refactor vs behaviour-change) | **DONE** | `packages/sdk/src/release.ts`, `packages/sdk/src/compare.ts`, `packages/sdk/src/config.ts`, `sdk-python/parachute_sdk/release.py`, `sdk-python/parachute_sdk/compare.py`, `apps/nightwatch-core/src/parachute/brain.ts`, `apps/dashboard/src/components/release-room/ReleaseShadowFailuresUsersTabs.tsx` |
-| **Replay** (opt-in allowlisted/redacted/encrypted failure & mismatch capture with TTL → regression tests) | **MISSING** | Redaction utilities exist (`packages/sdk/src/redact.ts`, `sdk-python/parachute_sdk/redact.py`), but encrypted replay capture storage and automated test runner are not built yet. |
-| **Synthesize** (deterministic input synthesis from types/learned schema + optional AI edge cases) | **MISSING** | Schema contract learner exists (`SchemaContractLearner` in `packages/sdk/src/compare.ts` and `sdk-python/parachute_sdk/compare.py`), but synthetic test case generation is not implemented yet. |
-| **Proof gate** (free GitHub Action running replay + synthesize on PRs) | **MISSING** | Only legacy PR-merge auto-start workflow exists (`examples/github-action/nightwatch.yml`). |
+| **Replay** (opt-in allowlisted/redacted/encrypted failure & mismatch capture with TTL → regression tests) | **DONE** | `packages/sdk/src/release.ts`, `sdk-python/parachute_sdk/release.py`, `apps/nightwatch-core/src/parachute/case_store.ts`, `replay.ts`, `export_tests.ts`, `apps/nightwatch-core/src/parachute/proof.test.ts` |
+| **Synthesize** (deterministic input synthesis from types/learned schema + optional AI edge cases) | **DONE** | `apps/nightwatch-core/src/parachute/synth.ts`, `apps/nightwatch-core/src/parachute/function_map.ts`, `apps/nightwatch-core/src/parachute/proof.test.ts` |
+| **Proof gate** (free GitHub Action running replay + synthesize on PRs) | **DONE** | `.github/actions/parachute-proof/action.yml`, `.github/workflows/parachute-proof-gate.yml`, `apps/nightwatch-core/src/parachute/brain.ts`, `apps/dashboard/src/components/PasskeyStepUpModal.tsx` |
 | **PR review by Jumpmaster** (walkthrough table, GitHub suggestion blocks wrapping risky functions, repo learnings) | **PARTIAL** | Diff analyzer and `release()` wrapper generator exist (`apps/nightwatch-core/src/parachute/agent/intake.ts`, `apps/nightwatch-core/src/parachute/agent/core.ts`), but GitHub PR inline suggestions/walkthrough table and dismissal learnings are missing. |
 
 ### RELEASE — *"Who gets it, and who allowed it?"*
 | Item | Status | Implementing Files & Notes |
 |---|---|---|
-| **Who moves** (evaluate real recent identities via Flagsmith engine before & verify after every change) | **PARTIAL** | Static text impact summary exists (`buildWhatChangesSummary` in `apps/nightwatch-core/src/parachute/store.ts`), but evaluating recent identities via Flagsmith's local-eval engine is missing. |
-| **Signed autonomy budget** (default passkey-signed `{flag, max exposure %, segments, duration, proof, auto-stop}` + strict passkey-per-step fallback) | **PARTIAL** | Strict passkey-per-step verification bound via SHA-256 `bindingHash` is **DONE** (`apps/nightwatch-core/src/parachute/webauthn.ts`, `apps/nightwatch-core/src/parachute/auth.ts`, `apps/dashboard/src/components/PasskeyStepUpModal.tsx`). Multi-step signed budgets and auto-revocation on regression are missing. |
-| **Exposure is the line** (agents never raise exposure beyond human-signed passkey authority) | **DONE** | `apps/nightwatch-core/src/parachute/auth.ts`, `apps/nightwatch-core/src/parachute/routes.ts`, `apps/nightwatch-core/src/parachute/agent/core.ts`, `apps/nightwatch-core/src/parachute/agent/mcp.ts`, `apps/nightwatch-core/src/cli.ts` |
+| **Who moves** (evaluate real recent identities via Flagsmith engine before & verify after every change) | **DONE** | `apps/nightwatch-core/src/parachute/who_moves.ts` (`@flagsmith/nodejs` `getEvaluationResult`, `computeWhoMovesPreview`, `verifyExposureConvergence`), `apps/dashboard/src/components/BudgetComposer.tsx` |
+| **Signed autonomy budget** (default passkey-signed `{flag, max exposure %, segments, duration, proof, auto-stop}` + strict passkey-per-step fallback) | **DONE** | `apps/nightwatch-core/src/parachute/budget.ts`, `webauthn.ts`, `routes.ts`, `apps/dashboard/src/components/BudgetComposer.tsx`, `apps/nightwatch-core/src/parachute/w2_budget.test.ts` |
+| **Exposure is the line** (agents never raise exposure beyond human-signed passkey authority) | **DONE** | `apps/nightwatch-core/src/parachute/budget.ts` (`requestExposure` + `withFlagExposureLock`), `auth.ts`, `routes.ts`, `agent/core.ts`, `agent/mcp.ts`, `cli.ts` |
 
 ### RESCUE — *"What if it still breaks?"*
 | Item | Status | Implementing Files & Notes |
@@ -48,7 +48,7 @@ Legend: **DONE** = implemented & tested · **PARTIAL** = core mechanism exists, 
 | Item | Status | Implementing Files & Notes |
 |---|---|---|
 | **G1–G6 tested** | **DONE** | `docs/correctness.md`, `packages/sdk/src/correctness.test.ts`, `packages/sdk/src/hardening.test.ts`, `packages/sdk/src/scale.test.ts`, `sdk-python/tests/test_parachute.py`, `apps/nightwatch-core/src/parachute/brain.test.ts`, `apps/nightwatch-core/src/parachute/agent/agent.test.ts`, `apps/dashboard/e2e/test_dashboard_ui.py` |
-| **G7** (agent increases exposure only within passkey-signed budget; regression revokes budget) | **PARTIAL** | Strict passkey-per-step enforcement is tested in `brain.test.ts` and `test_dashboard_ui.py`; signed autonomy budgets and automatic revocation on regression are missing. |
+| **G7** (agent increases exposure only within passkey-signed budget; regression revokes budget) | **DONE** | `apps/nightwatch-core/src/parachute/budget.ts`, `w2_budget.test.ts`, `apps/dashboard/e2e/test_w2_release_budget.py`, `docs/release-budget.md` |
 | **`pnpm prove`** (single live G1–G7 PASS/FAIL suite) | **MISSING** | Currently verified across Vitest + pytest + `verify-safety`; unified live `pnpm prove` runner missing. |
 | **Honest limits documentation** | **DONE** | `docs/SPEC.md` (Section 1 honest bug table) |
 
@@ -61,8 +61,8 @@ Legend: **DONE** = implemented & tested · **PARTIAL** = core mechanism exists, 
 | **Identity overrides + `use_identity_overrides_in_local_eval` + segment overrides** | **DONE** | `apps/nightwatch-core/src/parachute/flagsmith_sync.ts`, `apps/nightwatch-core/src/flagsmith.ts`, `apps/nightwatch-core/src/doctor.ts` |
 | **Feature Health webhook provider + Experimentation metrics (`parachute`, `mismatch`, `checkout`)** | **DONE** | `apps/nightwatch-core/src/health.ts`, `apps/nightwatch-core/src/parachute/flagsmith_sync.ts`, `apps/nightwatch-core/src/setup.ts` |
 | **Node + Python SDKs + Flagsmith CLI for every write** | **DONE** | `packages/sdk/`, `sdk-python/`, `apps/nightwatch-core/src/flagsmith.ts`, `apps/nightwatch-core/src/flagsmith.test.ts` |
-| **Code References** (Flagsmith OSS availability check) | **MISSING** | Not yet wired. |
-| **Flagsmith evaluation engine for who-moves** | **MISSING** | Not yet wired into approval/proposal impact previews. |
+| **Code References** (Flagsmith OSS availability check) | **PARTIAL** | Confirmed supported in Flagsmith OSS container (`POST /api/v1/projects/<id>/code-references/`); wired via `pushFlagsmithCodeReferences` in `apps/nightwatch-core/src/flagsmith.ts` & `flagsmith_sync.ts` (live round-trip verification after project setup pending). |
+| **Flagsmith evaluation engine for who-moves** | **DONE** | `apps/nightwatch-core/src/parachute/who_moves.ts` (`@flagsmith/nodejs` `getEvaluationResult`), `apps/dashboard/src/components/BudgetComposer.tsx` |
 
 ---
 
@@ -98,8 +98,8 @@ Legend: **DONE** = implemented & tested · **PARTIAL** = core mechanism exists, 
 | Item | Status | Implementing Files & Notes |
 |---|---|---|
 | **GitHub Pages landing page + recorded Judge Mode replay** | **PARTIAL** | `site/index.html` and `.github/workflows/pages.yml` deployed; recorded Judge Mode interactive replay missing. |
-| **Vercel Hobby same-origin proxy + `PARACHUTE_PUBLIC_URL` WebAuthn binding** | **PARTIAL** | First-party proxy (`apps/dashboard/src/app/api/parachute/[...path]/route.ts`) forwards cookies & CSRF cleanly; strict `PARACHUTE_PUBLIC_URL` RP/origin enforcement in `apps/nightwatch-core/src/parachute/webauthn.ts` missing (currently derives from request `origin`/`host` headers). |
-| **Direct SSE with signed short-lived stream token (CORS)** | **PARTIAL** | SSE stream currently routes through Next.js proxy (`/api/parachute/releases/:flag/stream` in `routes.ts`); signed cross-origin stream token missing. |
+| **Vercel Hobby same-origin proxy + `PARACHUTE_PUBLIC_URL` WebAuthn binding** | **DONE** | `apps/dashboard/src/app/api/parachute/[...path]/route.ts`, `apps/nightwatch-core/src/parachute/webauthn.ts` (`resolveRpContext` derived strictly from `PARACHUTE_PUBLIC_URL`), `w2_budget.test.ts` |
+| **Direct SSE with signed short-lived stream token (CORS)** | **DONE** | `POST /api/parachute/stream-token` + `/stream` HMAC verification & Dashboard-origin CORS (`apps/nightwatch-core/src/parachute/routes.ts`, `api.ts`, `apps/dashboard/src/components/release-room/ReleaseLiveTab.tsx`) |
 | **Render free Docker + Neon free Postgres state store** | **MISSING** | Core persistence (`apps/nightwatch-core/src/parachute/store.ts`) currently writes local JSON (`parachute-db.json`); Postgres schema/adapter + waking-up UI + keep-warm GitHub Action missing. |
 | **Flagsmith Plan A vs Plan B spike & Cloud quota in `doctor`** | **MISSING** | Self-hosted Flagsmith tested (`docs/spike/`); Flagsmith Cloud free tier refresh/quota spike and `doctor` check missing. |
 | **Free AI chain + per-PR cache + per-visitor limits** | **PARTIAL** | Provider chain + daily quota + disk cache DONE (`packages/ai/src/index.ts`); per-visitor Judge Mode rate limiting missing. |

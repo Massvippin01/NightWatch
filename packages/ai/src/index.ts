@@ -642,10 +642,10 @@ export async function generateWithTier(
  */
 export async function getAiStatusReport(
   env: NodeJS.ProcessEnv = process.env,
-  deps: { checkReachable?: boolean; fetchFn?: typeof fetch } = {}
+  deps: { checkReachable?: boolean; fetchFn?: typeof fetch; nowFn?: () => number } = {}
 ): Promise<AiStatusReport> {
   const dataDir = resolveAiDataDir(env);
-  const store = loadAiQuotaStore(dataDir);
+  const store = loadAiQuotaStore(dataDir, deps.nowFn ? deps.nowFn() : Date.now());
   const callsUsedToday = Object.values(store.counts).reduce((sum, n) => sum + (Number(n) || 0), 0);
   const enabled = env.AI_ENABLED === "true";
   const cacheOnly = env.AI_CACHE_ONLY === "true";

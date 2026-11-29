@@ -18,6 +18,8 @@ import {
   learnInputShapeFromValue,
   upsertEncryptedCaseSync,
 } from "./case_store.js";
+import { getActiveBudgetForFlag, revokeBudgetOnConfirmedRegression } from "./budget.js";
+import { recordObservedRealIdentity } from "./who_moves.js";
 import type { FlagsmithSyncAdapter } from "./flagsmith_sync.js";
 import {
   appendAuditLog,
@@ -517,6 +519,9 @@ export async function processIngestEvents(
     const nowMs = Date.now();
     rel.updatedAt = nowIso;
     rel.sdkPickedUpAt = nowIso;
+    if (trustLevel === "server" && ev.identity) {
+      recordObservedRealIdentity(db, rel.flag, ev.identity, ev.traits, nowIso);
+    }
 
     if (ev.kind === "execution") {
       rel.metrics.totalExecutions += 1;
@@ -653,6 +658,7 @@ export async function processIngestEvents(
 
       if (isCorroboratedByServerWithinWindow(rel, nowMs)) {
         recordEscalationEvidenceForEvent(rel, ev);
+        await revokeBudgetOnConfirmedRegression(db, sync, rel.flag, `Corroborated browser regression: ${reason}`);
         const escalated = await triggerEscalationIfNeeded(rel, sync);
         if (escalated) escalatedFlags.add(rel.flag);
       } else {
@@ -674,6 +680,7 @@ export async function processIngestEvents(
     // Server-side confirmed failure event
     rel.lastServerRegressionAt = nowIso;
     recordEscalationEvidenceForEvent(rel, ev);
+    await revokeBudgetOnConfirmedRegression(db, sync, rel.flag, `Confirmed server regression: ${reason}`);
 
     // Promote any uncorroborated browser events for the same flag within the last 10 minutes
     const freshPending = rel.pendingBrowserEvents.filter(
@@ -1110,6 +1117,18 @@ export function buildReleaseApiView(rel: ReleaseRecord, db?: ParachuteDbState) {
     casesCount: casesList.length,
     latestProof,
     proofHistory: proofsList.slice(-10).reverse(),
+    exposurePct:
+      rel.settings.mode === "released"
+        ? 100
+        : rel.settings.mode === "live"
+          ? (rel.settings.exposurePct ?? 100)
+          : 0,
+    activeBudget: db ? getActiveBudgetForFlag(db, rel.flag) : null,
+    budgetHistory: (db?.budgetHistory ?? [])
+      .filter((b) => b.spec.flag === rel.flag)
+      .slice(-10)
+      .reverse(),
+    lastConvergence: rel.lastConvergence ?? null,
     flagsmithSyncStatus: {
       pushedAt: rel.lastFlagsmithPushAt ?? rel.settings.updatedAt,
       sdkPickedUpAt: rel.sdkPickedUpAt ?? null,

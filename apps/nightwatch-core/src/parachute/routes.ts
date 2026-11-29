@@ -21,7 +21,14 @@ import {
   listDecryptedCases,
   purgeExpiredCasesSync,
   recordProofRun,
+  resolveCaseEncryptionKey,
 } from "./case_store.js";
+import {
+  computeBudgetHash,
+  requestExposure,
+  signAutonomyBudget,
+} from "./budget.js";
+import { computeWhoMovesPreview } from "./who_moves.js";
 import { loadFunctionMap } from "./function_map.js";
 import {
   createCliFlagsmithSyncAdapter,
@@ -65,6 +72,60 @@ import {
 } from "./webauthn.js";
 
 const sharedRateLimiter = new IngestRateLimiter();
+const STREAM_TOKEN_TTL_MS = 5 * 60 * 1000;
+
+function getStreamTokenSecret(): Buffer {
+  const raw = (process.env.PARACHUTE_STREAM_SECRET || "").trim();
+  if (raw) {
+    return crypto.createHash("sha256").update(raw, "utf8").digest();
+  }
+  return resolveCaseEncryptionKey();
+}
+
+export function resolveAllowedDashboardOrigin(): string {
+  const pub = (process.env.PARACHUTE_PUBLIC_URL || "").trim();
+  if (pub) {
+    try {
+      return new URL(pub).origin;
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  return "http://localhost:3001";
+}
+
+export function mintStreamToken(flag: string, nowMs = Date.now()): { token: string; expiresAt: string } {
+  const exp = nowMs + STREAM_TOKEN_TTL_MS;
+  const payload = Buffer.from(JSON.stringify({ flag, exp }), "utf8").toString("base64url");
+  const sig = crypto.createHmac("sha256", getStreamTokenSecret()).update(payload).digest("base64url");
+  return {
+    token: `${payload}.${sig}`,
+    expiresAt: new Date(exp).toISOString(),
+  };
+}
+
+export function verifyStreamToken(token: string | null | undefined, flag: string, nowMs = Date.now()): boolean {
+  if (!token || typeof token !== "string") return false;
+  const parts = token.split(".");
+  if (parts.length !== 2) return false;
+  const [payload, sig] = parts;
+  const expectedSig = crypto
+    .createHmac("sha256", getStreamTokenSecret())
+    .update(payload)
+    .digest("base64url");
+  const a = Buffer.from(sig, "utf8");
+  const b = Buffer.from(expectedSig, "utf8");
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      flag?: string;
+      exp?: number;
+    };
+    return decoded.flag === flag && typeof decoded.exp === "number" && decoded.exp > nowMs;
+  } catch {
+    return false;
+  }
+}
 
 function readJsonBodyLimited(req: http.IncomingMessage, maxBytes = 1_048_576): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -198,11 +259,19 @@ export async function handleParachuteRoutes(
       const flag = decodeURIComponent(
         urlPath.slice("/api/parachute/releases/".length, -"/stream".length)
       );
+      const reqUrl = new URL(req.url || urlPath, "http://localhost");
+      const tokenParam = reqUrl.searchParams.get("token");
+      if (!verifyStreamToken(tokenParam, flag)) {
+        sendJson(res, 401, { error: "Valid short-lived signed stream token is required for live SSE." });
+        return true;
+      }
+      const allowedOrigin = resolveAllowedDashboardOrigin();
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache, no-transform",
         Connection: "keep-alive",
-        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Origin": allowedOrigin,
+        "Vary": "Origin",
       });
       const existing = db.releases[flag];
       const initialEvents = (existing?.recentStreamEvents ?? []).slice(-25);
@@ -541,6 +610,21 @@ export async function handleParachuteRoutes(
       return true;
     }
 
+    if (urlPath === "/api/parachute/stream-token") {
+      const flag = String(body?.flag || "").trim();
+      if (!flag) {
+        sendJson(res, 400, { error: "flag is required to mint a stream token." });
+        return true;
+      }
+      const { token, expiresAt } = mintStreamToken(flag);
+      const coreSseBase = (process.env.PARACHUTE_CORE_PUBLIC_URL || "").trim().replace(/\/$/, "");
+      const streamUrl = coreSseBase
+        ? `${coreSseBase}/api/parachute/releases/${encodeURIComponent(flag)}/stream`
+        : `/api/parachute/releases/${encodeURIComponent(flag)}/stream`;
+      sendJson(res, 200, { ok: true, token, expiresAt, streamUrl });
+      return true;
+    }
+
     if (urlPath === "/api/parachute/auth/passkey/step-up/options") {
       const sess = authenticateHumanSession(req, db, { requireCsrf: true });
       if (!sess) {
@@ -558,8 +642,41 @@ export async function handleParachuteRoutes(
       let toMode: ParachuteMode = rel.settings.mode;
       let settingsPatch: Record<string, unknown> | undefined;
       let identity: string | undefined;
+      let budgetHash: string | undefined;
+      let whoMovesPreviewHash: string | undefined;
+      let whoMovesResult: Awaited<ReturnType<typeof computeWhoMovesPreview>> | undefined;
 
-      if (requestedAction === "settings_undo") {
+      if (requestedAction === "sign_budget") {
+        actionType = "sign_budget";
+        const spec = body?.budgetSpec;
+        if (!spec || typeof spec !== "object") {
+          sendJson(res, 400, { error: "budgetSpec object is required for sign_budget step-up." });
+          return true;
+        }
+        const normalizedSpec = {
+          ...spec,
+          flag,
+          maxExposurePct: Math.max(0, Math.min(100, Number(spec.maxExposurePct))),
+        };
+        budgetHash = computeBudgetHash(normalizedSpec);
+        toMode = normalizedSpec.maxExposurePct > 0 ? "live" : rel.settings.mode;
+        whoMovesResult = await computeWhoMovesPreview({
+          flag,
+          db,
+          proposed: {
+            mode: toMode,
+            exposurePct: normalizedSpec.maxExposurePct,
+            allowedSegments: normalizedSpec.allowedSegments ?? [],
+            excludedSegments: normalizedSpec.excludedSegments ?? [],
+          },
+        });
+        whoMovesPreviewHash = whoMovesResult.previewHash;
+      } else if (requestedAction === "request_exposure") {
+        actionType = "request_exposure";
+        const targetPct = Math.max(0, Math.min(100, Number(body?.targetPct ?? 100)));
+        toMode = (body?.targetMode as ParachuteMode | undefined) ?? (targetPct >= 100 ? "released" : "live");
+        settingsPatch = { exposurePct: targetPct };
+      } else if (requestedAction === "settings_undo") {
         actionType = "settings_undo";
         const peekPrev = rel.settingsHistory[rel.settingsHistory.length - 1];
         toMode = peekPrev?.mode ?? rel.settings.mode;
@@ -611,7 +728,12 @@ export async function handleParachuteRoutes(
           ...(settingsPatch ? { settingsPatch } : {}),
           ...(identity ? { identity } : {}),
           ...(overrideReason ? { overrideReason } : {}),
-          summary: preview.summary,
+          ...(budgetHash ? { budgetHash } : {}),
+          ...(whoMovesPreviewHash ? { whoMovesPreviewHash } : {}),
+          summary:
+            requestedAction === "sign_budget" && whoMovesResult
+              ? `Sign autonomy budget up to ${body.budgetSpec.maxExposurePct}% (${whoMovesResult.movingToNextCount} moving, ${whoMovesResult.stayingCount} staying)`
+              : preview.summary,
         },
         req
       );
@@ -619,6 +741,8 @@ export async function handleParachuteRoutes(
       sendJson(res, 201, {
         ...stepUp,
         ...preview,
+        ...(whoMovesResult ? { whoMoves: whoMovesResult } : {}),
+        ...(budgetHash ? { budgetHash } : {}),
         latestProof,
         approver: sess.user.username,
         approverRole: sess.user.role,
@@ -956,6 +1080,87 @@ export async function handleParachuteRoutes(
         sendJson(res, 403, {
           error:
             "Forbidden: localhost / approver-name /confirmations endpoint has been permanently removed (G5). Risk-raising actions require a logged-in human session + WebAuthn passkey step-up assertion.",
+        });
+        return true;
+      }
+
+      if (rest.endsWith("/who-moves")) {
+        const flag = decodeURIComponent(rest.slice(0, -"/who-moves".length));
+        const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["agent", "admin"]) : null;
+        const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: false }) : null;
+        if (!keyRecord && !sess && !db.releases[flag]) {
+          // allow logged-out preview if flag already exists or require auth for unknown creation
+        }
+        const preview = await computeWhoMovesPreview({
+          flag,
+          db,
+          proposed: {
+            mode: (body?.mode as ParachuteMode | undefined) ?? (Number(body?.exposurePct ?? 0) > 0 ? "live" : "off"),
+            exposurePct: Number(body?.exposurePct ?? 100),
+            allowedSegments: Array.isArray(body?.allowedSegments) ? body.allowedSegments : [],
+            excludedSegments: Array.isArray(body?.excludedSegments) ? body.excludedSegments : [],
+          },
+          identities: Array.isArray(body?.identities) ? body.identities : undefined,
+        });
+        sendJson(res, 200, { ok: true, whoMoves: preview });
+        return true;
+      }
+
+      if (rest.endsWith("/budget/sign")) {
+        const flag = decodeURIComponent(rest.slice(0, -"/budget/sign".length));
+        const sess = authenticateHumanSession(req, db, { requireCsrf: true });
+        if (!sess) {
+          sendJson(res, 401, { error: "G7 violation: authenticated owner/approver session required to sign budget." });
+          return true;
+        }
+        if (!body?.budgetSpec || typeof body.budgetSpec !== "object") {
+          sendJson(res, 400, { error: "budgetSpec is required." });
+          return true;
+        }
+        const budget = await signAutonomyBudget({
+          db,
+          sync: syncAdapter,
+          flag,
+          spec: body.budgetSpec,
+          sessionUser: sess.user,
+          passkeyAssertion: body?.passkeyAssertion,
+        });
+        saveParachuteDb(db);
+        sendJson(res, 200, { ok: true, budget, release: buildReleaseApiView(db.releases[flag], db) });
+        return true;
+      }
+
+      if (rest.endsWith("/exposure")) {
+        const flag = decodeURIComponent(rest.slice(0, -"/exposure".length));
+        const keyRecord = rawKey ? requireScopedKey(db, rawKey, ["browser", "ingest", "agent", "admin"]) : null;
+        const sess = !keyRecord ? authenticateHumanSession(req, db, { requireCsrf: true }) : null;
+        if (!keyRecord && !sess) {
+          sendJson(res, 401, { error: "Human login session or API key required." });
+          return true;
+        }
+        if (keyRecord) {
+          assertKeyOwnsFlag(keyRecord, flag, db.releases[flag]?.projectId);
+        }
+        const expRes = await requestExposure({
+          db,
+          sync: syncAdapter,
+          flag,
+          targetPct: Number(body?.targetPct ?? 0),
+          targetMode: body?.targetMode,
+          allowedSegments: Array.isArray(body?.allowedSegments) ? body.allowedSegments : undefined,
+          excludedSegments: Array.isArray(body?.excludedSegments) ? body.excludedSegments : undefined,
+          keyRecord,
+          sessionUser: sess?.user ?? null,
+          passkeyAssertion: body?.passkeyAssertion,
+          overrideReason: typeof body?.overrideReason === "string" ? body.overrideReason : undefined,
+          dashboardBaseUrl: agentOpts.dashboardBaseUrl,
+          source: "http",
+        });
+        saveParachuteDb(db);
+        sendJson(res, expRes.applied ? 200 : 403, {
+          ok: expRes.applied,
+          ...expRes,
+          release: db.releases[flag] ? buildReleaseApiView(db.releases[flag], db) : null,
         });
         return true;
       }

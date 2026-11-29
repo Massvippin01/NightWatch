@@ -401,5 +401,69 @@ def test_input_capture_only_failures_redacted_allowlist_and_side_effects_guard()
     assert "capturedCase" not in reg_se
 
 
+def test_exposure_pct_and_segment_boundaries():
+    events: list[dict] = []
+    client = ParachuteClient(on_event=events.append)
+    client.set_static_config(
+        "py_checkout_v2",
+        {
+            "mode": "live",
+            "exposurePct": 25,
+            "allowedSegments": [{"trait": "user_type", "value": "logged_in"}],
+            "excludedSegments": [{"trait": "user_type", "value": "guest"}],
+        },
+    )
+
+    # Excluded guest users stay on current regardless of identity bucket
+    for i in range(40):
+        out = client.release(
+            "py_checkout_v2",
+            current=lambda: "old",
+            next=lambda _ctx: "new",
+            side_effects="none",
+            identity=f"guest-{i}",
+            traits={"user_type": "guest"},
+        )
+        assert out == "old"
+
+    # Non-allowed segment stays on current
+    out_trial = client.release(
+        "py_checkout_v2",
+        current=lambda: "old",
+        next=lambda _ctx: "new",
+        side_effects="none",
+        identity="trial-1",
+        traits={"user_type": "trial"},
+    )
+    assert out_trial == "old"
+
+    # Logged-in cohort receives deterministic ~25% exposure
+    moved = 0
+    for i in range(400):
+        ident = f"py-member-{i}"
+        traits = {"user_type": "logged_in"}
+        first = client.release(
+            "py_checkout_v2",
+            current=lambda: "old",
+            next=lambda _ctx: "new",
+            side_effects="none",
+            identity=ident,
+            traits=traits,
+        )
+        second = client.release(
+            "py_checkout_v2",
+            current=lambda: "old",
+            next=lambda _ctx: "new",
+            side_effects="none",
+            identity=ident,
+            traits=traits,
+        )
+        assert first == second
+        if first == "new":
+            moved += 1
+    assert 60 < moved < 140
+
+
+
 
 

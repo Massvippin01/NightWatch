@@ -14,6 +14,7 @@ import {
 } from "./release-room/ReleaseShadowFailuresUsersTabs";
 import { FullParachuteSettings, ReleaseSettingsTab } from "./release-room/ReleaseSettingsTab";
 import { PasskeyStepUpModal, type StepUpRequest } from "./PasskeyStepUpModal";
+import { BudgetBar, BudgetComposerModal, type SignedAutonomyBudgetView } from "./BudgetComposer";
 import { fetchParachuteSession, parachuteFetch, type ParachuteSessionUser } from "@/lib/parachuteAuth";
 import { formatFeatureTitle, PlainRolloutDetail } from "@/lib/plain";
 
@@ -100,6 +101,9 @@ interface ParachuteReleaseDetail {
     sdkPickedUpAt?: string | null;
     liveInFlagsmith: boolean;
   };
+  exposurePct?: number;
+  activeBudget?: SignedAutonomyBudgetView | null;
+  lastConvergence?: { expectedMoved: number; observedMoved: number; message: string } | null;
 }
 
 export function ReleaseDetailView({ id }: { id: string }) {
@@ -111,6 +115,7 @@ export function ReleaseDetailView({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [sessionUser, setSessionUser] = useState<ParachuteSessionUser | null>(null);
   const [stepUpRequest, setStepUpRequest] = useState<StepUpRequest | null>(null);
+  const [budgetComposerOpen, setBudgetComposerOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -149,6 +154,12 @@ export function ReleaseDetailView({ id }: { id: string }) {
     };
     refreshSess();
     window.addEventListener("parachute-session-changed", refreshSess);
+    if (typeof window !== "undefined") {
+      const qs = new URLSearchParams(window.location.search);
+      if (qs.get("approve_budget") === "1") {
+        setBudgetComposerOpen(true);
+      }
+    }
     return () => window.removeEventListener("parachute-session-changed", refreshSess);
   }, []);
 
@@ -294,6 +305,18 @@ export function ReleaseDetailView({ id }: { id: string }) {
           </a>
         )}
       </div>
+
+      {/* Release Autonomy Budget Bar (G7) */}
+      {rel && (
+        <BudgetBar
+          flag={flagName}
+          exposurePct={rel.exposurePct ?? 0}
+          budget={rel.activeBudget ?? null}
+          latestProof={rel.latestProof ?? null}
+          convergence={rel.lastConvergence ?? null}
+          onOpenComposer={() => setBudgetComposerOpen(true)}
+        />
+      )}
 
       {/* 6+1 Release Room Tab Bar */}
       <div
@@ -442,6 +465,15 @@ export function ReleaseDetailView({ id }: { id: string }) {
       )}
 
       {activeTab === "agent" && <AgentInboxPanel flag={flagName} />}
+
+      <BudgetComposerModal
+        open={budgetComposerOpen}
+        flag={flagName}
+        user={sessionUser}
+        initialPct={rel?.activeBudget?.spec.maxExposurePct ?? 25}
+        onClose={() => setBudgetComposerOpen(false)}
+        onSigned={load}
+      />
 
       <PasskeyStepUpModal
         request={stepUpRequest}

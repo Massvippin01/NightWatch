@@ -86,6 +86,16 @@ export function normalizeFlagConfig(raw: unknown): ParachuteFlagConfig | null {
         obj.capture && typeof obj.capture === "object"
           ? (obj.capture as ParachuteFlagConfig["capture"])
           : undefined,
+      exposurePct:
+        typeof obj.exposurePct === "number"
+          ? Math.max(0, Math.min(100, obj.exposurePct))
+          : undefined,
+      allowedSegments: Array.isArray(obj.allowedSegments)
+        ? (obj.allowedSegments as ParachuteFlagConfig["allowedSegments"])
+        : undefined,
+      excludedSegments: Array.isArray(obj.excludedSegments)
+        ? (obj.excludedSegments as ParachuteFlagConfig["excludedSegments"])
+        : undefined,
       version: typeof obj.version === "number" ? obj.version : undefined,
     };
   } catch {

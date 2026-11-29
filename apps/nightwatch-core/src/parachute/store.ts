@@ -197,6 +197,12 @@ export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState
       auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : [],
       cases: parsed.cases && typeof parsed.cases === "object" ? parsed.cases : {},
       proofs: parsed.proofs && typeof parsed.proofs === "object" ? parsed.proofs : {},
+      budgets: parsed.budgets && typeof parsed.budgets === "object" ? parsed.budgets : {},
+      budgetHistory: Array.isArray(parsed.budgetHistory) ? parsed.budgetHistory : [],
+      recentIdentities:
+        parsed.recentIdentities && typeof parsed.recentIdentities === "object"
+          ? parsed.recentIdentities
+          : {},
       updatedAt: parsed.updatedAt || new Date().toISOString(),
     };
   } catch {
@@ -212,6 +218,9 @@ export function loadParachuteDb(dbPath = getParachuteDbPath()): ParachuteDbState
       auditLog: [],
       cases: {},
       proofs: {},
+      budgets: {},
+      budgetHistory: [],
+      recentIdentities: {},
       updatedAt: new Date().toISOString(),
     };
   }
@@ -478,6 +487,13 @@ export function serializeSettingsForFlagsmith(settings: ParachuteSettings): stri
       ? { learnedContractNullMinSamples: settings.learnedContractNullMinSamples }
       : {}),
     ...(settings.capture ? { capture: settings.capture } : {}),
+    ...(settings.exposurePct !== undefined ? { exposurePct: settings.exposurePct } : {}),
+    ...(settings.allowedSegments && settings.allowedSegments.length > 0
+      ? { allowedSegments: settings.allowedSegments }
+      : {}),
+    ...(settings.excludedSegments && settings.excludedSegments.length > 0
+      ? { excludedSegments: settings.excludedSegments }
+      : {}),
     autoActions: settings.autoActions,
     version: settings.version,
   };

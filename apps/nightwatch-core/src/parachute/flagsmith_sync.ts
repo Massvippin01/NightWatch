@@ -10,6 +10,7 @@ import {
   getOrCreateMetric,
   getOrCreateSegment,
   patchEnvironmentFeatureConfig,
+  pushFlagsmithCodeReferences,
   reportFeatureHealthFromEnv,
   setIdentityFeatureConfig,
 } from "../flagsmith.js";
@@ -60,6 +61,11 @@ export interface FlagsmithSyncAdapter {
     flag: string;
     status: "healthy" | "unhealthy";
     reasonText: string;
+  }): Promise<void>;
+  pushCodeReferences?(params: {
+    repositoryUrl: string;
+    revision: string;
+    codeReferences: Array<{ feature_name: string; file_path: string; line_number: number }>;
   }): Promise<void>;
   archiveFlag?(flag: string, featureId?: number): Promise<void>;
 }
@@ -190,6 +196,18 @@ export function createCliFlagsmithSyncAdapter(): FlagsmithSyncAdapter {
       });
     },
 
+    async pushCodeReferences({ repositoryUrl, revision, codeReferences }) {
+      const projectId = getProjectId();
+      await pushFlagsmithCodeReferences(projectId, {
+        repositoryUrl,
+        revision,
+        codeReferences: codeReferences.map((c) => ({
+          ...c,
+          feature_name: toCompanionFlagName(c.feature_name),
+        })),
+      });
+    },
+
     async archiveFlag(flag, featureId) {
       const companionFlag = toCompanionFlagName(flag);
       const envKey = getEnvKey();
@@ -222,6 +240,7 @@ export function createNoopFlagsmithSyncAdapter(): FlagsmithSyncAdapter {
     },
     async removeSegmentStop() {},
     async reportFeatureHealth() {},
+    async pushCodeReferences() {},
     async archiveFlag() {},
   };
 }

@@ -158,6 +158,8 @@ export function computeChangeBindingHash(params: {
   settingsPatch?: Record<string, unknown>;
   identity?: string;
   overrideReason?: string;
+  budgetHash?: string;
+  whoMovesPreviewHash?: string;
 }): string {
   const normalized = canonicalSort({
     flag: params.flag,
@@ -167,50 +169,55 @@ export function computeChangeBindingHash(params: {
     settingsPatch: params.settingsPatch ?? {},
     identity: params.identity ?? "",
     ...(params.overrideReason?.trim() ? { overrideReason: params.overrideReason.trim() } : {}),
+    ...(params.budgetHash ? { budgetHash: params.budgetHash } : {}),
+    ...(params.whoMovesPreviewHash ? { whoMovesPreviewHash: params.whoMovesPreviewHash } : {}),
   });
   return crypto.createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
 }
 
+/**
+ * Derive WebAuthn rpID & expectedOrigins ONLY from PARACHUTE_PUBLIC_URL when set (Requirement #5:
+ * prevents header-spoofing in hosted deployments on Vercel + Render).
+ * Falls back to local ephemeral localhost only when PARACHUTE_PUBLIC_URL is unset in local dev/tests.
+ */
 export function resolveRpContext(req: Pick<http.IncomingMessage, "headers">): {
   rpID: string;
   expectedOrigins: string[];
 } {
-  const originHeader =
-    typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
-  const fwdHostHeader =
-    typeof req.headers["x-forwarded-host"] === "string"
-      ? req.headers["x-forwarded-host"].trim()
-      : "";
-  const clientHostHeader =
-    typeof req.headers["x-nightwatch-client-host"] === "string"
-      ? req.headers["x-nightwatch-client-host"].trim()
-      : "";
-  const hostHeader = typeof req.headers.host === "string" ? req.headers.host.trim() : "localhost";
+  const publicUrlRaw = (process.env.PARACHUTE_PUBLIC_URL || "").trim();
+  if (publicUrlRaw) {
+    const parsed = new URL(publicUrlRaw);
+    const rpID = parsed.hostname === "127.0.0.1" ? "127.0.0.1" : parsed.hostname;
+    return {
+      rpID,
+      expectedOrigins: [parsed.origin],
+    };
+  }
 
-  const expectedOrigins = new Set<string>();
-  let rpID = "localhost";
+  if (process.env.NODE_ENV === "production") {
+    throw new ParachuteAuthError(
+      500,
+      "PARACHUTE_PUBLIC_URL must be configured in production so WebAuthn rpID/origin never trust request headers."
+    );
+  }
 
-  if (originHeader) {
-    try {
-      const u = new URL(originHeader);
-      rpID = u.hostname;
-      expectedOrigins.add(u.origin);
-    } catch {}
-  } else {
-    const chosenHost = fwdHostHeader || clientHostHeader || hostHeader || "localhost";
-    const hostname = chosenHost.split(":")[0] || "localhost";
-    rpID = hostname === "127.0.0.1" ? "127.0.0.1" : hostname;
-    expectedOrigins.add(`http://${chosenHost}`);
+  // Local non-production fallback: map loopback 127.0.0.1 to 'localhost' because WebAuthn rejects IP rpIDs
+  const hostHeader = typeof req.headers.host === "string" ? req.headers.host.trim() : "localhost:3001";
+  const rawHostname = hostHeader.split(":")[0] || "localhost";
+  const rpID = rawHostname === "127.0.0.1" ? "localhost" : rawHostname;
+  const originHeader = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+  const origins = new Set<string>([`http://${hostHeader}`]);
+  if (rawHostname === "127.0.0.1") {
+    origins.add("http://localhost:3001");
+    origins.add("http://localhost:3000");
   }
-  if (clientHostHeader) {
-    expectedOrigins.add(`http://${clientHostHeader}`);
-    const ch = clientHostHeader.split(":")[0];
-    if (ch) rpID = ch;
+  if (originHeader.startsWith("http://localhost:")) {
+    origins.add(originHeader);
   }
-  if (expectedOrigins.size === 0) {
-    expectedOrigins.add("http://localhost:3001");
-  }
-  return { rpID, expectedOrigins: Array.from(expectedOrigins) };
+  return {
+    rpID,
+    expectedOrigins: Array.from(origins),
+  };
 }
 
 function storeWebAuthnChallenge(
@@ -422,6 +429,8 @@ export async function beginPasskeyStepUp(
     settingsPatch?: Record<string, unknown>;
     identity?: string;
     overrideReason?: string;
+    budgetHash?: string;
+    whoMovesPreviewHash?: string;
     summary: string;
   },
   req: Pick<http.IncomingMessage, "headers">
@@ -448,6 +457,8 @@ export async function beginPasskeyStepUp(
     settingsPatch: params.settingsPatch,
     identity: params.identity,
     overrideReason: params.overrideReason,
+    budgetHash: params.budgetHash,
+    whoMovesPreviewHash: params.whoMovesPreviewHash,
   });
 
   const options = await generateAuthenticationOptions({
@@ -495,8 +506,10 @@ export async function verifyPasskeyStepUpAssertion(
     settingsPatch?: Record<string, unknown>;
     identity?: string;
     overrideReason?: string;
+    budgetHash?: string;
+    whoMovesPreviewHash?: string;
   }
-): Promise<{ verifiedBy: UserAccountRecord; bindingHash: string }> {
+): Promise<{ verifiedBy: UserAccountRecord; bindingHash: string; credentialId: string }> {
   if (user.role !== "owner" && user.role !== "approver") {
     throw new ParachuteAuthError(
       403,
@@ -568,5 +581,5 @@ export async function verifyPasskeyStepUpAssertion(
 
   ch.consumedAt = new Date(nowMs).toISOString();
   cred.counter = verification.authenticationInfo.newCounter;
-  return { verifiedBy: user, bindingHash: expectedHash };
+  return { verifiedBy: user, bindingHash: expectedHash, credentialId: cred.id };
 }

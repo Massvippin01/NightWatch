@@ -1,5 +1,6 @@
 import * as readline from "node:readline";
 import { buildReleaseApiView } from "../brain.js";
+import { requestExposure } from "../budget.js";
 import { createCliFlagsmithSyncAdapter, type FlagsmithSyncAdapter } from "../flagsmith_sync.js";
 import { loadParachuteDb, saveParachuteDb } from "../store.js";
 import type { ParachuteApiKeyRecord } from "../types.js";
@@ -103,14 +104,28 @@ export const PARACHUTE_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: "raise_risk",
     description:
-      "Never raises risk directly (SPEC G5); returns a human Dashboard Approve link & creates a pending proposal.",
+      "Request or propose raising release exposure via G7 enforcement. Inside an active signed budget, executes safely via Flagsmith CLI; otherwise returns an approval link.",
     inputSchema: {
       type: "object",
       properties: {
         flag: { type: "string" },
         targetMode: { type: "string", enum: ["shadow", "live", "released"] },
+        targetPct: { type: "number" },
       },
       required: ["flag"],
+    },
+  },
+  {
+    name: "request_exposure",
+    description:
+      "Request a specific live exposure percentage (0-100) enforced against the human-signed G7 autonomy budget.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        flag: { type: "string" },
+        targetPct: { type: "number" },
+      },
+      required: ["flag", "targetPct"],
     },
   },
 ];
@@ -248,15 +263,47 @@ export async function handleMcpJsonRpc(
       }
 
       case "raise_risk": {
+        const flag = String(args.flag || "");
+        const targetPct = typeof args.targetPct === "number" ? args.targetPct : args.targetMode === "released" ? 100 : undefined;
+        if (targetPct !== undefined) {
+          const expRes = await requestExposure({
+            db,
+            sync,
+            flag,
+            targetPct,
+            targetMode: args.targetMode,
+            keyRecord: agentKey,
+            dashboardBaseUrl: deps.agentOpts?.dashboardBaseUrl,
+            source: "mcp",
+          });
+          saveParachuteDb(db);
+          payload = expRes;
+          break;
+        }
         const res = agentProposeRaiseRiskInstead(
           db,
-          String(args.flag || ""),
+          flag,
           args.targetMode || "live",
           "mcp-agent",
           deps.agentOpts
         );
         saveParachuteDb(db);
         payload = res;
+        break;
+      }
+
+      case "request_exposure": {
+        const expRes = await requestExposure({
+          db,
+          sync,
+          flag: String(args.flag || ""),
+          targetPct: Number(args.targetPct ?? 0),
+          keyRecord: agentKey,
+          dashboardBaseUrl: deps.agentOpts?.dashboardBaseUrl,
+          source: "mcp",
+        });
+        saveParachuteDb(db);
+        payload = expRes;
         break;
       }
 

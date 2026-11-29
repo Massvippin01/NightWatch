@@ -21,7 +21,15 @@ import { fetchParachuteSession, parachuteFetch, type ParachuteSessionUser } from
 interface AgentProposalView {
   id: string;
   flag: string;
-  kind: "setup_shadow" | "mark_noise" | "draft_fix" | "go_live" | "release" | "cleanup_pr";
+  kind:
+    | "setup_shadow"
+    | "mark_noise"
+    | "draft_fix"
+    | "go_live"
+    | "release"
+    | "cleanup_pr"
+    | "budget_request"
+    | "raise_exposure";
   title: string;
   reason: string;
   evidenceSummary: string;
@@ -69,6 +77,7 @@ interface AgentActivityView {
   actor: string;
   model?: string;
   cached?: boolean;
+  budgetStatus?: "inside_budget" | "needs_human" | "lower_risk";
 }
 
 interface AgentTimeSavedView {
@@ -415,15 +424,25 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={busyId === prop.id}
-                      onClick={() => handleApproveClick(prop)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Approve
-                    </button>
+                    {prop.kind === "budget_request" ? (
+                      <Link
+                        href={`/releases/${encodeURIComponent(prop.flag)}?approve_budget=1`}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition-colors"
+                      >
+                        <ShieldAlert className="h-3.5 w-3.5" />
+                        Review &amp; Sign Budget
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyId === prop.id}
+                        onClick={() => handleApproveClick(prop)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Approve
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={busyId === prop.id}
@@ -563,6 +582,30 @@ export function AgentInboxPanel({ flag }: { flag?: string }) {
                       {entry.model && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 dark:bg-purple-500/20 dark:text-purple-300">
                           {entry.model}{entry.cached ? " (cached)" : ""}
+                        </span>
+                      )}
+                      {entry.budgetStatus === "inside_budget" && (
+                        <span
+                          data-testid="badge-inside-budget"
+                          className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                        >
+                          inside budget (did it alone)
+                        </span>
+                      )}
+                      {entry.budgetStatus === "needs_human" && (
+                        <span
+                          data-testid="badge-needs-human"
+                          className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                        >
+                          needs you 🔐
+                        </span>
+                      )}
+                      {entry.budgetStatus === "lower_risk" && (
+                        <span
+                          data-testid="badge-lower-risk"
+                          className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300"
+                        >
+                          lowered risk
                         </span>
                       )}
                     </div>

@@ -1454,3 +1454,37 @@ export async function executePreflightHttpStep(params: {
     ok: res.status >= 200 && res.status < 400,
   };
 }
+
+/**
+ * Push code references (pc_<flag> call sites) to open-source Flagsmith via Flagsmith CLI.
+ * Verified against Flagsmith OSS `projects/code_references/urls.py` (`POST /api/v1/projects/<id>/code-references/`).
+ */
+export async function pushFlagsmithCodeReferences(
+  projectId: number,
+  params: {
+    repositoryUrl: string;
+    revision: string;
+    vcsProvider?: "GITHUB" | "GITLAB" | "BITBUCKET";
+    codeReferences: Array<{
+      feature_name: string;
+      file_path: string;
+      line_number: number;
+    }>;
+  },
+  cliOpts: FlagsmithCliOptions = {}
+): Promise<{ ok: boolean; count: number }> {
+  if (params.codeReferences.length === 0) {
+    return { ok: true, count: 0 };
+  }
+  await flagsmithCliApi(`/api/v1/projects/${projectId}/code-references/`, {
+    ...cliOpts,
+    method: "POST",
+    body: {
+      repository_url: params.repositoryUrl,
+      vcs_provider: params.vcsProvider ?? "GITHUB",
+      revision: params.revision,
+      code_references: params.codeReferences,
+    },
+  });
+  return { ok: true, count: params.codeReferences.length };
+}

@@ -680,6 +680,29 @@ Closed 6 correctness/latency holes discovered during SDK review, each verified w
 
 ---
 
+## Phase W2 Release (Who-Moves, Signed Autonomy Budget G7, Hosting Security & Code References)
+- **Who-Moves Simulator ([who_moves.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/who_moves.ts))**:
+  - Samples up to `5,000` recent non-synthetic real identities from Postgres `experimentation_sdkexperimentationevent` + Core telemetry cache (`recordObservedRealIdentity`).
+  - Evaluates EVERY sampled identity under **CURRENT** and **PROPOSED** configs via **Flagsmith's local-evaluation engine** (`@flagsmith/nodejs` `getEvaluationResult`), computing per-segment counts (`<= 5` sample identities per group), `movingToNextCount`, `stayingCount`, and post-apply exposure verification (`"expected N, moved M, matched|converging|mismatch"`).
+- **SDK Exposure Targeting ([packages/sdk/src/release.ts](file:///c:/Users/massv/Desktop/NightWatch/packages/sdk/src/release.ts), [config.ts](file:///c:/Users/massv/Desktop/NightWatch/packages/sdk/src/config.ts), [sdk-python/parachute_sdk/release.py](file:///c:/Users/massv/Desktop/NightWatch/sdk-python/parachute_sdk/release.py))**:
+  - Added deterministic FNV-1a `exposurePct` bucketing alongside `allowedSegments` and `excludedSegments` parity across TS & Python SDKs (`budget_exposure.test.ts`, `test_parachute.py`).
+- **Signed Autonomy Budget G7 & Atomic Mutex ([budget.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/budget.ts), [webauthn.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/webauthn.ts), [routes.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/routes.ts), [agent/mcp.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/agent/mcp.ts), [cli.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/cli.ts))**:
+  - Canonical SHA-256 `budgetHash` + `whoMovesPreviewHash` bound into WebAuthn passkey step-up (`sign_budget`).
+  - Single server-side path `requestExposure()` with `withFlagExposureLock` per-flag atomic mutex enforced across HTTP routes, CLI, MCP, Jumpmaster, and Dashboard chat; blocks tampered budgets, replayed/wrong-budget assertions, viewer passkeys, expired budgets, `strictMode`, and concurrent overshoots; confirmed server regressions immediately revoke active budgets and lower exposure (immune to `500` forged `browser`-key events).
+- **Hosting Security & SSE Stream Tokens ([webauthn.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/webauthn.ts), [routes.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/routes.ts), [api.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/api.ts), [ReleaseLiveTab.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/release-room/ReleaseLiveTab.tsx))**:
+  - `resolveRpContext` derives `rpID` and `expectedOrigins` strictly from `PARACHUTE_PUBLIC_URL` when set (throwing `500` if unset in production).
+  - `/stream` verifies HMAC-signed short-lived stream tokens (`POST /api/parachute/stream-token`), disables `withCredentials`, reconnects with exponential backoff, and locks `Access-Control-Allow-Origin` to the configured Dashboard origin.
+- **Dashboard Budget UI & Media ([BudgetComposer.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/BudgetComposer.tsx), [ReleaseDetailView.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/ReleaseDetailView.tsx), [AgentInboxPanel.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/AgentInboxPanel.tsx), [ParachuteOverviewSection.tsx](file:///c:/Users/massv/Desktop/NightWatch/apps/dashboard/src/components/ParachuteOverviewSection.tsx))**:
+  - Built Budget Bar, Budget Composer modal with live Who-Moves preview & passkey signing, `budget_request` inbox cards, and `inside budget (did it alone)` / `needs you 🔐` badges.
+- **Flagsmith OSS Code References ([flagsmith.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/flagsmith.ts), [flagsmith_sync.ts](file:///c:/Users/massv/Desktop/NightWatch/apps/nightwatch-core/src/parachute/flagsmith_sync.ts))**:
+  - Verified OSS Flagsmith endpoint `POST /api/v1/projects/<id>/code-references/` in container source and wired `pushFlagsmithCodeReferences` via `flagsmithCliApi`.
+- **Verification ([docs/release-budget.md](docs/release-budget.md))**:
+  - `pnpm -r build`, `pnpm test` (`packages/stats` 2/2, `packages/sdk` 41/41, `packages/ai` 5/5, `apps/nightwatch-core` 117/117), `pytest sdk-python/tests/test_parachute.py` (9/9), and `pytest apps/dashboard/e2e/test_w2_release_budget.py` (1/1 in `14.33s` with Chromium CDP WebAuthn virtual authenticator) all passed; captured [docs/w2-budget-composer.png](docs/w2-budget-composer.png), [docs/w2-budget-revoked.png](docs/w2-budget-revoked.png), and [docs/w2-budget-signing.gif](docs/w2-budget-signing.gif).
+
+**PHASE W2 RELEASE: PASSED**
+
+---
+
 - **Phase 1 — Foundations**: PASSED. Monorepo scaffolded; shared, stats, and flagsmith-client packages built and tested; demo-shop running on port 3000 with cookie identity and server-side flag evaluation; simulator ran 200 users leaving exactly 5.5% (~5%) on treatment; Postgres read-only user query verified `$flag_exposure`, `checkout_view`, `checkout`, and `error` events.
 - **Phase 2 — The Guard**: Watch loop, SQL brake, stats port + tests, rules + tests, kill, ramp, ship, pause, abandon, GitHub commands/reactions with permission check, status comment with sparklines, not-your-fault, SRM alarm, state file + resume.
 - **Phase 3 — Wow**: Dashboard (2 pages), CLI polish (`init`, `status --json`), agent skill, impact numbers, time-to-decision estimate, AI explanation with redaction & provider chain.

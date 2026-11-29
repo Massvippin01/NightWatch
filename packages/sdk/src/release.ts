@@ -48,6 +48,47 @@ interface AsyncFlagScope {
   returnedAtMs?: number;
 }
 
+function matchesSegmentRule(
+  traits: Record<string, string | number | boolean>,
+  rules: Array<{ trait: string; value: string }> | undefined
+): boolean {
+  if (!rules || rules.length === 0) return false;
+  return rules.some((r) => String(traits?.[r.trait] ?? "") === String(r.value));
+}
+
+function hashExposureBucket(flag: string, identity: string): number {
+  let h = 2166136261;
+  const key = `${flag}:${identity}`;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 10_000) / 100;
+}
+
+export function isIdentityEligibleForNext(
+  flag: string,
+  identity: string,
+  traits: Record<string, string | number | boolean>,
+  cfg: ParachuteFlagConfig
+): boolean {
+  if (matchesSegmentRule(traits, cfg.excludedSegments)) {
+    return false;
+  }
+  if (cfg.allowedSegments && cfg.allowedSegments.length > 0) {
+    if (!matchesSegmentRule(traits, cfg.allowedSegments)) {
+      return false;
+    }
+  }
+  if (typeof cfg.exposurePct === "number") {
+    if (cfg.exposurePct <= 0) return false;
+    if (cfg.exposurePct < 100 && hashExposureBucket(flag, identity) >= cfg.exposurePct) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Main Parachute client implementing differential failure, commit points,
  * noise-cancelled shadow verification, learned schema contracts, ALS async
@@ -240,6 +281,11 @@ export class ParachuteClient {
 
     if (cfg.mode === "shadow") {
       return await this.runShadow(flag, spec, cfg, identity, traits);
+    }
+
+    // G7 Budget / Segment / Percentage Exposure targeting on live/released
+    if (cfg.mode === "live" && !isIdentityEligibleForNext(flag, identity, traits, cfg)) {
+      return await invokeCurrent();
     }
 
     // mode === "live" | "released"

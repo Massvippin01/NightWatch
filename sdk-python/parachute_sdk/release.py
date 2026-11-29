@@ -481,6 +481,23 @@ class ParachuteClient:
             return current_val
 
         # live / released
+        if mode == "live":
+            excl = cfg.get("excludedSegments") or []
+            if any(str(tr.get(r.get("trait", ""), "")) == str(r.get("value", "")) for r in excl):
+                return invoke_current()
+            allow = cfg.get("allowedSegments") or []
+            if allow and not any(str(tr.get(r.get("trait", ""), "")) == str(r.get("value", "")) for r in allow):
+                return invoke_current()
+            exp_pct = cfg.get("exposurePct")
+            if isinstance(exp_pct, (int, float)):
+                if exp_pct <= 0:
+                    return invoke_current()
+                if exp_pct < 100:
+                    h = 2166136261
+                    for ch in f"{flag}:{identity}":
+                        h = ((h ^ ord(ch)) * 16777619) & 0xFFFFFFFF
+                    if (h % 10000) / 100.0 >= float(exp_pct):
+                        return invoke_current()
         ctx = ReleaseContext(
             _on_late_commit=lambda: self._emit({
                 "flag": flag,

@@ -150,6 +150,11 @@ export interface CapturePolicyConfig {
   allowWithSideEffects?: boolean;
 }
 
+export interface SegmentRuleSpec {
+  trait: string;
+  value: string;
+}
+
 export interface ParachuteSettings {
   mode: ParachuteMode;
   shadowSample: number;
@@ -174,6 +179,9 @@ export interface ParachuteSettings {
   learnedContractMinSamples?: number;
   learnedContractNullMinSamples?: number;
   capture?: CapturePolicyConfig;
+  exposurePct?: number;
+  allowedSegments?: SegmentRuleSpec[];
+  excludedSegments?: SegmentRuleSpec[];
   autoActions: AutoActionConfig;
   notifications?: {
     slack?: boolean;
@@ -383,6 +391,123 @@ export interface ProofRunRecord {
   caseResults?: ProofCaseResult[];
 }
 
+export interface SampledRealIdentity {
+  identifier: string;
+  traits: Record<string, string | number | boolean>;
+  seenAt: string;
+}
+
+export interface WhoMovesGroup {
+  segmentKey: string;
+  total: number;
+  currentlyOnNext: number;
+  proposedOnNext: number;
+  movingToNext: number;
+  movingOffNext: number;
+  staying: number;
+  sampleMovingIdentities: string[];
+  sampleStayingIdentities: string[];
+}
+
+export interface WhoMovesPreview {
+  flag: string;
+  sampledTotal: number;
+  currentlyOnNext: number;
+  proposedOnNext: number;
+  movingToNextCount: number;
+  movingOffNextCount: number;
+  stayingCount: number;
+  bySegment: WhoMovesGroup[];
+  sampleMovingIdentities: string[];
+  sampleStayingIdentities: string[];
+  evaluatedByEngine: "flagsmith-engine";
+  previewHash: string;
+  generatedAt: string;
+}
+
+export interface WhoMovesConvergence {
+  flag: string;
+  expectedMoved: number;
+  observedMoved: number;
+  status: "converging" | "matched" | "mismatch";
+  message: string;
+  checkedAt: string;
+}
+
+export interface AutonomyBudgetSpec {
+  id: string;
+  flag: string;
+  maxExposurePct: number;
+  allowedSegments: SegmentRuleSpec[];
+  excludedSegments: SegmentRuleSpec[];
+  startsAt: string;
+  expiresAt: string;
+  stepPolicy: {
+    stepSizes: number[];
+    minHoldMinutes: number;
+  };
+  requiredProof: {
+    proofGatePass: boolean;
+    shadowMinRuns: number;
+    zeroConfirmedRegressions: boolean;
+  };
+  autoStop: {
+    confirmedUsers: number;
+    regressionRatePct: number;
+    revokeOnConfirmedRegression: boolean;
+  };
+  strictMode?: boolean;
+}
+
+export interface BudgetStepRecord {
+  id: string;
+  timestamp: string;
+  fromPct: number;
+  toPct: number;
+  actor: string;
+  mode: "inside_budget" | "needs_human" | "passkey_step" | "lower_risk";
+  verified: boolean;
+  verificationMessage?: string;
+}
+
+export interface SignedAutonomyBudget {
+  spec: AutonomyBudgetSpec;
+  budgetHash: string;
+  whoMovesPreviewHash: string;
+  whoMovesSummary: {
+    sampledTotal: number;
+    movingToNextCount: number;
+    stayingCount: number;
+    bySegment: Array<{
+      segmentKey: string;
+      movingToNext: number;
+      sampleIdentities: string[];
+    }>;
+  };
+  signedBy: string;
+  signedByRole: "owner" | "approver";
+  credentialId: string;
+  signedAt: string;
+  status: "active" | "revoked" | "expired" | "superseded";
+  revokedAt?: string;
+  revokedReason?: string;
+  lastStepAt?: string;
+  stepsUsed: BudgetStepRecord[];
+}
+
+export interface RequestExposureResult {
+  applied: boolean;
+  status: "applied_inside_budget" | "applied_human_passkey" | "lowered" | "needs_human" | "hold_wait" | "revoked";
+  flag: string;
+  fromPct: number;
+  toPct: number;
+  reason: string;
+  approvalUrl?: string;
+  budget?: SignedAutonomyBudget | null;
+  whoMoves?: WhoMovesPreview;
+  verification?: WhoMovesConvergence;
+}
+
 export interface ReleaseRecord {
   flag: string;
   projectId: number;
@@ -424,6 +549,7 @@ export interface ReleaseRecord {
   escalations: EscalationActionRecord[];
   recentStreamEvents?: LiveStreamEventRecord[];
   learnedInputShape?: LearnedInputShape;
+  lastConvergence?: WhoMovesConvergence;
   lastFlagsmithPushAt?: string;
   sdkPickedUpAt?: string;
   updatedAt: string;
@@ -441,6 +567,9 @@ export interface ParachuteDbState {
   auditLog?: AuditEntryRecord[];
   cases?: Record<string, EncryptedCaseRecord[]>;
   proofs?: Record<string, ProofRunRecord[]>;
+  budgets?: Record<string, SignedAutonomyBudget>;
+  budgetHistory?: SignedAutonomyBudget[];
+  recentIdentities?: Record<string, SampledRealIdentity[]>;
   updatedAt: string;
 }
 

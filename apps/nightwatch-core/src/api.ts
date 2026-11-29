@@ -4,7 +4,7 @@ import { evaluateBrakeRules, getDefaultRulesConfig } from "./rules.js";
 import { formatAffectedUsersCsv, getAffectedUsersReport } from "./events.js";
 import { buildReleaseHistorySummary } from "./memory.js";
 import { evaluateReleaseWindow } from "./policy.js";
-import { handleParachuteRoutes } from "./parachute/routes.js";
+import { handleParachuteRoutes, resolveAllowedDashboardOrigin } from "./parachute/routes.js";
 import type { AgentRuntimeOptions } from "./parachute/agent/core.js";
 import { loadParachuteDb } from "./parachute/store.js";
 import type { FlagsmithSyncAdapter } from "./parachute/flagsmith_sync.js";
@@ -156,14 +156,17 @@ export function createReadOnlyApiServer(
 ): http.Server {
   return http.createServer((req, res) => {
     res.setHeader("Content-Type", "application/json");
-    res.setHeader("Access-Control-Allow-Origin", "*");
 
     const urlPath = (req.url || "/").split("?")[0];
 
     if (urlPath.startsWith("/api/parachute")) {
+      res.setHeader("Access-Control-Allow-Origin", resolveAllowedDashboardOrigin());
+      res.setHeader("Vary", "Origin");
       void handleParachuteRoutes(req, res, urlPath, opts.parachuteSync, opts.agentOpts);
       return;
     }
+
+    res.setHeader("Access-Control-Allow-Origin", "*");
 
     if (urlPath.startsWith("/api/setup")) {
       void (async () => {

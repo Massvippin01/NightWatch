@@ -42,6 +42,11 @@ export interface CapturePolicyConfig {
   allowWithSideEffects?: boolean;
 }
 
+export interface ParachuteSegmentRule {
+  trait: string;
+  value: string;
+}
+
 export interface ParachuteFlagConfig {
   mode: ParachuteMode;
   shadowSample?: number;
@@ -57,6 +62,12 @@ export interface ParachuteFlagConfig {
   maxConcurrentShadow?: number;
   autoActions?: AutoActionThresholds;
   capture?: CapturePolicyConfig;
+  /** Percentage of eligible traffic (0-100) exposed to next in live mode (default 100). */
+  exposurePct?: number;
+  /** Optional allowlist of segments; if non-empty, identity must match at least one. */
+  allowedSegments?: ParachuteSegmentRule[];
+  /** Optional blocklist of segments; matching identities stay on current(). */
+  excludedSegments?: ParachuteSegmentRule[];
   version?: number;
 }
 

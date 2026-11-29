@@ -231,12 +231,12 @@ export async function runAgentIntake(
       : ("ts" as const);
   const functionMapping = primary
     ? {
-        module: primary.filePath,
-        current: `${primary.functionName}Legacy`,
-        next: primary.functionName,
-        language: inferredLang,
-        sideEffects,
-      }
+      module: primary.filePath,
+      current: `${primary.functionName}Legacy`,
+      next: primary.functionName,
+      language: inferredLang,
+      sideEffects,
+    }
     : undefined;
   const reasons =
     functions.length > 0
@@ -398,6 +398,25 @@ export async function applyApprovedShadowSetup(
         typeof opts.functionMapPath === "string" ? opts.functionMapPath : undefined
       );
       upsertFunctionMapEntry(params.flag, plan.functionMapping, targetPath);
+    }
+    if (sync.pushCodeReferences) {
+      const repoUrl =
+        process.env.GITHUB_REPO_URL ||
+        (process.env.GITHUB_REPO ? `https://github.com/${process.env.GITHUB_REPO}` : "https://github.com/parachute-dev/parachute");
+      const rev = process.env.GITHUB_SHA || "HEAD";
+      await sync
+        .pushCodeReferences({
+          repositoryUrl: repoUrl,
+          revision: rev,
+          codeReferences: [
+            {
+              feature_name: params.flag,
+              file_path: plan.functionMapping.module,
+              line_number: 1,
+            },
+          ],
+        })
+        .catch(() => { });
     }
   }
 
@@ -734,6 +753,13 @@ export async function approveAgentProposal(
       opts
     );
     return prop;
+  }
+
+  if (prop.kind === "budget_request" || prop.kind === "raise_exposure") {
+    throw new ParachuteAuthError(
+      400,
+      `Proposal '${prop.kind}' for '${params.flag}' must be signed in the Release Budget Composer (/releases/${params.flag}?approve_budget=1) so the WebAuthn challenge binds to canonical budgetHash and whoMovesPreviewHash.`
+    );
   }
 
   if (prop.kind === "go_live" || prop.kind === "release") {

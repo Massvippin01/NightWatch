@@ -6,6 +6,8 @@ export type AgentProposalKind =
   | "draft_fix"
   | "go_live"
   | "release"
+  | "budget_request"
+  | "raise_exposure"
   | "cleanup_pr"
   | "archive_flag";
 
@@ -100,6 +102,7 @@ export interface AgentActivityEntry {
   evidence?: string;
   flagsmithCliCommand?: string;
   actor: string;
+  budgetStatus?: "inside_budget" | "needs_human" | "lower_risk";
   model?: string | null;
   cached?: boolean;
   tokensEstimate?: number;

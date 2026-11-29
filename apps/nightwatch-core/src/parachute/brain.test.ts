@@ -108,7 +108,7 @@ describe("Phase P2 Brain, Scoped Auth (G5), Escalation, Shadow Analytics & All P
       const id = seqId++;
       return { segmentId: id, featureStateId: id + 100, featureSegmentId: id + 200 };
     },
-    async removeSegmentStop() {},
+    async removeSegmentStop() { },
     async reportFeatureHealth(p) {
       healthUpdates.push(p);
     },

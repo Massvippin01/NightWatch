@@ -219,7 +219,7 @@ describe("@parachute-dev/ai Provider Chain, Budget, Cache & Redaction (Mocked On
     expect(loadAiQuotaStore(tmpDir, clock).counts["gemini:m2"]).toBe(2);
     expect(loadAiQuotaStore(tmpDir, clock).counts["gemini:m-fast"]).toBe(2);
 
-    const status = await getAiStatusReport(env);
+    const status = await getAiStatusReport(env, { nowFn: () => clock });
     expect(status.callsUsedToday).toBeGreaterThanOrEqual(21);
     expect(status.workingProviders).toEqual(["gemini"]);
   });

@@ -25,6 +25,11 @@ interface ParachuteOverviewRelease {
     sdkPickedUpAt?: string | null;
     liveInFlagsmith: boolean;
   };
+  exposurePct?: number;
+  activeBudget?: {
+    spec: { maxExposurePct: number };
+    status: string;
+  } | null;
 }
 
 export function ParachuteOverviewSection() {
@@ -206,6 +211,18 @@ const result = await parachute.release("checkout_v2", {
                     <span className="text-xs px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-slate-800 text-zinc-800 dark:text-slate-200 font-semibold">
                       mode: {rel.settings.mode} (v{rel.settings.version})
                     </span>
+                    {rel.activeBudget && (
+                      <span
+                        data-testid={`overview-budget-${rel.flag}`}
+                        className={`text-[11px] px-2.5 py-0.5 rounded-full font-mono font-semibold ${
+                          rel.activeBudget.status === "active"
+                            ? "bg-sky-50 text-sky-800 border border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/35"
+                            : "bg-red-50 text-red-800 border border-red-200 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/35"
+                        }`}
+                      >
+                        {rel.exposurePct ?? 0}% / {rel.activeBudget.spec.maxExposurePct}% budget ({rel.activeBudget.status})
+                      </span>
+                    )}
                     {rel.flagsmithSyncStatus?.liveInFlagsmith && (
                       <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
                         <CheckCircle2 className="h-3.5 w-3.5" />

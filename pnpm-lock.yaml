@@ -103,6 +103,9 @@ importers:
 
   apps/nightwatch-core:
     dependencies:
+      '@flagsmith/nodejs':
+        specifier: 9.5.0
+        version: 9.5.0
       '@octokit/rest':
         specifier: ^22.0.1
         version: 22.0.1

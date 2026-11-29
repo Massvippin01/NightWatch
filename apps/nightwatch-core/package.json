@@ -15,6 +15,7 @@
     "dev": "node --experimental-strip-types src/index.ts"
   },
   "dependencies": {
+    "@flagsmith/nodejs": "9.5.0",
     "@octokit/rest": "^22.0.1",
     "@parachute-dev/ai": "workspace:*",
     "@parachute-dev/flagsmith-client": "workspace:*",
