@@ -451,6 +451,11 @@ export async function createSegmentConfigOverride(
       { multivariate_feature_option: spec.mvOptionId, percentage_allocation: 0 },
     ];
   }
+  // Re-running a stop for the same segment must not fail (Flagsmith rejects a second override for one segment).
+  if (spec.envId !== undefined) {
+    const existingFs = (await listFeatureSegments(spec.envId, featureId, cliOpts)).find((fs) => fs.segment === spec.segmentId);
+    if (existingFs) return { featureStateId: 0, featureSegmentId: existingFs.id };
+  }
   let created: { id: number; feature_segment?: { id: number; priority: number } };
   try {
     created = flagsmithCliApi<{
