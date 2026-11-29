@@ -4,60 +4,123 @@
 
 <h1 align="center">Parachute</h1>
 
-<p align="center"><strong>Every Flagsmith flag gets a parachute</strong></p>
-
-<p align="center">Wrap risky code once with <code>@parachute-dev/sdk</code> (or Python <code>parachute-sdk</code>). <strong>Jumpmaster</strong> rehearses every change on real traffic and real failures, releases only within human passkey-signed authority, and rescues the very first failing request in-flight.</p>
-
-<p align="center">
-  <a href="docs/MASTER.md"><strong>Master Plan (docs/MASTER.md)</strong></a> ·
-  <a href="docs/SPEC.md"><strong>Specification (docs/SPEC.md)</strong></a> ·
-  <a href="https://massvippin01.github.io/NightWatch/">Landing Page</a> ·
-  <a href="#quick-start">Quick Start</a>
-</p>
+<p align="center"><strong>Parachute lets teams — and their AI coding agents — ship risky code without risking users.<br/>Rehearse. Release. Rescue.</strong></p>
 
 <p align="center">
   <a href="https://github.com/Massvippin01/NightWatch/actions/workflows/ci.yml"><img src="https://github.com/Massvippin01/NightWatch/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.1.0-emerald.svg" alt="Version 1.1.0" /></a>
 </p>
 
-| In-Request Parachute Opening | Passkey-Signed Exposure Step-Up |
-|---|---|
-| ![Parachute Opening Animation](docs/parachute-opening.gif) | ![WebAuthn Passkey Approval Flow](docs/passkey-approve.gif) |
+<p align="center"><img src="docs/parachute-opening.gif" alt="A guest's request crashes the new code; the parachute opens and the user still gets a 200" width="760" /></p>
 
-| Shadow Noise-Cancelled Diffs | Live Flagsmith Config Sync & Undo |
-|---|---|
-| ![Shadow Mode Diffs](docs/shadow-diff.gif) | ![Settings Push Live in Flagsmith](docs/settings-live.gif) |
+<p align="center">
+  Live demo: <em>placeholder, added at submission</em> ·
+  Video: <em>placeholder, added at submission</em> ·
+  Recorded replay: <code>https://massvippin01.github.io/NightWatch/replay/</code> (live once GitHub Pages is enabled) ·
+  <a href="https://codespaces.new/Massvippin01/NightWatch">Open in Codespaces</a> ·
+  <a href="#quickstart">One-command self-host</a>
+</p>
 
----
-
-## Rehearse. Release. Rescue.
-
-Parachute protects teams — and their AI coding agents — when shipping risky changes behind Flagsmith companion flags (`pc_<flag>`, without ever repurposing existing app flags):
-
-1. **Rehearse (Shadow & Verification):** Run `next` silently alongside `current` on sampled traffic (only when `sideEffects: "none"`), auto-cancel naturally noisy fields, learn response contracts, and catch logic regressions before users are exposed.
-2. **Release (Human Passkey-Signed Control, G5 & G7):** Lowering risk (`live -> shadow -> off`, identity quarantine, segment containment) is automatic; raising risk requires an authenticated `owner` or `approver` verified with a single-use WebAuthn passkey assertion bound to the exact diff (`HttpOnly; SameSite=Strict` + CSRF). API keys (`admin`, `agent`, `ingest`, `browser`), localhost origin, and `viewer` accounts cannot raise exposure.
-3. **Rescue (In-Request Differential Recovery):** On throw, async rejection, `AbortSignal` timeout, invalid output, or contract violation in `next`, `current` answers the same request inside the timeout budget (zero harm on first failure; `both failed` is never miscounted, G6). Side-effecting writes run once inside `ctx.commit()`.
-
-> **Agent:** **Jumpmaster** reads PRs/diffs, proposes `release()` wrappers, explains shadow mismatches and failures (deterministic math first + optional budgeted free-tier AI labeled `"AI draft, may be wrong"`), opens check-verified draft fix PRs and stale-flag cleanup PRs, and exposes an MCP server (`plan_release`, `apply_shadow`, `release_status`, `explain`, `lower_risk`, `raise_risk`) where exposure-raising tools always return a Dashboard approval link.
-
-See [docs/SPEC.md](docs/SPEC.md) for Guarantees **G1–G7**, [docs/MASTER.md](docs/MASTER.md) for the single-source roadmap, and [docs/GAP.md](docs/GAP.md) for current implementation status.
+Built for the WeMakeDevs x Flagsmith "Toggle Wars" hackathon. The agent is called **Jumpmaster**. Everything below is measured and reproducible from this repo; limits are listed honestly at the end.
 
 ---
 
-## Quick Start
+## Judges: 3-minute tour
 
-### Docker Compose (Self-Hosted Flagsmith + Core + Dashboard + Demo Shop)
+**What it is, in two lines.** You wrap a risky function once with `release()`. Parachute keeps the old code (`current`) and the new code (`next`) side by side behind a Flagsmith flag, tests the new code on copies of real traffic, and, if it still fails for a user, answers that same request with the old code.
+
+**The rule:** *Exposure is the line.* Agents can lower exposure on their own. Raising exposure beyond a passkey-signed budget needs a human fingerprint. No API key, CLI flag, MCP tool or chat message can get around that (`403`).
+
+**The three wows**
+
+1. **The first user is saved, not the fifth.** A guest crash opens the parachute inside the request: the user gets a 200 ([docs/parachute-opening.gif](docs/parachute-opening.gif)).
+2. **A human signs a budget with a passkey; the agent works inside it.** Jumpmaster advances exposure step by step while proof holds; an attempt to go past the budget is refused.
+3. **A wrong-price bug is found with 0 users exposed.** Shadow mode runs the new code silently, diffs it against the old, and exports the failing case as a replay test.
+
+**Benchmark headline** (7 bug scenarios x 5 runs, simulated traffic, same seeds for every strategy), users harmed:
+
+| Plain % rollout + rollback | 5-in-a-row breaker | **Parachute (Rehearse, Release, Rescue)** |
+|---:|---:|---:|
+| 6146 | 12174 | **26** |
+
+The 26 are all post-commit failures (a payment already captured), which no fallback can safely repeat. Details and the misses: [docs/benchmark-parachute.md](docs/benchmark-parachute.md).
+
+---
+
+## The problem
+
+Other tools wait for users to fail, then turn the flag off. Those first users are already hurt. Reproducing a production bug and proving a fix is safe takes hours. AI coding agents ship code faster than people can review it, and nothing stops an agent from exposing users.
+
+Parachute saves the first failing user in the same request, tests the change before anyone sees it, and puts a human signature in front of every increase in exposure.
+
+## How it works
+
+![Architecture](docs/architecture.png)
+
+### 1. Rehearse (is the new code right before anyone sees it?)
+- **Shadow:** `next` runs silently on sampled real traffic (only for `sideEffects: "none"` code) and is diffed against `current`, with noisy fields cancelled.
+- **Replay:** real failures and shadow mismatches are captured (opt-in, redacted, encrypted, with a TTL) and become regression tests.
+- **Synthesize:** deterministic inputs built from types and learned shapes, so code with no traffic can still be rehearsed.
+- **Proof gate:** a GitHub Action replays and synthesizes on every PR that touches a protected function and posts `Proof: N/N real cases, M synthetic, 0 mismatches`.
+
+### 2. Release (who moves, and who allowed it?)
+- **Who moves:** real recent identities are evaluated with Flagsmith's own engine under the proposed config, giving counts per segment plus samples.
+- **Signed autonomy budget:** a human signs `{flag, max exposure %, allowed/excluded segments, duration, required proof, auto-stop rules}` with a WebAuthn passkey bound to the budget hash. Inside it, Jumpmaster raises exposure while proof holds. A confirmed regression revokes the budget. Anything beyond it needs a fresh passkey.
+
+### 3. Rescue (what if it still breaks?)
+- **Parachute SDK** (`@parachute-dev/sdk`, Python `parachute-sdk`): on a throw, rejection, timeout, invalid output or contract violation in `next`, `current` answers the same request. Side effects run once, inside `ctx.commit()`.
+- **Quarantine** of the failing user through Flagsmith identity overrides; **segment containment** through segment overrides (for example guests only); **Feature Health** marked Unhealthy on the flag.
+- **Investigation board:** a cause card with hypotheses tested and ruled in or out, a confidence value, and a fix PR linked to its replay test.
+
+## Jumpmaster, the agent
+
+One core, three interfaces, same rules: a **CLI** (`parachute agent ...`), an **HTTP API**, and an **MCP server** (`parachute mcp`) for external coding agents.
+
+- **Plan before act:** `plan_release` reads a diff and returns a plan card (`release()` wrapper, `sideEffects`, `ctx.commit()` location, approval link) before anything is changed.
+- **Measured:** on 5 demo-app PR runs it produced an accurate plan 5/5 in 4 steps with 1 human click each; the minutes-saved figure (about 10 per run) is an estimate, not a stopwatch ([docs/agent-eval.md](docs/agent-eval.md)). Skill run with token count: [docs/skill-eval.md](docs/skill-eval.md).
+- **Where a human approves:** applying shadow mode, raising exposure, un-quarantining. The agent can lower exposure, quarantine and stop a segment by itself, logged with the CLI command it ran.
+- AI is optional. Math decides; AI only writes or explains, labeled "AI draft, may be wrong".
+
+## How we use Flagsmith
+
+| Flagsmith feature | What Parachute does with it |
+|---|---|
+| Feature flags | One companion flag `pc_<flag>` per release (never repurposes your app flags); its remote config holds mode, timeout, exposure and validators |
+| Flagsmith CLI | Every write after first-time bootstrap goes through the official CLI, and the command is in the audit trail |
+| Local evaluation (Node and Python SDKs) | Zero per-request API calls; the same engine powers the who-moves preview |
+| Identity overrides (`use_identity_overrides_in_local_eval`) | Per-user quarantine after a failure |
+| Segments and segment overrides | Containment (for example stop for `guest` only) |
+| Feature Health | Webhook provider marks `pc_<flag>` Unhealthy / Healthy |
+| Experimentation | Events `checkout`, `parachute`, `mismatch` as metrics; one real test in [docs/track1/experiment.md](docs/track1/experiment.md) |
+| Code references | Best-effort push of file and line references for `pc_<flag>` |
+
+## Proof
+
+- `pnpm prove`: guarantees G1 to G7 checked live (real SDK against a Flagsmith container, real passkey ceremonies): **7/7 PASS** ([docs/prove.md](docs/prove.md)).
+- Benchmark with the honest misses: wrong-price logic bugs are not caught without a rehearsal (0/5 detected, 225 users harmed in that scenario), post-commit failures cannot be saved ([docs/benchmark-parachute.md](docs/benchmark-parachute.md)).
+- Field test: Jumpmaster's PR review run read-only on 20 real open-source PRs ([docs/field-test.md](docs/field-test.md)).
+- Statistics: always-valid sequential test for failure rates ([docs/statistics.md](docs/statistics.md)).
+- Correctness matrix: every row of the SPEC bug table has a test ([docs/correctness.md](docs/correctness.md)).
+
+## Quickstart
+
+**Self-hosted (Docker Compose): Flagsmith, core, dashboard, demo shop**
 
 ```bash
 cp .env.example .env
 docker compose up -d postgres flagsmith flagsmith-task-processor
 pnpm install && pnpm build && pnpm run setup
 docker compose up -d
-# Dashboard: http://localhost:3001 · Flagsmith: http://localhost:8000 · Demo Shop: http://localhost:3000
+# Dashboard: http://localhost:3001 · Flagsmith: http://localhost:8000 · Demo shop: http://localhost:3000
 ```
 
-### Wrap Risky Code Once
+**Prebuilt images, one file:** `docker compose -f docker-compose.quickstart.yml up -d`, then read the one-time setup code from the `nightwatch-core` logs.
+
+**Codespaces:** [open the repo in a Codespace](https://codespaces.new/Massvippin01/NightWatch), then follow [docs/deploy.md](docs/deploy.md) section 7.
+
+**Free hosted deploy** (Render, Vercel, Neon, GitHub Pages): [docs/deploy.md](docs/deploy.md).
+
+### Wrap risky code once
 
 **Node / TypeScript (`@parachute-dev/sdk`)**
 
@@ -104,35 +167,31 @@ quote = parachute.release(
 )
 ```
 
----
+## Security model
 
-## Security & Role Model
-
-| Actor | Read / Status | Lower Risk (`shadow`/`off`, quarantine, stop segment) | Raise Risk / Promote |
+| Actor | Read | Lower exposure (shadow/off, quarantine, stop segment) | Raise exposure |
 |---|---|---|---|
-| **Jumpmaster (MCP / CLI / Chat)** | Yes | Yes (logged with CLI trace) | **Blocked — returns Dashboard passkey approval link** |
-| **API Keys (`admin`, `agent`, `ingest`, `browser`)** | Scoped | `agent`/`admin` only (`browser` quarantines single UI identity only) | **Blocked (`403 Forbidden`)** |
-| **Dashboard `viewer` (even with passkey)** | Yes | No | **Blocked (`403 Forbidden`)** |
-| **Dashboard `owner` / `approver` + Passkey Step-Up** | Yes | Yes (1 click) | **Yes (single-use WebAuthn UV assertion bound to diff)** |
+| Jumpmaster (MCP / CLI / chat) | Yes | Yes, logged | Blocked, returns a dashboard approval link |
+| API keys (`admin`, `agent`, `ingest`, `browser`) | Scoped | `agent` / `admin` only | Blocked (`403`) |
+| Dashboard `viewer` | Yes | No | Blocked (`403`) |
+| Dashboard `owner` / `approver` + passkey | Yes | Yes | Yes: single-use WebAuthn assertion bound to the exact diff |
 
----
+Sessions use `HttpOnly; SameSite=Strict` cookies plus CSRF. Captured data is opt-in, allowlisted, redacted and encrypted. More in [docs/security.md](docs/security.md).
 
-## Verification
+## Honest limits
 
-```bash
-pnpm build
-pnpm test                                        # Vitest across SDK, Stats, AI & Core (incl. P-256 WebAuthn tests)
-python -m pytest sdk-python apps/dashboard/e2e/test_dashboard_ui.py -v
-pnpm nightwatch verify-safety --json
-```
+- Benchmark and Track 1 traffic is **simulated**, with a compressed clock; it is not production telemetry.
+- **Post-commit harm** is not prevented: after a payment is captured or an email sent, a fallback would repeat it, so the first failing user is not saved (26 users in the benchmark).
+- A logic bug in a **new** feature is only caught if you rehearse it or define an invariant; without a rehearsal the benchmark missed it 5/5.
+- Data already written wrongly cannot be undone by a flag. Code not wrapped in `release()` is invisible. Hangs and out-of-memory kills are only visible in aggregate.
+- Nothing is deployed yet; the hosted Judge Mode was verified locally only. Full table: [docs/SPEC.md](docs/SPEC.md).
 
-For the legacy percentage-ramp + GitHub-👍 rollout mode, see [docs/legacy.md](docs/legacy.md).
+## Roadmap
 
-## License
+Flag-combination forensics, an explain-user history timeline, an editor extension, status pages, and more languages for the SDK. Not built yet.
 
-[MIT](LICENSE)
+## Credits
 
-## Proof
+Built on [Flagsmith](https://flagsmith.com) (flags, local evaluation, identity overrides, segments, Feature Health, Experimentation, CLI). Ideas borrowed with thanks: shadow/dark launching and replay testing from traffic-mirroring practice, always-valid sequential testing (mixture SPRT) from the A/B testing literature, and WebAuthn passkeys for human approval.
 
-- `pnpm prove` checks guarantees G1 to G7 live and prints a PASS/FAIL table: [docs/prove.md](docs/prove.md).
-- `pnpm benchmark:parachute` compares a plain percentage rollout, a 5-in-a-row breaker and Parachute: [docs/benchmark-parachute.md](docs/benchmark-parachute.md).
+Docs: [docs/MASTER.md](docs/MASTER.md) · [docs/SPEC.md](docs/SPEC.md) · [docs/GAP.md](docs/GAP.md) · [CHANGELOG.md](CHANGELOG.md) · [LICENSE](LICENSE) (MIT)

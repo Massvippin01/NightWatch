@@ -1,0 +1,136 @@
+{
+  "experimentId": 2,
+  "hypothesis": "The new pricing raises checkout completion without raising failures.",
+  "users": 400,
+  "seed": 20261129,
+  "simulated_ground_truth": {
+    "control": {
+      "checkout": 0.3,
+      "mismatch": 0.0,
+      "parachute": 0.005
+    },
+    "treatment": {
+      "checkout": 0.38,
+      "mismatch": 0.015,
+      "parachute": 0.005
+    }
+  },
+  "flagsmith_results": {
+    "results": {
+      "as_of": "2026-11-29T03:13:36.445366Z",
+      "last_error_at": null,
+      "refresh_requested_at": "2026-11-29T03:10:08.073018Z",
+      "payload": {
+        "metrics": [
+          {
+            "variants": {
+              "control": {
+                "n": 210,
+                "sum": 69,
+                "sum_squares": 69
+              },
+              "treatment": {
+                "n": 190,
+                "sum": 78,
+                "sum_squares": 78
+              }
+            },
+            "inference": {
+              "treatment": {
+                "lift": 0.2494279176201373,
+                "ci_low": -0.0733609623398229,
+                "ci_high": 0.5722167975800975,
+                "chance_to_win": 0.9350528092870363
+              }
+            },
+            "metric_id": 5,
+            "conversions_timeseries": {
+              "points": [
+                {
+                  "bucket": "2026-11-29T03:00:00+00:00",
+                  "converted_identities": {
+                    "control": 69,
+                    "treatment": 78
+                  }
+                }
+              ],
+              "granularity": "hour"
+            }
+          },
+          {
+            "variants": {
+              "control": {
+                "n": 210,
+                "sum": 0,
+                "sum_squares": 0
+              },
+              "treatment": {
+                "n": 190,
+                "sum": 1,
+                "sum_squares": 1
+              }
+            },
+            "inference": {
+              "treatment": null
+            },
+            "metric_id": 6,
+            "conversions_timeseries": {
+              "points": [
+                {
+                  "bucket": "2026-11-29T03:00:00+00:00",
+                  "converted_identities": {
+                    "treatment": 1
+                  }
+                }
+              ],
+              "granularity": "hour"
+            }
+          },
+          {
+            "variants": {
+              "control": {
+                "n": 210,
+                "sum": 0,
+                "sum_squares": 0
+              },
+              "treatment": {
+                "n": 190,
+                "sum": 2,
+                "sum_squares": 2
+              }
+            },
+            "inference": {
+              "treatment": null
+            },
+            "metric_id": 7,
+            "conversions_timeseries": {
+              "points": [
+                {
+                  "bucket": "2026-11-29T03:00:00+00:00",
+                  "converted_identities": {
+                    "treatment": 2
+                  }
+                }
+              ],
+              "granularity": "hour"
+            }
+          }
+        ],
+        "srm_p_value": null,
+        "exposures_timeseries": {
+          "points": [
+            {
+              "bucket": "2026-11-29T03:00:00+00:00",
+              "new_identities": {
+                "control": 210,
+                "treatment": 190
+              }
+            }
+          ],
+          "granularity": "hour"
+        }
+      },
+      "is_final": false
+    }
+  }
+}

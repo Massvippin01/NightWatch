@@ -822,7 +822,16 @@ async function main() {
           identity: parseFlagArg(args, "--identity"),
           trait: parseFlagArg(args, "--trait"),
           value: parseFlagArg(args, "--value"),
-          keyRecord: null,
+          // The CLI acts as the agent role: it can lower risk, and G5/G7 still refuse any raise.
+          keyRecord: {
+            id: "cli-agent",
+            name: "parachute CLI (agent role)",
+            scope: "agent",
+            projectId: 1,
+            keyHash: "",
+            prefix: "cli",
+            createdAt: new Date().toISOString(),
+          },
         });
         saveParachuteDb(db);
         if (jsonOut) {

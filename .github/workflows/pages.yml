@@ -45,8 +45,7 @@ jobs:
           mkdir -p _site/assets
           cp -r site/* _site/
           cp docs/logo.svg _site/logo.svg
-          cp docs/nightwatch-onboarding.gif _site/assets/nightwatch-onboarding.gif
-          cp docs/nightwatch-autokill.gif _site/assets/nightwatch-autokill.gif
+          cp docs/parachute-opening.gif _site/assets/parachute-opening.gif
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

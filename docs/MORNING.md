@@ -9,7 +9,7 @@ Everything below needs an account, a credential or a payment decision that the b
 - [ ] Vercel: import the repo with Root Directory `apps/dashboard`; set `NIGHTWATCH_CORE_URL`, `PARACHUTE_PUBLIC_URL`, `NEXT_PUBLIC_PARACHUTE_HOSTED=true`.
 - [ ] Flagsmith: Plan A Cloud free, or Plan B Oracle Always Free VM with `deploy/oracle-cloud-init.yaml`.
 - [ ] GitHub: make the repository public only if you choose to (Actions minutes and Pages are free for public repos); enable Pages with source "GitHub Actions".
-- [ ] (Optional) GitHub OAuth app and a fine-grained `GITHUB_TOKEN` for PR reviews.
+- [ ] (Optional) fine-grained `GITHUB_TOKEN` for PR reviews.
 
 ## 2. First start
 
