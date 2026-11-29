@@ -110,7 +110,9 @@ The skill is `skills/parachute-rollout/SKILL.md` (folder named after the skill, 
 5. **Experiment results need the task processor and a 5-minute refresh limit.** With only the API container up, `results/refresh/` returned success but results stayed empty; and the refresh endpoint is limited to once every 5 minutes, which makes iterating slow.
 6. **Inconsistent direction names.** Metrics take `up` / `down`, while experiment metric links take `increase` / `not_increase`; the 400 error only says the value "is not a valid choice".
 7. **Creating a segment override twice is a 400** ("already overridden"), not an idempotent success, which makes safe retries awkward.
-8. **Feature Health webhook timeouts** happened once during a run; the call is non-blocking for us, but the failure had no detail.
+8. **v2 feature versioning changes the write API without warning.** New Flagsmith Cloud environments use v2 versioning, so `PATCH .../featurestates/<id>/` and `.../create-segment-override/` return 400 ("use the environment feature version endpoint instead"). The replacement `POST /api/v1/environments/<id>/features/<id>/versions/` takes the numeric environment id, not the environment key the old endpoints use (a key gives a bare 404 page). We now fall back to versions automatically.
+9. **Organisation id vs project id are easy to mix up** when copying from the UI; a project-scoped call with an organisation id returns "No Project matches the given query" with no hint.
+10. **Feature Health webhook timeouts** happened once during a run; the call is non-blocking for us, but the failure had no detail.
 
 ---
 
