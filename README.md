@@ -131,3 +131,8 @@ For the legacy percentage-ramp + GitHub-👍 rollout mode, see [docs/legacy.md](
 ## License
 
 [MIT](LICENSE)
+
+## Proof
+
+- `pnpm prove` checks guarantees G1 to G7 live and prints a PASS/FAIL table: [docs/prove.md](docs/prove.md).
+- `pnpm benchmark:parachute` compares a plain percentage rollout, a 5-in-a-row breaker and Parachute: [docs/benchmark-parachute.md](docs/benchmark-parachute.md).

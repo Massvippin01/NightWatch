@@ -11,7 +11,9 @@
     "e2e": "node --experimental-strip-types scripts/e2e.ts",
     "benchmark": "node --experimental-strip-types scripts/benchmark.ts",
     "test": "pnpm --recursive run test",
-    "build": "pnpm --recursive run build"
+    "build": "pnpm --recursive run build",
+    "prove": "node --experimental-strip-types scripts/prove.ts",
+    "benchmark:parachute": "node --experimental-strip-types scripts/benchmark-parachute.ts"
   },
   "devDependencies": {
     "typescript": "^5.7.3",

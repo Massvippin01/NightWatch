@@ -122,6 +122,28 @@ describe("Parachute Agent E2E, G5 Safety, LLM Fallback & Cleanup", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it("says plainly when nothing is risky and prepares no wrapper or proposal", async () => {
+    const db = loadParachuteDb();
+    const res = await runAgentIntake(db, {
+      flagName: "docs_only",
+      files: [{ path: "README.md", oldContent: "# a", newContent: "# b" }],
+    });
+    expect(res.plan.reasons).toEqual(["No risky changes found — nothing to protect"]);
+    expect(res.plan.codemodFiles).toEqual([]);
+    expect(buildAgentInboxView(db, "docs_only").proposals).toHaveLength(0);
+  });
+
+  it("says plainly when nothing is risky and prepares no wrapper or proposal", async () => {
+    const db = loadParachuteDb();
+    const res = await runAgentIntake(db, {
+      flagName: "docs_only",
+      files: [{ path: "README.md", oldContent: "# a", newContent: "# b" }],
+    });
+    expect(res.plan.reasons).toEqual(["No risky changes found — nothing to protect"]);
+    expect(res.plan.codemodFiles).toEqual([]);
+    expect(buildAgentInboxView(db, "docs_only").proposals).toHaveLength(0);
+  });
+
   it("blocks risk-raising across CLI, MCP, HTTP agent/admin keys, and Dashboard chat (G5)", async () => {
     const db = loadParachuteDb();
     const { rawKey: agentKey } = createApiKeyRecord(db, "ci-agent", "agent", { projectId: 1 });

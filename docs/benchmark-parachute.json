@@ -1,0 +1,548 @@
+{
+  "generatedAt": "2026-11-29T02:37:11.905Z",
+  "wallSeconds": 10.941,
+  "config": {
+    "RPS": 30,
+    "HORIZON_S": 480,
+    "STAGES": [
+      5,
+      25,
+      50
+    ],
+    "STAGE_HOLD_S": 120,
+    "CHECK_EVERY_S": 30,
+    "PLAIN_ERR_THRESHOLD": 0.02,
+    "PLAIN_MIN_SAMPLES": 100,
+    "PLAIN_WINDOW_S": 120,
+    "BREAKER_STREAK": 5,
+    "PROPAGATION_S": 5,
+    "SLO_MS": 2000,
+    "NOISE_INVALID": 0.003,
+    "BUG_RUNS": 5,
+    "HEALTHY_RUNS": 20,
+    "REHEARSE_S": 60
+  },
+  "bugs": [
+    {
+      "id": "guest-crash",
+      "label": "Guest crash",
+      "rehearsalApplies": true
+    },
+    {
+      "id": "rare-new-error",
+      "label": "Rare new error (0.7% of requests)",
+      "rehearsalApplies": true
+    },
+    {
+      "id": "ios-only",
+      "label": "iOS-only bug",
+      "rehearsalApplies": true
+    },
+    {
+      "id": "slow",
+      "label": "Slow path (3 s on large carts)",
+      "rehearsalApplies": true
+    },
+    {
+      "id": "wrong-price",
+      "label": "Wrong price (logic)",
+      "rehearsalApplies": true
+    },
+    {
+      "id": "post-commit",
+      "label": "Post-commit failure",
+      "sideEffects": "yes"
+    },
+    {
+      "id": "react-crash",
+      "label": "React render crash"
+    },
+    {
+      "id": "both-failed",
+      "label": "Both-failed input error (control, no bug)",
+      "invalidRate": 0.04
+    }
+  ],
+  "bugResults": {
+    "guest-crash": {
+      "plain": {
+        "harmedMed": 27,
+        "harmedMax": 27,
+        "harmedTotal": 133,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 59,
+        "containMed": 59,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "breaker": {
+        "harmedMed": 77,
+        "harmedMax": 82,
+        "harmedTotal": 384,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 133,
+        "containMed": 133,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "parachute": {
+        "harmedMed": 0,
+        "harmedMax": 0,
+        "harmedTotal": 0,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 1,
+        "containMed": 9,
+        "falseAlarms": 0,
+        "exportMed": 1,
+        "exportRuns": 5,
+        "exportMs": 1
+      },
+      "parachute+rehearse": {
+        "harmedMed": 0,
+        "harmedMax": 0,
+        "harmedTotal": 0,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 2,
+        "containMed": 60,
+        "falseAlarms": 0,
+        "exportMed": 2,
+        "exportRuns": 5,
+        "exportMs": 1
+      }
+    },
+    "rare-new-error": {
+      "plain": {
+        "harmedMed": 33,
+        "harmedMax": 33,
+        "harmedTotal": 164,
+        "detected": 0,
+        "contained": 0,
+        "runs": 5,
+        "detectMed": null,
+        "containMed": null,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "breaker": {
+        "harmedMed": 33,
+        "harmedMax": 33,
+        "harmedTotal": 164,
+        "detected": 0,
+        "contained": 0,
+        "runs": 5,
+        "detectMed": null,
+        "containMed": null,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "parachute": {
+        "harmedMed": 0,
+        "harmedMax": 0,
+        "harmedTotal": 0,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 1,
+        "containMed": 127,
+        "falseAlarms": 0,
+        "exportMed": 1,
+        "exportRuns": 5,
+        "exportMs": 1
+      },
+      "parachute+rehearse": {
+        "harmedMed": 0,
+        "harmedMax": 0,
+        "harmedTotal": 0,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 5,
+        "containMed": 57,
+        "falseAlarms": 0,
+        "exportMed": 5,
+        "exportRuns": 5,
+        "exportMs": 0
+      }
+    },
+    "ios-only": {
+      "plain": {
+        "harmedMed": 26,
+        "harmedMax": 26,
+        "harmedTotal": 129,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 58,
+        "containMed": 58,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "breaker": {
+        "harmedMed": 278,
+        "harmedMax": 298,
+        "harmedTotal": 1409,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 244,
+        "containMed": 244,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "parachute": {
+        "harmedMed": 0,
+        "harmedMax": 0,
+        "harmedTotal": 0,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 1,
+        "containMed": 7,
+        "falseAlarms": 0,
+        "exportMed": 1,
+        "exportRuns": 5,
+        "exportMs": 1
+      },
+      "parachute+rehearse": {
+        "harmedMed": 0,
+        "harmedMax": 0,
+        "harmedTotal": 0,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 2,
+        "containMed": 60,
+        "falseAlarms": 0,
+        "exportMed": 2,
+        "exportRuns": 5,
+        "exportMs": 0
+      }
+    },
+    "slow": {
+      "plain": {
+        "harmedMed": 873,
+        "harmedMax": 874,
+        "harmedTotal": 4362,
+        "detected": 0,
+        "contained": 0,
+        "runs": 5,
+        "detectMed": null,
+        "containMed": null,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "breaker": {
+        "harmedMed": 873,
+        "harmedMax": 874,
+        "harmedTotal": 4362,
+        "detected": 0,
+        "contained": 0,
+        "runs": 5,
+        "detectMed": null,
+        "containMed": null,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "parachute": {
+        "harmedMed": 0,
+        "harmedMax": 0,
+        "harmedTotal": 0,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 1,
+        "containMed": 3,
+        "falseAlarms": 0,
+        "exportMed": 1,
+        "exportRuns": 5,
+        "exportMs": 0
+      },
+      "parachute+rehearse": {
+        "harmedMed": 0,
+        "harmedMax": 0,
+        "harmedTotal": 0,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 66,
+        "containMed": 72,
+        "falseAlarms": 0,
+        "exportMed": 66,
+        "exportRuns": 5,
+        "exportMs": 1
+      }
+    },
+    "wrong-price": {
+      "plain": {
+        "harmedMed": 225,
+        "harmedMax": 226,
+        "harmedTotal": 1124,
+        "detected": 0,
+        "contained": 0,
+        "runs": 5,
+        "detectMed": null,
+        "containMed": null,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "breaker": {
+        "harmedMed": 225,
+        "harmedMax": 226,
+        "harmedTotal": 1124,
+        "detected": 0,
+        "contained": 0,
+        "runs": 5,
+        "detectMed": null,
+        "containMed": null,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "parachute": {
+        "harmedMed": 225,
+        "harmedMax": 226,
+        "harmedTotal": 1124,
+        "detected": 0,
+        "contained": 0,
+        "runs": 5,
+        "detectMed": null,
+        "containMed": null,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "parachute+rehearse": {
+        "harmedMed": 0,
+        "harmedMax": 0,
+        "harmedTotal": 0,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 5,
+        "containMed": 60,
+        "falseAlarms": 0,
+        "exportMed": 5,
+        "exportRuns": 5,
+        "exportMs": 1
+      }
+    },
+    "post-commit": {
+      "plain": {
+        "harmedMed": 33,
+        "harmedMax": 35,
+        "harmedTotal": 166,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 59,
+        "containMed": 59,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "breaker": {
+        "harmedMed": 567,
+        "harmedMax": 574,
+        "harmedTotal": 2553,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 322,
+        "containMed": 322,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "parachute": {
+        "harmedMed": 5,
+        "harmedMax": 6,
+        "harmedTotal": 26,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 1,
+        "containMed": 7,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      }
+    },
+    "react-crash": {
+      "plain": {
+        "harmedMed": 13,
+        "harmedMax": 15,
+        "harmedTotal": 68,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 52,
+        "containMed": 52,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "breaker": {
+        "harmedMed": 436,
+        "harmedMax": 437,
+        "harmedTotal": 2178,
+        "detected": 0,
+        "contained": 0,
+        "runs": 5,
+        "detectMed": null,
+        "containMed": null,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "parachute": {
+        "harmedMed": 0,
+        "harmedMax": 0,
+        "harmedTotal": 0,
+        "detected": 5,
+        "contained": 5,
+        "runs": 5,
+        "detectMed": 1,
+        "containMed": 9,
+        "falseAlarms": 0,
+        "exportMed": 1,
+        "exportRuns": 5,
+        "exportMs": 1
+      }
+    },
+    "both-failed": {
+      "plain": {
+        "harmedMed": 0,
+        "harmedMax": 0,
+        "harmedTotal": 0,
+        "detected": 0,
+        "contained": 0,
+        "runs": 5,
+        "detectMed": null,
+        "containMed": null,
+        "falseAlarms": 5,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "breaker": {
+        "harmedMed": 0,
+        "harmedMax": 0,
+        "harmedTotal": 0,
+        "detected": 0,
+        "contained": 0,
+        "runs": 5,
+        "detectMed": null,
+        "containMed": null,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      },
+      "parachute": {
+        "harmedMed": 0,
+        "harmedMax": 0,
+        "harmedTotal": 0,
+        "detected": 0,
+        "contained": 0,
+        "runs": 5,
+        "detectMed": null,
+        "containMed": null,
+        "falseAlarms": 0,
+        "exportMed": null,
+        "exportRuns": 0,
+        "exportMs": null
+      }
+    }
+  },
+  "healthy": {
+    "plain": {
+      "harmedMed": 0,
+      "harmedMax": 0,
+      "harmedTotal": 0,
+      "detected": 0,
+      "contained": 0,
+      "runs": 20,
+      "detectMed": null,
+      "containMed": null,
+      "falseAlarms": 0,
+      "exportMed": null,
+      "exportRuns": 0,
+      "exportMs": null
+    },
+    "breaker": {
+      "harmedMed": 0,
+      "harmedMax": 0,
+      "harmedTotal": 0,
+      "detected": 0,
+      "contained": 0,
+      "runs": 20,
+      "detectMed": null,
+      "containMed": null,
+      "falseAlarms": 0,
+      "exportMed": null,
+      "exportRuns": 0,
+      "exportMs": null
+    },
+    "parachute": {
+      "harmedMed": 0,
+      "harmedMax": 0,
+      "harmedTotal": 0,
+      "detected": 0,
+      "contained": 0,
+      "runs": 20,
+      "detectMed": null,
+      "containMed": null,
+      "falseAlarms": 0,
+      "exportMed": null,
+      "exportRuns": 0,
+      "exportMs": null
+    },
+    "parachute+rehearse": {
+      "harmedMed": 0,
+      "harmedMax": null,
+      "harmedTotal": 0,
+      "detected": 0,
+      "contained": 0,
+      "runs": 0,
+      "detectMed": null,
+      "containMed": null,
+      "falseAlarms": 0,
+      "exportMed": null,
+      "exportRuns": 0,
+      "exportMs": null
+    }
+  }
+}
