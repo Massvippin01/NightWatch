@@ -48,7 +48,8 @@ export function getFlagsmith(): Flagsmith {
 
   if (!flagsmithInstance || (serverKey && serverKey !== cachedServerKey)) {
     const urlObj = new URL(apiUrl);
-    const eventsApiUrl = `${urlObj.origin}/api`;
+    // Self-hosted: events go to the same host. Flagsmith Cloud has its own events host, which is the SDK default.
+    const eventsApiUrl = /(^|\.)flagsmith\.com$/i.test(urlObj.hostname) ? undefined : `${urlObj.origin}/api`;
     cachedServerKey = serverKey;
 
     flagsmithInstance = new Flagsmith({
@@ -58,7 +59,7 @@ export function getFlagsmith(): Flagsmith {
       environmentRefreshIntervalSeconds: refreshSeconds(),
       enableEvents: true,
       eventProcessorConfig: {
-        eventsApiUrl,
+        ...(eventsApiUrl ? { eventsApiUrl } : {}),
         flushInterval: 1000,
       },
     });
