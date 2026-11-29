@@ -163,7 +163,7 @@ export function BudgetBar({
               className="sky-press inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_4px_12px_-4px_rgba(59,108,246,0.45)] hover:bg-sky-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2"
             >
               <Fingerprint className="h-3.5 w-3.5" />
-              {budget?.status === "active" ? "Update Signed Budget" : budget ? "Sign Autonomy Budget" : "Sign a budget"}
+              {budget?.status === "active" ? "Update the signed budget" : budget ? "Sign a new budget" : "Sign a budget"}
             </button>
           </div>
         </div>
@@ -399,10 +399,10 @@ export function BudgetComposerModal({
             </div>
             <div>
               <h2 className="text-sm font-bold text-zinc-950">
-                Sign Autonomy Budget (G7) — <span className="font-mono">{flag}</span>
+                Sign a budget for <span className="font-mono">{flag}</span>
               </h2>
               <p className="text-[11px] text-zinc-600">
-                Bound via passkey to canonical SHA-256 budget hash + Flagsmith Who-Moves preview
+                Your passkey signs this exact budget. Jumpmaster can raise exposure up to it, never past it.
               </p>
             </div>
           </div>
@@ -420,7 +420,7 @@ export function BudgetComposerModal({
           {/* Exposure slider */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between font-semibold text-zinc-900">
-              <label htmlFor="budget-max-pct">Max Autonomous Exposure</label>
+              <label htmlFor="budget-max-pct">Highest exposure the agent may set</label>
               <span data-testid="budget-slider-value" className="font-mono text-sm text-sky-700">
                 {maxPct}%
               </span>
@@ -441,7 +441,7 @@ export function BudgetComposerModal({
           {/* Segments + Duration */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-2 rounded-xl border border-zinc-200 p-3">
-              <div className="font-semibold text-zinc-900">Segment Boundaries</div>
+              <div className="font-semibold text-zinc-900">Who it covers</div>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
@@ -468,7 +468,7 @@ export function BudgetComposerModal({
             </div>
 
             <div className="space-y-2 rounded-xl border border-zinc-200 p-3">
-              <div className="font-semibold text-zinc-900">Duration &amp; Step Policy</div>
+              <div className="font-semibold text-zinc-900">How long, and in what steps</div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[11px] text-zinc-600">Duration</label>
@@ -512,7 +512,7 @@ export function BudgetComposerModal({
                 checked={proofGatePass}
                 onChange={(e) => setProofGatePass(e.target.checked)}
               />
-              Require Proof Gate Pass
+              Require the proof gate to pass
             </label>
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
               <input
@@ -530,7 +530,7 @@ export function BudgetComposerModal({
                 onChange={(e) => setStrictMode(e.target.checked)}
               />
               <Lock className="h-3 w-3" />
-              Strict mode (passkey per step)
+              Strict mode (a passkey touch for every step)
             </label>
             <div className="inline-flex items-center gap-1.5">
               <span>Shadow min:</span>
@@ -552,7 +552,7 @@ export function BudgetComposerModal({
             <div className="flex items-center justify-between font-semibold text-emerald-950">
               <span className="inline-flex items-center gap-1.5">
                 <Users className="h-4 w-4" />
-                Who Moves Preview ({preview?.evaluatedByEngine || "flagsmith-engine"})
+                Who moves (evaluated by {preview?.evaluatedByEngine || "flagsmith-engine"})
               </span>
               <span className="font-mono text-[11px]">
                 {busyPreview

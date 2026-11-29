@@ -204,7 +204,7 @@ async function main() {
   const wm = await api("POST", `/releases/${flag}/who-moves`, agentKey, { exposurePct: 25, mode: "live" });
   const w = wm.json.whoMoves ?? {};
   say(`Who-moves at 25%: ${w.movingToNextCount ?? "?"} moving to next, ${w.stayingCount ?? "?"} staying (Flagsmith's own engine, real recent identities).`);
-  cue(`Open ${DASH}/login. Create the owner, click 'Register passkey' and use YOUR REAL passkey (fingerprint / Windows Hello). Then open ${DASH}/releases/${flag}, 'Sign budget' (max 25%). In Segment Boundaries UNTICK both boxes (allow logged_in, never expose guest) so the budget covers everyone, then approve with your fingerprint. I am waiting for it.`);
+  cue(`Open ${DASH}/login. Create the owner, click 'Add passkey' and use YOUR REAL passkey (fingerprint / Windows Hello). Then open ${DASH}/releases/${flag}, 'Sign a budget' (max 25%). Under 'Who it covers' UNTICK both boxes (allow logged_in, never expose guest) so the budget covers everyone, then approve with your fingerprint. I am waiting for it.`);
   say("waiting for a passkey-signed budget (up to 15 minutes) ...");
   const waitEnd = Date.now() + 15 * 60_000;
   while ((await view()).activeBudget?.status !== "active") {

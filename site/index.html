@@ -90,7 +90,7 @@
     @keyframes fadeup { to { opacity: 1; transform: none; } }
 
     .shot-stage { position: relative; margin: 64px auto 0; width: min(1120px, 100%); perspective: 1600px; }
-    .shot { position: relative; border-radius: 26px; padding: 10px; background: rgba(255,255,255,.55); border: 1px solid rgba(255,255,255,.95); backdrop-filter: blur(14px); box-shadow: 0 50px 100px -40px rgba(20,50,130,.55), 0 0 0 1px rgba(160,190,240,.25); transform-origin: 50% 0; transform: rotateX(var(--tilt, 16deg)) translateY(var(--lift, 30px)) scale(var(--sc, .96)); will-change: transform; }
+    .shot { position: relative; border-radius: 26px; padding: 10px; background: rgba(255,255,255,.6); border: 1px solid rgba(255,255,255,.95); box-shadow: 0 50px 100px -40px rgba(20,50,130,.55), 0 0 0 1px rgba(160,190,240,.25); transform-origin: 50% 0; transform: rotateX(var(--tilt, 16deg)) translateY(var(--lift, 30px)) scale(var(--sc, .96)); will-change: transform; }
     .shot-in { opacity: 0; animation: fadeup 1.2s var(--ease) .7s forwards; }
     .shot img { display: block; width: 100%; height: auto; border-radius: 18px; border: 1px solid var(--line); background: #fff; }
     .toast { position: absolute; display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 16px; background: #fff; border: 1px solid var(--line); box-shadow: 0 24px 50px -24px rgba(16,24,64,.45); font-size: .88rem; opacity: 0; transform: translateY(14px) scale(.96); max-width: 320px; }
@@ -100,6 +100,7 @@
     .toast span { color: var(--muted); font-size: .8rem; }
     .toast .ti { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; flex: none; }
     .toast .ti svg { width: 22px; height: 22px; }
+    .toast { z-index: 3; }
     .t1 { left: -40px; top: 24%; } .t1 .ti { background: var(--canopy-soft); }
     .t2 { right: -36px; top: 56%; } .t2 .ti { background: var(--needs-soft); color: var(--needs); }
     .hero-fade { height: 140px; background: linear-gradient(180deg, rgba(244,247,253,0), var(--bg)); margin-top: -140px; position: relative; z-index: 2; pointer-events: none; }
@@ -277,6 +278,14 @@
     .reveal { opacity: 0; transform: translateY(22px); transition: opacity .9s var(--ease), transform .9s var(--ease); }
     .reveal.in { opacity: 1; transform: none; }
 
+    .tour-tabs { display: inline-flex; gap: 4px; padding: 5px; border-radius: 999px; background: var(--white); border: 1px solid var(--line); box-shadow: var(--card-shadow); margin: 30px auto 0; }
+    .tour-tabs button { border: 0; background: none; font: 600 .92rem var(--body); color: var(--muted); padding: 9px 18px; border-radius: 999px; cursor: pointer; transition: background .25s, color .25s; }
+    .tour-tabs button[aria-selected="true"] { background: var(--primary); color: #fff; box-shadow: 0 6px 16px -8px rgba(59,108,246,.8); }
+    .tour-frame { position: relative; margin-top: 30px; border-radius: 24px; padding: 10px; background: linear-gradient(180deg, #DCEAFE, #EEF3FC); border: 1px solid var(--line); box-shadow: 0 40px 80px -50px rgba(20,50,130,.5); }
+    .tour-frame img { display: block; width: 100%; height: auto; border-radius: 16px; border: 1px solid var(--line); background: #fff; transition: opacity .45s var(--ease), transform .6s var(--ease); }
+    .tour-frame img:not(:first-child) { position: absolute; inset: 10px; width: calc(100% - 20px); }
+    .tour-frame img[data-off] { opacity: 0; transform: scale(.985); pointer-events: none; }
+    .tour-cap { margin: 18px auto 0; color: var(--muted); max-width: 44em; text-align: center; min-height: 3.2em; }
     @media (max-width: 1020px) {
       .nav-links { display: none; }
       .split { grid-template-columns: 1fr; gap: 40px; }
@@ -398,10 +407,10 @@
           <div class="shot-in">
             <div class="shot" id="shot">
               <img src="./assets/dashboard-releases.png" alt="The Parachute dashboard: every protected release with its status, users saved and users harmed" />
-              <div class="toast t1" id="toast1"><span class="ti"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#mark"/></svg></span><div><b>Parachute opened for guest-3</b><span>Old code answered in 15 ms. 0 users harmed.</span></div></div>
-              <div class="toast t2" id="toast2"><span class="ti"><svg aria-hidden="true"><use href="#i-fp"/></svg></span><div><b>Raising to 50% needs your passkey</b><span>Jumpmaster stopped at the signed 25% budget.</span></div></div>
             </div>
           </div>
+              <div class="toast t1" id="toast1"><span class="ti"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#mark"/></svg></span><div><b>Parachute opened for guest-3</b><span>Old code answered in 15 ms. 0 users harmed.</span></div></div>
+              <div class="toast t2" id="toast2"><span class="ti"><svg aria-hidden="true"><use href="#i-fp"/></svg></span><div><b>Raising to 50% needs your passkey</b><span>Jumpmaster stopped at the signed 25% budget.</span></div></div>
         </div>
       </div>
       <div class="hero-fade" aria-hidden="true"></div>
@@ -420,6 +429,27 @@
         </div>
       </div>
     </div>
+
+    <section id="tour">
+      <div class="wrap center">
+        <div class="reveal">
+          <span class="tag"><svg aria-hidden="true"><use href="#i-star"/></svg>The dashboard</span>
+          <h2>One calm place for every risky release.</h2>
+          <p class="sub">What needs you, how each release is doing, and exactly who was saved. Real screens from the demo stack.</p>
+        </div>
+        <div class="tour-tabs" role="tablist" aria-label="Dashboard screens">
+          <button role="tab" aria-selected="true" data-i="0">Inbox</button>
+          <button role="tab" aria-selected="false" data-i="1" tabindex="-1">Release room</button>
+          <button role="tab" aria-selected="false" data-i="2" tabindex="-1">Releases</button>
+        </div>
+        <div class="tour-frame reveal">
+          <img src="./assets/dashboard-inbox.png" alt="Inbox: zero-harm releases, users saved, and the one decision that needs a human passkey" loading="lazy" />
+          <img src="./assets/dashboard-release-live.png" alt="Release room: status, the rehearse, release and rescue stepper, the autonomy budget and the user river" loading="lazy" data-off />
+          <img src="./assets/dashboard-releases.png" alt="Releases: every protected release with exposure against its signed budget" loading="lazy" data-off />
+        </div>
+        <p class="tour-cap" id="tour-cap" aria-live="polite">The Inbox leads with one number, zero-harm releases, and shows only the decisions that need a person.</p>
+      </div>
+    </section>
 
     <section id="how">
       <div class="wrap split">
@@ -629,7 +659,7 @@ quote = parachute.<span class="f">release</span>(
         <div class="proof">
           <div class="card reveal"><span class="ok-ic"><svg aria-hidden="true"><use href="#i-tick"/></svg></span><b>7 of 7 guarantees hold live</b><p>Same-request fallback, late-commit refusal, budget enforcement and more.</p><code>pnpm prove</code></div>
           <div class="card reveal"><span class="ok-ic"><svg aria-hidden="true"><use href="#i-tick"/></svg></span><b>No passkey, no raise</b><p>Raising exposure is refused for API keys, the CLI, MCP and chat alike.</p><code>403</code></div>
-          <div class="card reveal"><span class="ok-ic"><svg aria-hidden="true"><use href="#i-tick"/></svg></span><b>177 tests</b><p>Correctness, hardening and scale suites across both SDKs and the core.</p><code>pnpm test</code></div>
+          <div class="card reveal"><span class="ok-ic"><svg aria-hidden="true"><use href="#i-tick"/></svg></span><b>184 tests</b><p>Correctness, hardening and scale suites across both SDKs, the core and the agent.</p><code>pnpm test</code></div>
           <div class="card reveal"><span class="ok-ic"><svg aria-hidden="true"><use href="#i-tick"/></svg></span><b>About 3 µs at p50</b><p>Flags evaluate locally; config lookups give up after 50 ms.</p><code>benchmark</code></div>
         </div>
       </div>
@@ -828,6 +858,23 @@ quote = parachute.<span class="f">release</span>(
         } else { html += full(L) + '\n'; li++; tb.innerHTML = html + '<span class="caret"></span>'; setTimeout(step, 260); }
       })();
     }, .35);
+
+    // Dashboard tour
+    var tb2 = [].slice.call(document.querySelectorAll('.tour-tabs button')), timgs = [].slice.call(document.querySelectorAll('.tour-frame img')), tcap = document.getElementById('tour-cap');
+    var caps = ['The Inbox leads with one number, zero-harm releases, and shows only the decisions that need a person.', 'Each release gets a room: where it stands in rehearse, release and rescue, its signed budget, and every user the parachute caught.', 'Every protected release at a glance, with exposure measured against the budget a human signed.'];
+    var tourAuto = !reduce, tourI = 0, tourT = null;
+    function tourShow(k, focus) {
+      tourI = k;
+      tb2.forEach(function (b, m) { b.setAttribute('aria-selected', String(m === k)); b.tabIndex = m === k ? 0 : -1; });
+      timgs.forEach(function (im, m) { if (m === k) im.removeAttribute('data-off'); else im.setAttribute('data-off', ''); });
+      tcap.textContent = caps[k]; if (focus) tb2[k].focus();
+      clearTimeout(tourT); if (tourAuto) tourT = setTimeout(function () { tourShow((tourI + 1) % 3); }, 5500);
+    }
+    tb2.forEach(function (b, k) {
+      b.addEventListener('click', function () { tourAuto = false; tourShow(k); });
+      b.addEventListener('keydown', function (e) { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); tourAuto = false; tourShow((k + (e.key === 'ArrowRight' ? 1 : 2)) % 3, true); } });
+    });
+    onView(document.querySelector('.tour-frame'), function () { tourShow(0); }, .3);
 
     // Code tabs
     var ct = [document.getElementById('ct-ts'), document.getElementById('ct-py')];

@@ -142,7 +142,7 @@ export default function JumpmasterRunsPage() {
                   {/* Plan Before Act */}
                   <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-3.5 space-y-2">
                     <div className="font-semibold text-sky-950">
-                      Plan Before Act: {run.plan.summary}
+                      Plan: {run.plan.summary}
                     </div>
                     <ul className="space-y-1 text-zinc-700">
                       {run.plan.steps.map((s, idx) => (
@@ -171,7 +171,7 @@ export default function JumpmasterRunsPage() {
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="font-semibold text-zinc-800">
-                          Step-Through Replay ({activeStepIdx + 1}/{run.executionSteps.length})
+                          Step through the run ({activeStepIdx + 1}/{run.executionSteps.length})
                         </div>
                         <div className="flex items-center gap-1.5">
                           {run.executionSteps.map((_, i) => (

@@ -463,7 +463,7 @@ export function AgentInboxPanel({
                 onClick={handleWatchNow}
                 className="px-3 py-1.5 rounded-lg border border-zinc-200 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
               >
-                {busyId === "watch-now" ? "Analyzing..." : "Watch & Explain"}
+                {busyId === "watch-now" ? "Analyzing..." : "Watch and explain"}
               </button>
             )}
           </div>
@@ -596,10 +596,10 @@ export function AgentInboxPanel({
           )}
         </div>
 
-        {/* Agent Activity Feed (what, why, evidence, exact Flagsmith CLI command) */}
+        {/* Agent Activity (what, why, evidence, exact Flagsmith CLI command) */}
         <div className="space-y-2.5 pt-2 border-t border-zinc-100">
           <h3 className="text-xs font-semibold text-zinc-600">
-            Activity Feed ({activity.length})
+            Activity ({activity.length})
           </h3>
           {activity.length === 0 ? (
             <p className="text-xs text-zinc-600">

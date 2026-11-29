@@ -89,7 +89,7 @@ export default function ExplainUserPage() {
           <form onSubmit={handleLookup} className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
             <div className="md:col-span-2 space-y-1">
               <label htmlFor="explain-identity" className="block text-xs font-semibold text-zinc-700">
-                User / Request Identity
+                User identity
               </label>
               <input
                 id="explain-identity"
@@ -103,7 +103,7 @@ export default function ExplainUserPage() {
             </div>
             <div className="md:col-span-2 space-y-1">
               <label htmlFor="explain-traits" className="block text-xs font-semibold text-zinc-700">
-                Optional Traits JSON
+                Traits as JSON (optional)
               </label>
               <input
                 id="explain-traits"
@@ -121,7 +121,7 @@ export default function ExplainUserPage() {
               className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:bg-slate-200 disabled:text-slate-800 text-white text-xs font-semibold"
             >
               <Search className="h-3.5 w-3.5" />
-              {loading ? "Inspecting..." : "Explain Identity"}
+              {loading ? "Inspecting..." : "Explain this user"}
             </button>
           </form>
         </CardContent>

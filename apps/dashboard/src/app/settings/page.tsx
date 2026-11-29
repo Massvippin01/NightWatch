@@ -388,7 +388,7 @@ export default function ProjectSettingsPage() {
         <CardHeader>
           <div className="flex items-center gap-2">
             <Server className="h-5 w-5 text-emerald-600" />
-            <CardTitle>Flagsmith Connection &amp; Environments</CardTitle>
+            <CardTitle>Flagsmith connection and environments</CardTitle>
           </div>
         </CardHeader>
         <CardContent className="space-y-5">
@@ -409,7 +409,7 @@ export default function ProjectSettingsPage() {
             >
               <div className="flex items-center gap-2 font-semibold text-sm text-zinc-950">
                 <Server className="h-4 w-4" />
-                Self-Hosted Flagsmith
+                Self-hosted Flagsmith
               </div>
               <p className="text-xs text-zinc-600 mt-1">
                 Docker Compose or private cluster instance with CLI &amp; local-eval overrides enabled.
@@ -457,7 +457,7 @@ export default function ProjectSettingsPage() {
               onClick={saveConnection}
               className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs sm:text-sm font-semibold transition-colors"
             >
-              Save Connection
+              Save connection
             </button>
           </div>
 
@@ -500,7 +500,7 @@ export default function ProjectSettingsPage() {
         <CardHeader>
           <div className="flex items-center gap-2">
             <KeyRound className="h-5 w-5 text-sky-700" />
-            <CardTitle>Scoped API Keys (G5 Least-Privilege)</CardTitle>
+            <CardTitle>API keys (each limited to one job)</CardTitle>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -552,7 +552,7 @@ export default function ProjectSettingsPage() {
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold"
             >
               <Plus className="h-3.5 w-3.5" />
-              Create Scoped Key
+              Create scoped key
             </button>
           </form>
 
@@ -623,7 +623,7 @@ export default function ProjectSettingsPage() {
         <CardHeader>
           <div className="flex items-center gap-2">
             <Users className="h-5 w-5 text-emerald-600" />
-            <CardTitle>Team Accounts, Passkeys &amp; Roles</CardTitle>
+            <CardTitle>Team, passkeys and roles</CardTitle>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -637,7 +637,7 @@ export default function ProjectSettingsPage() {
               <div className="text-xs">
                 <div className="font-semibold text-zinc-900 flex items-center gap-1.5">
                   <Fingerprint className="h-4 w-4 text-emerald-600" />
-                  Your Passkeys (@{sessionUser.username} · {sessionUser.passkeys.length} registered)
+                  Your passkeys (@{sessionUser.username} · {sessionUser.passkeys.length} registered)
                 </div>
                 <div className="text-zinc-600 mt-0.5">
                   Required for WebAuthn step-up before promoting modes or loosening thresholds.
@@ -658,7 +658,7 @@ export default function ProjectSettingsPage() {
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold"
                 >
                   <Fingerprint className="h-3.5 w-3.5" />
-                  Register Passkey
+                  Add passkey
                 </button>
               </div>
             </div>
@@ -745,7 +745,7 @@ export default function ProjectSettingsPage() {
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold"
               >
                 <Shield className="h-3.5 w-3.5" />
-                Add Account
+                Add account
               </button>
             </form>
           )}
@@ -757,7 +757,7 @@ export default function ProjectSettingsPage() {
         <CardHeader>
           <div className="flex items-center gap-2">
             <Bell className="h-5 w-5 text-amber-500" />
-            <CardTitle>Notifications (Slack / Email / GitHub — optional)</CardTitle>
+            <CardTitle>Notifications (optional: Slack, email, GitHub)</CardTitle>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -806,14 +806,14 @@ export default function ProjectSettingsPage() {
               onClick={() => saveNotifications(false)}
               className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold"
             >
-              Save Notifications
+              Save notifications
             </button>
             <button
               type="button"
               onClick={() => saveNotifications(true)}
               className="px-4 py-2 rounded-xl border border-zinc-300 hover:bg-zinc-50 text-xs font-semibold text-zinc-800"
             >
-              Send Test Notification
+              Send test notification
             </button>
             {settings.notifications.lastTestAt && (
               <span className="text-xs text-emerald-700">
