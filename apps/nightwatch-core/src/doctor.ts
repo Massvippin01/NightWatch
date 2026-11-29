@@ -141,6 +141,24 @@ function makeDefaultDeps(): Required<DoctorDeps> {
   };
 }
 
+/** Projected monthly Flagsmith API requests from SDK polling (one poll per instance per refresh interval). Not a measured count. */
+export function estimateFlagsmithUsage(env: NodeJS.ProcessEnv): { perMonth: number; quota: number; overQuota: boolean; detail: string } {
+  const hosted = env.PARACHUTE_HOSTED === "true";
+  const raw = parseInt(env.FLAGSMITH_SDK_REFRESH_SECONDS || "", 10);
+  const refresh = hosted ? Math.min(60, Math.max(30, Number.isFinite(raw) ? raw : 60)) : Number.isFinite(raw) && raw > 0 ? raw : 2;
+  const instances = Math.max(1, parseInt(env.PARACHUTE_SDK_INSTANCES || "1", 10) || 1);
+  const quota = parseInt(env.FLAGSMITH_MONTHLY_QUOTA || "50000", 10) || 50000;
+  const perMonth = Math.round((instances * 30 * 86400) / refresh);
+  const cloud = (env.FLAGSMITH_API_URL || "").includes("flagsmith.com");
+  const overQuota = cloud && perMonth > quota;
+  return {
+    perMonth,
+    quota,
+    overQuota,
+    detail: `${instances} SDK instance(s) polling every ${refresh}s = about ${perMonth.toLocaleString("en-US")} requests/month (${cloud ? `Flagsmith Cloud free plan assumed ${quota.toLocaleString("en-US")}/month` : "self-hosted: no quota"}). Projection, not a measured count; compare with the usage page in Flagsmith.`,
+  };
+}
+
 export async function runDoctorChecks(overrides: DoctorDeps = {}): Promise<DoctorSummary> {
   const deps: Required<DoctorDeps> = { ...makeDefaultDeps(), ...overrides };
   const env = deps.env;
@@ -304,6 +322,20 @@ export async function runDoctorChecks(overrides: DoctorDeps = {}): Promise<Docto
       label: "Quarantine override document size",
       status: "pass",
       detail: "0/1000 active identity overrides per flag",
+    });
+  }
+
+  // Flagsmith API request budget: SDK local-evaluation polling is the dominant cost on a hosted free plan.
+  {
+    const usage = estimateFlagsmithUsage(env);
+    checks.push({
+      id: "flagsmith_api_usage",
+      label: "Flagsmith API request usage (projected)",
+      status: usage.overQuota ? "warn" : "pass",
+      detail: `${usage.detail}`,
+      ...(usage.overQuota
+        ? { fix: "Raise FLAGSMITH_SDK_REFRESH_SECONDS (hosted range 30-60), run fewer SDK instances, or self-host Flagsmith (docs/deploy.md plan B)." }
+        : {}),
     });
   }
 

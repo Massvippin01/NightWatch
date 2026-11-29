@@ -44,7 +44,7 @@ describe("Nightwatch Doctor Checks", () => {
   it("passes all 10 core checks + optional AI status check when healthy and bot differs from owner", async () => {
     const summary = await runDoctorChecks(allPassDeps());
     expect(summary.ok).toBe(true);
-    expect(summary.checks).toHaveLength(13);
+    expect(summary.checks).toHaveLength(14);
     expect(summary.checks.filter((c) => c.id !== "ai_providers").every((c) => c.status === "pass")).toBe(true);
     expect(summary.checks.find((c) => c.id === "ai_providers")?.status).toBe("warn");
     expect(formatDoctorReport(summary)).toContain("DOCTOR PASSED");

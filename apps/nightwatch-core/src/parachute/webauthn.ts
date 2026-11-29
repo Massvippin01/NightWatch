@@ -78,18 +78,23 @@ export function createUserSession(
   return { rawToken, csrfToken, session };
 }
 
+/** Hosted deployments (https PARACHUTE_PUBLIC_URL) must send Secure cookies. */
+export function cookieSecureSuffix(): string {
+  return (process.env.PARACHUTE_PUBLIC_URL || "").trim().toLowerCase().startsWith("https://") ? "; Secure" : "";
+}
+
 export function buildSessionSetCookieHeaders(rawToken: string, csrfToken: string): string[] {
   const maxAge = Math.floor(SESSION_TTL_MS / 1000);
   return [
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawToken)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}`,
-    `${CSRF_COOKIE_NAME}=${encodeURIComponent(csrfToken)}; SameSite=Strict; Path=/; Max-Age=${maxAge}`,
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawToken)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${cookieSecureSuffix()}`,
+    `${CSRF_COOKIE_NAME}=${encodeURIComponent(csrfToken)}; SameSite=Strict; Path=/; Max-Age=${maxAge}${cookieSecureSuffix()}`,
   ];
 }
 
 export function buildClearCookieHeaders(): string[] {
   return [
-    `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`,
-    `${CSRF_COOKIE_NAME}=; SameSite=Strict; Path=/; Max-Age=0`,
+    `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${cookieSecureSuffix()}`,
+    `${CSRF_COOKIE_NAME}=; SameSite=Strict; Path=/; Max-Age=0${cookieSecureSuffix()}`,
   ];
 }
 

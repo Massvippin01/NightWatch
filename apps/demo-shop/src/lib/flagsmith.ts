@@ -30,6 +30,13 @@ export function readWizardSdkOverride(): {
   return {};
 }
 
+/** Hosted free plans: poll every 30-60 s (default 60) to stay inside the API quota; local dev keeps 2 s. */
+export function refreshSeconds(): number {
+  if (process.env.PARACHUTE_HOSTED !== "true") return 2;
+  const n = parseInt(process.env.FLAGSMITH_SDK_REFRESH_SECONDS || "60", 10);
+  return Math.min(60, Math.max(30, Number.isFinite(n) ? n : 60));
+}
+
 export function getFlagsmith(): Flagsmith {
   const wizard = readWizardSdkOverride();
   const envKey = (process.env.FLAGSMITH_SERVER_SIDE_KEY || "").trim();
@@ -48,7 +55,7 @@ export function getFlagsmith(): Flagsmith {
       environmentKey: serverKey,
       apiUrl,
       enableLocalEvaluation: true,
-      environmentRefreshIntervalSeconds: 2,
+      environmentRefreshIntervalSeconds: refreshSeconds(),
       enableEvents: true,
       eventProcessorConfig: {
         eventsApiUrl,

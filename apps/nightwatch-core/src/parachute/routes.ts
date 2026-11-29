@@ -32,6 +32,10 @@ import {
 import { explainUserAcrossFlags } from "./explain_user.js";
 import { enforceUnifiedExposurePolicy } from "./exposure_policy.js";
 import { reviewPublicPullRequestReadOnly } from "./judge_pr.js";
+import {
+  JudgeError, advanceStory, checkStoryRate, createSandboxAccount, judgeEnabled, maybeAutoReset,
+  resetJudgeSandbox, sandboxMayAccess, storyView,
+} from "./judge.js";
 import { computeWhoMovesPreview } from "./who_moves.js";
 import { loadFunctionMap } from "./function_map.js";
 import { exportRegressionTests } from "./export_tests.js";
@@ -224,8 +228,27 @@ export async function handleParachuteRoutes(
     const db = loadParachuteDb();
     const rawKey = extractParachuteKey(req);
 
+    // Judge Mode sandbox accounts are confined to judge_* releases (never keys, settings, audit).
+    {
+      const peek = authenticateHumanSession(req, db, { requireCsrf: false });
+      if (peek?.user.sandbox && !sandboxMayAccess(urlPath)) {
+        sendJson(res, 403, { error: "Sandbox accounts can only use the Judge Mode sandbox." });
+        return true;
+      }
+    }
+
     if (method === "GET" && urlPath === "/api/parachute/health") {
       sendJson(res, 200, { ok: true, releases: Object.keys(db.releases).length });
+      return true;
+    }
+
+    if (method === "GET" && urlPath === "/api/parachute/judge/state") {
+      if (!judgeEnabled()) {
+        sendJson(res, 404, { error: "Judge Mode is not enabled on this deployment." });
+        return true;
+      }
+      if (maybeAutoReset(db)) saveParachuteDb(db);
+      sendJson(res, 200, await storyView(db));
       return true;
     }
 
@@ -309,6 +332,11 @@ export async function handleParachuteRoutes(
         return true;
       }
       const allowedOrigin = resolveAllowedDashboardOrigin();
+      const reqOrigin = typeof req.headers.origin === "string" ? req.headers.origin : "";
+      if (reqOrigin && reqOrigin !== allowedOrigin) {
+        sendJson(res, 403, { error: "Stream origin not allowed." });
+        return true;
+      }
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache, no-transform",
@@ -533,6 +561,11 @@ export async function handleParachuteRoutes(
     if (urlPath === "/api/parachute/auth/bootstrap") {
       if ((db.users ?? []).length > 0) {
         sendJson(res, 403, { error: "Owner account already exists. Sign in instead." });
+        return true;
+      }
+      const bootSecret = (process.env.PARACHUTE_BOOTSTRAP_SECRET || "").trim();
+      if (bootSecret && String(body?.bootstrapSecret || "") !== bootSecret) {
+        sendJson(res, 403, { error: "PARACHUTE_BOOTSTRAP_SECRET is required to create the first owner on this deployment." });
         return true;
       }
       const username = String(body?.username || "").trim();
@@ -1484,6 +1517,42 @@ export async function handleParachuteRoutes(
       saveParachuteDb(db);
       sendJson(res, 200, { ok: true, rule, learnings: ensureAgentState(db).learnings ?? [] });
       return true;
+    }
+
+    if (urlPath.startsWith("/api/parachute/judge/") && urlPath !== "/api/parachute/judge/review-pr") {
+      if (!judgeEnabled()) {
+        sendJson(res, 404, { error: "Judge Mode is not enabled on this deployment." });
+        return true;
+      }
+      const xff = req.headers["x-forwarded-for"];
+      const ip = (Array.isArray(xff) ? xff[0] : xff)?.split(",")[0]?.trim() || req.socket?.remoteAddress || "anonymous";
+      try {
+        if (method === "POST" && (urlPath === "/api/parachute/judge/story/next" || urlPath === "/api/parachute/judge/story/reset")) {
+          if (!checkStoryRate(ip)) {
+            sendJson(res, 429, { error: "Rate limit: please slow down (sandbox story)." });
+            return true;
+          }
+          maybeAutoReset(db);
+          if (urlPath.endsWith("/reset")) resetJudgeSandbox(db);
+          else await advanceStory(db, syncAdapter);
+          saveParachuteDb(db);
+          sendJson(res, 200, await storyView(db));
+          return true;
+        }
+        if (method === "POST" && urlPath === "/api/parachute/judge/sandbox/signup") {
+          const acct = createSandboxAccount(db, ip);
+          saveParachuteDb(db);
+          sendJson(res, 201, { ok: true, user: toPublicUser(acct.user), csrfToken: acct.csrfToken }, buildSessionSetCookieHeaders(acct.rawToken, acct.csrfToken));
+          return true;
+        }
+      } catch (e) {
+        if (e instanceof JudgeError) {
+          saveParachuteDb(db);
+          sendJson(res, e.status, { error: e.message });
+          return true;
+        }
+        throw e;
+      }
     }
 
     if (urlPath === "/api/parachute/judge/review-pr") {

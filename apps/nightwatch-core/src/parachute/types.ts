@@ -25,6 +25,8 @@ export interface UserAccountRecord {
   passwordHash?: string;
   passkeys: WebAuthnPasskeyRecord[];
   createdAt: string;
+  /** Judge Mode sandbox account: may only act on judge_* flags. */
+  sandbox?: boolean;
 }
 
 export interface UserSessionRecord {
