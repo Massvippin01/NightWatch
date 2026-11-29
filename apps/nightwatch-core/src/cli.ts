@@ -72,6 +72,7 @@ import {
   applyApprovedShadowSetup,
   buildAgentInboxView,
   getApprovalUrl,
+  briefPlan,
   runAgentIntake,
   runAgentWatchAndExplain,
 } from "./parachute/agent/core.js";
@@ -735,7 +736,10 @@ async function main() {
           files,
         });
         saveParachuteDb(db);
-        if (jsonOut) {
+        if (jsonOut && args.includes("--brief")) {
+          // Token-lean plan card for coding agents: drops snippets, the PR-review markdown and the run log.
+          console.log(JSON.stringify(briefPlan(res)));
+        } else if (jsonOut) {
           console.log(JSON.stringify(res, null, 2));
         } else {
           console.log(`Plan ${res.plan.id} for flag '${res.plan.flag}': mode=${res.plan.proposedMode}, sideEffects=${res.plan.sideEffects}, shadowKind=${res.plan.shadowKind}`);

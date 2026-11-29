@@ -1433,3 +1433,24 @@ export function buildAgentInboxView(db: ParachuteDbState, flagFilter?: string) {
     lastLlmUsed: st.lastLlmUsed ?? null,
   };
 }
+
+/** Token-lean view of an intake result for coding agents (`parachute agent plan --json --brief`). */
+export function briefPlan(res: { plan: AgentPlanCard; proposal: AgentProposal }) {
+  const p = res.plan;
+  return {
+    flag: p.flag,
+    mode: p.proposedMode,
+    sideEffects: p.sideEffects,
+    shadowKind: p.shadowKind,
+    functions: p.functions.map((f) => ({
+      file: f.filePath,
+      fn: f.functionName,
+      sideEffects: f.sideEffects,
+      commit: f.commitPointHint,
+      risk: f.riskScore,
+    })),
+    wrap: p.functionMapping,
+    needsHuman: res.proposal.requiresConfirmationToken,
+    approvalUrl: p.approvalUrl,
+  };
+}

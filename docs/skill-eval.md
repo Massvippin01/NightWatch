@@ -1,6 +1,6 @@
 # Track 4: Jumpmaster skill, one end-to-end run
 
-Skill: [skill/SKILL.md](../skill/SKILL.md). Run on 2026-11-29 by a coding agent (Claude Sonnet 5.5, model id `claude-sonnet-5-5`) driving only the `parachute` CLI on the local stack, the way the skill tells an agent to. Target: the demo shop's checkout route, flag `skill_eval_checkout`.
+Skill: [skills/parachute-rollout/SKILL.md](../skills/parachute-rollout/SKILL.md). Run on 2026-11-29 by a coding agent (Claude Sonnet 5.5, model id `claude-sonnet-5-5`) driving only the `parachute` CLI on the local stack, the way the skill tells an agent to. Target: the demo shop's checkout route, flag `skill_eval_checkout`.
 
 ## Steps and CLI commands
 
@@ -22,7 +22,7 @@ This tooling does not report exact per-run token usage, so the figure is an esti
 
 | Part | Characters | Approx. tokens |
 |---|---:|---:|
-| `skill/SKILL.md` loaded into context | 4,262 | 1,070 |
+| `SKILL.md` loaded into context | 4,262 | 1,070 |
 | 7 commands typed | about 420 | 105 |
 | CLI output read (steps 1 to 7) | about 15,000 | 3,750 |
 | **Total** | **about 19,700** | **about 4,900** |
@@ -34,3 +34,16 @@ The plan card (step 1) is more than half of it. The skill promises "compact JSON
 - Run once, on one file. It shows the workflow and safety behaviour, not a statistically meaningful time saving. The 10 minutes per run in [agent-eval.md](./agent-eval.md) is an estimate.
 - The first attempt at step 5 failed: the CLI's `lower-risk` passed no actor, so it was rejected with "Missing authenticated human session or API key", although the skill documents it as an agent action. Fixed in `apps/nightwatch-core/src/cli.ts` (the CLI now acts as the agent role; it can still only lower risk). The numbers above are from the run after the fix.
 - Flagsmith changes in step 5 go through the Flagsmith CLI; the command is recorded in the agent activity log.
+
+## After adding `plan --brief` (same day)
+
+The plan card was most of the token cost, so `parachute agent plan --json --brief` was added and the skill now uses it. Step 1 was re-run with `--brief` on the same file and flag: **580 characters instead of 10,261**. Steps 2 to 7 are unchanged commands, so their sizes are taken from the run above; the skill file grew by one paragraph.
+
+| Part | Characters | Approx. tokens |
+|---|---:|---:|
+| `SKILL.md` loaded into context | 4,764 | 1,190 |
+| 7 commands typed | about 430 | 110 |
+| CLI output read (step 1 with `--brief`, steps 2 to 7 as above) | about 5,330 | 1,330 |
+| **Total** | **about 10,520** | **about 2,630** |
+
+That is about 46% fewer tokens for the same job. Still an estimate at 4 characters per token, not a metered count.

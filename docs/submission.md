@@ -13,7 +13,7 @@ Parachute: Every Flagsmith flag gets a parachute
 - Track 2: AI Agents and Feature Flags (main track)
 - Track 3: Self-hosted Flagsmith
 - Track 4: Agent skill
-- Track 1: Experimentation (the real experiment was run; the result was not significant, see the Track 1 answer and decide whether to enter it)
+- Track 1: Test Something Real (Experimentation): one pre-registered experiment, see the Track 1 answer
 
 ## Demo video
 
@@ -79,17 +79,23 @@ Parachute lets teams, and their AI coding agents, ship risky code without riskin
 
 **How to reuse it:** `docker compose up` for the stack; the Codespaces button in the README for a browser-only setup; Dockerfiles for core and demo shop that build locally (`docker build`, verified) and a Render blueprint plus Vercel config for a free hosted deploy (docs/deploy.md; the hosted deploy itself has not been done).
 
-## Track 1 answer: Experimentation (decide whether to enter)
+## Track 1 answer: Test Something Real
 
-One real experiment on the self-hosted stack. Hypothesis: the new pricing raises checkout completion without raising failures. Variants: current pricing vs new pricing behind the Parachute companion-style flag `pc_pricing_v2`, 50/50. Metrics: `checkout` (primary), `parachute` and `mismatch` (guardrails). Traffic is simulated (400 seeded users through the real SDK).
+**Hypothesis:** the new pricing raises checkout completion without raising failures.
 
-Result as computed by Flagsmith: checkout 69/210 (32.9%) control vs 78/190 (41.1%) treatment, lift +24.9%, interval -7.3% to +57.2%, chance to win 93.5%. That is **not significant at 95%**, and the guardrails had only 1 and 2 events in treatment, too few for inference. We report it as it is; details in docs/track1/experiment.md. Flagsmith UI screenshots were not captured in this run. If you would rather not enter Track 1 on a non-significant result, drop this section and the Track 1 tick.
+**Setup:** current vs new pricing behind the flag `pc_pricing_v2`, assigned 50/50 by Flagsmith Experimentation through the Node SDK. Primary metric `checkout`; guardrails `parachute` (old code had to rescue a request) and `mismatch` (new price differs from old for the same cart). Traffic is simulated (seeded users, real SDK events), which the track allows.
+
+**Done properly:** a first 400-user run could not detect the effect (not significant), so we did not keep adding users. We wrote and committed a plan first (docs/track1/plan.md): a power calculation (550 per arm for 30% to 38% at 5% significance, 80% power), 1,400 users, and the decision rule, then ran once.
+
+**Result, as computed by Flagsmith:** checkout 29.1% vs 37.5%, lift +29.0%, 95% interval +9.6% to +48.3%, chance to win 99.8%, no sample-ratio mismatch (p = 0.52). But the `mismatch` guardrail hit 2.03% in treatment, over the 2% limit set in advance.
+
+**Decision:** keep the current pricing and investigate the mismatching prices, exactly as the rule says, even though conversion clearly went up. The next step is Parachute's own shadow mode on `pricing_v2`; shipping would need a human passkey. Details: docs/track1/experiment.md.
 
 ## Track 4 answer: Agent skill
 
-The skill is `skill/SKILL.md`. It tells a coding agent to run the whole workflow through the Parachute and Flagsmith CLIs, with a safety contract (agents plan, explain and lower risk; only a human raises it). One end-to-end run by a coding agent (Claude Sonnet 5.5) used 7 CLI calls: plan, apply (refused, hand-off to a human), status, explain, lower-risk (applied), request-exposure beyond a budget (refused), status.
+The skill is `skills/parachute-rollout/SKILL.md` (folder named after the skill, as the Agent Skills spec requires). It tells a coding agent to run the whole workflow through the Parachute and Flagsmith CLIs, with a safety contract (agents plan, explain and lower risk; only a human raises it). One end-to-end run by a coding agent (Claude Sonnet 5.5) used 7 CLI calls: plan, apply (refused, hand-off to a human), status, explain, lower-risk (applied), request-exposure beyond a budget (refused), status.
 
-**Token count:** about 4,900 tokens, an **estimate** at 4 characters per token (skill file about 1,070, commands about 105, CLI output about 3,750); the tooling did not report exact usage. The plan output is the biggest part (about 10 KB) and is not compact; `status --json` is about 80 tokens. See docs/skill-eval.md.
+**Token count:** about 2,630 tokens for the whole job, an **estimate** at 4 characters per token (the tooling did not report exact usage). The first run measured about 4,900, more than half of it one 10 KB plan card; we added `plan --json --brief` (580 characters) and the skill now uses it, cutting the run by about 46%. `status --json` is about 80 tokens. See docs/skill-eval.md.
 
 ---
 

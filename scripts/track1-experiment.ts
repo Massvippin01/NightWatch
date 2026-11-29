@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
  * Track 1: ONE real Flagsmith Experimentation test on the local self-hosted stack.
  * Hypothesis: the new pricing raises checkout completion without raising failures.
  * Traffic is SIMULATED (a seeded script emits events through the real Flagsmith Node SDK).
- * Usage: node --experimental-strip-types scripts/track1-experiment.ts [users]
+ * Usage: node --experimental-strip-types scripts/track1-experiment.ts [users] [output json]
  */
 const ROOT = process.cwd();
 const imp = (rel: string) => import(pathToFileURL(path.join(ROOT, rel)).href);
@@ -16,6 +16,7 @@ for (const line of fs.readFileSync(path.join(ROOT, ".env"), "utf8").split(/\r?\n
   if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].trim();
 }
 const USERS = Number(process.argv[2] || 400);
+const OUT = process.argv[3] || "docs/track1/results.json";
 const FEATURE = "pc_pricing_v2";
 const NAME = `Track1 pricing_v2 ${new Date().toISOString().slice(0, 16)}`;
 const HYPOTHESIS = "The new pricing raises checkout completion without raising failures.";
@@ -89,7 +90,7 @@ async function main() {
     results = fsm.flagsmithCliApi(`/api/v1/environments/${env}/experiments/${exp.id}/results/`);
   }
   const out = { experimentId: exp.id, name: NAME, hypothesis: HYPOTHESIS, users: USERS, model: MODEL, tally, results };
-  fs.writeFileSync(path.join(ROOT, "docs/track1/results.json"), JSON.stringify(out, null, 2));
-  console.log("saved docs/track1/results.json");
+  fs.writeFileSync(path.join(ROOT, OUT), JSON.stringify(out, null, 2));
+  console.log("saved", OUT);
 }
 main().catch((e) => { console.error(e); process.exit(1); });

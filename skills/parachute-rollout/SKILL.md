@@ -16,15 +16,16 @@ Wrap risky functions once with `release(flag, { current, next, sideEffects }, { 
 | `agent apply` (shadow), `agent request-exposure` above the signed budget, raising mode (`off -> shadow -> live -> released`), un-quarantine | **NO — refused (403 or `needs_human` with an approval link) until a human signs with a passkey** | **Yes** |
 
 - **Never** bypass the Dashboard human confirmation token or attempt to raise risk directly from an API key, CLI subcommand, chat message, or MCP call.
-- **Always** use compact JSON (`parachute agent status --json`) to conserve agent context tokens.
+- **Always** use compact JSON (`parachute agent plan --json --brief`, `parachute agent status --json`) to conserve agent context tokens.
 - **Always** route Flagsmith mutations through the `flagsmith` CLI and inspect `flagsmithCliCommand` in the audit trail.
 
 ## Quick Workflow (Parachute CLI & MCP)
 
 ### 1. Plan from a PR or diff (`intake`)
 ```bash
-parachute agent plan --file src/app/api/checkout/route.ts --flag pricing_v2 --json
+parachute agent plan --file src/app/api/checkout/route.ts --flag pricing_v2 --json --brief
 ```
+`--brief` prints only what you need (functions, `sideEffects`, commit point, risk, approval link) in about 150 tokens. Drop it only if you need the full PR-review markdown.
 Or over MCP (`parachute mcp`):
 - Tool `plan_release`: returns the `release()` Plan Card (`sideEffects: "yes" | "none"`, `ctx.commit()` locator, `shadowKind`, wrapper codemod, and Dashboard approval URL).
 

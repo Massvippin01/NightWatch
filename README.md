@@ -42,6 +42,14 @@ Built for the WeMakeDevs x Flagsmith "Toggle Wars" hackathon. The agent is calle
 | Clear output | Plan card before acting, verified result after, `status --json` in about 80 tokens, a cause card with a fix PR linked to its replay test. | `pnpm parachute agent status --json` |
 | Flagsmith does real work | Companion flags, identity overrides (per-user quarantine), segment overrides, Feature Health, Experimentation, local evaluation. | [How we use Flagsmith](#how-we-use-flagsmith) |
 
+**The other tracks we enter**
+
+| Track | In one line | Check it |
+|---|---|---|
+| 1. Test Something Real | Pre-registered pricing experiment (power calculation, 1,400 users) in Flagsmith Experimentation: checkout +29% with chance to win 99.8%, yet the `mismatch` guardrail (2.03% over a 2% limit) says keep the old pricing and investigate first. | [docs/track1/experiment.md](docs/track1/experiment.md), [plan](docs/track1/plan.md) |
+| 3. Open-source Flagsmith | The whole product runs on self-hosted Flagsmith with one `docker compose up` (Flagsmith API, task processor, Postgres, Parachute core, dashboard, demo shop), or in Codespaces. | [Quickstart](#quickstart), [docs/deploy.md](docs/deploy.md) |
+| 4. Agent Skills | [`skills/parachute-rollout/SKILL.md`](skills/parachute-rollout/SKILL.md) takes a coding agent through plan, hand-off, watch, explain and lower risk with the CLIs; a human must approve any raise. About 2,630 tokens for the whole job (estimate). | [docs/skill-eval.md](docs/skill-eval.md) |
+
 **How it differs.** Guarded rollouts (LaunchDarkly, and several entries here) stop a rollout after users fail. Parachute rescues the failing request itself with the old code, so the first user is saved. It also bounds the agent with a cryptographic, passkey-signed budget rather than a chat-style "approve?" prompt.
 
 **The three wows**
