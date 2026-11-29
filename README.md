@@ -32,6 +32,18 @@ Built for the WeMakeDevs x Flagsmith "Toggle Wars" hackathon. The agent is calle
 
 **The rule:** *Exposure is the line.* Agents can lower exposure on their own. Raising exposure beyond a passkey-signed budget needs a human fingerprint. No API key, CLI flag, MCP tool or chat message can get around that (`403`).
 
+**Track 2 at a glance** (each judging point, and where to check it)
+
+| Judged on | What Parachute does | Check it |
+|---|---|---|
+| Uses the Flagsmith CLI, API or MCP | Jumpmaster runs through a CLI (`parachute agent plan\|apply\|status\|explain\|lower-risk\|request-exposure`), an HTTP API and an MCP server (`parachute mcp`: `plan_release`, `request_budget`, `release_status`, `explain`, `explain_user`, `lower_exposure`). Flagsmith changes go through the Flagsmith API and CLI. | `apps/nightwatch-core/src/cli.ts`, `src/parachute/agent/mcp.ts` |
+| Saves real time | PR in, plan card out: 5 of 5 accurate plans in 4 steps with 1 human click (minutes saved are an estimate). On 20 real open-source PRs it found 94 risky functions and wrote a suggestion for each. | [docs/agent-eval.md](docs/agent-eval.md), [docs/field-test.md](docs/field-test.md) |
+| A human approves changes | The agent may lower exposure on its own. Raising it past a passkey-signed budget is refused (`403` or `needs_human` with an approval link) on every interface. | `pnpm prove` (G7), [docs/release-budget.md](docs/release-budget.md) |
+| Clear output | Plan card before acting, verified result after, `status --json` in about 80 tokens, a cause card with a fix PR linked to its replay test. | `pnpm parachute agent status --json` |
+| Flagsmith does real work | Companion flags, identity overrides (per-user quarantine), segment overrides, Feature Health, Experimentation, local evaluation. | [How we use Flagsmith](#how-we-use-flagsmith) |
+
+**How it differs.** Guarded rollouts (LaunchDarkly, and several entries here) stop a rollout after users fail. Parachute rescues the failing request itself with the old code, so the first user is saved. It also bounds the agent with a cryptographic, passkey-signed budget rather than a chat-style "approve?" prompt.
+
 **The three wows**
 
 1. **The first user is saved, not the fifth.** A crash in the new code opens the parachute inside the request: the old code answers and the user still gets a 200. The animation shows the user river ([docs/parachute-opening.gif](docs/parachute-opening.gif)); the live run is `pnpm video-demo`.
@@ -185,7 +197,7 @@ Sessions use `HttpOnly; SameSite=Strict` cookies plus CSRF. Captured data is opt
 - **Post-commit harm** is not prevented: after a payment is captured or an email sent, a fallback would repeat it, so the first failing user is not saved (26 users in the benchmark).
 - A logic bug in a **new** feature is only caught if you rehearse it or define an invariant; without a rehearsal the benchmark missed it 5/5.
 - Data already written wrongly cannot be undone by a flag. Code not wrapped in `release()` is invisible. Hangs and out-of-memory kills are only visible in aggregate.
-- Nothing is deployed yet; the hosted Judge Mode was verified locally only. Full table: [docs/SPEC.md](docs/SPEC.md).
+- Nothing is deployed yet; the hosted live demo (`/demo`) was verified locally only. Full table: [docs/SPEC.md](docs/SPEC.md).
 
 ## Roadmap
 

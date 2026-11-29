@@ -1,6 +1,6 @@
 """PHASE W6 hosted-mode check: PRODUCTION builds of dashboard and core on DIFFERENT origins
 (dashboard http://localhost:3101, core http://127.0.0.1:4101). Verifies, with a real browser and the Playwright
-virtual WebAuthn authenticator: wake gate not shown locally, Judge Mode story with passkey signing, all API calls
+virtual WebAuthn authenticator: wake gate not shown locally, live demo story with passkey signing, all API calls
 via the same-origin proxy (the only direct core request is the SSE stream), WebAuthn rpID/origin from
 PARACHUTE_PUBLIC_URL only, signed short-lived stream token + CORS limited to the dashboard origin, cookies first-party
 to the dashboard, and live-stream auto-reconnect after the core restarts."""
@@ -78,8 +78,8 @@ def test_hosted_mode_different_origins() -> None:
             add_virtual_authenticator(ctx, page)
             page.on("request", lambda r: direct_core_requests.append(f"{r.method} {r.url}") if r.url.startswith(CORE_URL) else None)
 
-            # 1. Judge Mode story through the proxy, passkey sign, rescue
-            page.goto(f"{DASH_URL}/judge", wait_until="networkidle")
+            # 1. Live demo story through the proxy, passkey sign, rescue
+            page.goto(f"{DASH_URL}/demo", wait_until="networkidle")
             assert page.get_by_test_id("wake-screen").count() == 0
             page.get_by_test_id("reset-story").click()
             page.get_by_test_id("next-step").click()
@@ -88,7 +88,7 @@ def test_hosted_mode_different_origins() -> None:
             page.get_by_test_id("next-step").click()
             expect(page.get_by_test_id("sign-panel")).to_be_visible()
             page.get_by_test_id("sign-budget").click()
-            expect(page.get_by_test_id("story-budget")).to_contain_text("Signed by @judge-", timeout=15000)
+            expect(page.get_by_test_id("story-budget")).to_contain_text("Signed by @visitor-", timeout=15000)
             page.get_by_test_id("next-step").click()
             expect(page.get_by_test_id("story-rescue")).to_contain_text("user_type=guest", timeout=15000)
             expect(page.get_by_test_id("story-stage")).to_contain_text("Users rescued")

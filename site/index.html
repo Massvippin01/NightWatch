@@ -698,7 +698,7 @@ quote = parachute.<span class="f">release</span>(
           <p>Watch a real release play out in the recorded replay, or run the whole stack on your laptop in one command.</p>
           <div class="cta-row">
             <a class="btn primary" href="./replay/">Watch the replay <span class="arrow"><svg aria-hidden="true" style="width:12px;height:12px"><use href="#i-arrow"/></svg></span></a>
-            <a class="btn" href="#" data-dash="/judge" data-hosted hidden>Try the live sandbox</a>
+            <a class="btn" href="#" data-dash="/demo" data-hosted hidden>Try the live demo</a>
             <a class="btn" href="https://github.com/Massvippin01/NightWatch#quickstart"><svg aria-hidden="true"><use href="#i-gh"/></svg>Read the quickstart</a>
           </div>
         </div>
@@ -725,7 +725,7 @@ quote = parachute.<span class="f">release</span>(
     var ctl = window.AbortController ? new AbortController() : null;
     if (ctl) setTimeout(function () { ctl.abort(); }, 4000);
     fetch(dash + '/icon.svg', { mode: 'no-cors', cache: 'no-store', signal: ctl && ctl.signal }).then(function () {
-      // The sandbox (Judge Mode) is on only for the hosted deploy, so the local fallback skips that button.
+      // The live demo is on only for the hosted deploy, so the local fallback skips that button.
       [].forEach.call(document.querySelectorAll('[data-dash]'), function (a) { if (local && a.hasAttribute('data-hosted')) return; a.href = dash + a.getAttribute('data-dash'); a.hidden = false; });
       [].forEach.call(document.querySelectorAll('[data-nodash]'), function (a) { a.hidden = true; });
     }, function () {});

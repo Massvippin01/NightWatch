@@ -10,7 +10,6 @@ import {
   ChevronsUpDown,
   Command,
   Compass,
-  FlaskConical,
   Inbox,
   Keyboard,
   LogIn,
@@ -45,8 +44,6 @@ const NAV = [
 const NAV_MORE = [
   { href: "/setup", label: "Connect", icon: Plug },
   { href: "/audit", label: "Audit log", icon: ScrollText },
-  { href: "/judge", label: "Judge Mode", icon: FlaskConical },
-  { href: "/design", label: "Design system", icon: FlaskConical },
 ];
 
 const SHORTCUTS: Array<[string, string]> = [
@@ -246,14 +243,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <MotionConfig reducedMotion="user">
     <SkyToastProvider>
-      {session?.demoMode && (
-        <div
-          data-testid="demo-mode-banner"
-          className="border-b border-amber-500/20 bg-amber-500/10 px-4 py-1.5 text-center text-xs font-medium text-amber-900"
-        >
-          Judge Mode — a sandbox with real passkey and role enforcement. Nothing here touches your production flags.
-        </div>
-      )}
 
       <div className="flex min-h-screen">
         {/* Desktop sidebar */}

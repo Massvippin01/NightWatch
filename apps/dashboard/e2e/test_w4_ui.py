@@ -1,5 +1,5 @@
 """PHASE W4 UI end-to-end: shell, palette, chat, tour, inbox decisions (real passkey via the virtual
-authenticator), flight deck, design system, a11y/mobile/overflow checks and screenshots of every page
+authenticator), flight deck, a11y/mobile/overflow checks and screenshots of every page
 in the light theme (saved to docs/ui/)."""
 import json
 import os
@@ -26,7 +26,6 @@ PAGES = [
     ("settings", "/settings"),
     ("connect", "/setup"),
     ("audit", "/audit"),
-    ("design", "/design"),
     ("login", "/login"),
 ]
 RELEASE_TABS = ["live", "proof", "shadow", "failures", "users", "settings", "history", "agent"]
@@ -165,7 +164,7 @@ def test_w4_ui_end_to_end(tmp_path: Path) -> None:
 
             # signed-out shell
             page.goto(f"{DASH_URL}/", wait_until="networkidle")
-            expect(page.get_by_test_id("demo-mode-banner")).to_contain_text("Judge Mode")
+            expect(page.get_by_test_id("demo-mode-banner")).to_have_count(0)
             expect(page.get_by_test_id("header-signin-link")).to_be_visible()
             page.get_by_test_id("header-signin-link").click()
             page.wait_for_url(f"{DASH_URL}/login")
@@ -340,23 +339,6 @@ def test_w4_ui_end_to_end(tmp_path: Path) -> None:
             goto(page, "/runs", "light")
             expect(page.get_by_role("heading", name="Jumpmaster Runs")).to_be_visible()
 
-            # ───────── H. Design system page controls ─────────
-            goto(page, "/design", "light")
-            page.get_by_role("tab", name="Flight Deck Components").click()
-            expect(page.get_by_test_id("user-river")).to_be_visible()
-            page.get_by_role("tab", name="Overlays & Code").click()
-            page.get_by_role("button", name="Open Modal").click()
-            modal = page.get_by_role("dialog", name="Passkey Confirmation Preview")
-            expect(modal).to_be_visible()
-            page.keyboard.press("Escape")
-            expect(modal).to_have_count(0)
-            expect(page.get_by_role("button", name="Open Modal")).to_be_focused()
-            page.get_by_role("button", name="Open Drawer").click()
-            expect(page.get_by_role("dialog", name="Jumpmaster Drawer")).to_be_visible()
-            page.keyboard.press("Escape")
-            page.get_by_role("button", name="Show Toast with Undo").click()
-            page.get_by_role("button", name="Undo", exact=True).click()
-            expect(page.get_by_text("Restored $.requestId compare check")).to_be_visible()
 
             # ───────── I. Screenshots of every page, light theme (desktop + 390 mobile), overflow + errors ─────────
             for theme in ("light",):  # the dashboard is light-only
@@ -452,8 +434,8 @@ def test_w4_ui_end_to_end(tmp_path: Path) -> None:
             rctx = browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce")
             rpage = rctx.new_page()
             rpage.on("pageerror", lambda e: console_errors.append(f"pageerror(rm): {e}"))
-            rpage.goto(f"{DASH_URL}/design", wait_until="networkidle")
-            rpage.get_by_role("tab", name="Flight Deck Components").click()
+            rpage.goto(f"{DASH_URL}/releases/checkout_w2", wait_until="networkidle")
+            rpage.locator("[data-testid=user-river]").first.wait_for(timeout=15000)
             rpage.wait_for_timeout(400)
             assert canvas_has_ink(rpage), "river must still draw a static frame under reduced motion"
             a = rpage.evaluate("document.querySelector('[data-testid=user-river]').toDataURL()")

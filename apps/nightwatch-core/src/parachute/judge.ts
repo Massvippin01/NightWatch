@@ -202,9 +202,9 @@ export function createSandboxAccount(db: ParachuteDbState, ip: string): { user: 
   if (!signupLimiter.take(ip || "anonymous") || !globalSignups.take("all")) {
     throw new JudgeError(429, "Too many sandbox accounts right now. Try again later.");
   }
-  const handle = `judge-${crypto.randomBytes(3).toString("hex")}`;
+  const handle = `visitor-${crypto.randomBytes(3).toString("hex")}`;
   const user: UserAccountRecord = {
-    id: `user-${handle}`, username: handle, displayName: "Judge (sandbox)", email: `${handle}@sandbox.invalid`,
+    id: `user-${handle}`, username: handle, displayName: "Demo visitor", email: `${handle}@sandbox.invalid`,
     role: "approver", passkeys: [], createdAt: new Date().toISOString(), sandbox: true,
   };
   db.users = [...(db.users ?? []), user];

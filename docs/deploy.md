@@ -7,7 +7,7 @@ Browser ──► Vercel (dashboard, same-origin /api proxy) ──► Render co
    │                                                          │    └────► Flagsmith (Cloud free, or Oracle VM)
    └── live stream: direct SSE to the core, signed short-lived token, CORS = dashboard origin only
 Render demo shop ──► Flagsmith (SDK polls every 30-60 s) and ──► core /ingest
-GitHub Pages: landing site + recorded Judge Mode replay (always on, no backend)
+GitHub Pages: landing site + recorded replay of the live demo (always on, no backend)
 ```
 
 ## 0. Rules the code enforces in hosted mode
@@ -16,7 +16,11 @@ GitHub Pages: landing site + recorded Judge Mode replay (always on, no backend)
 - WebAuthn `rpID` and origin come only from `PARACHUTE_PUBLIC_URL` (the dashboard URL). Request headers are never trusted. In production the core refuses to start passkey flows without it.
 - The only direct browser-to-core request is the live SSE stream. It needs a signed token that expires in 5 minutes and is bound to one flag. The core allows only the dashboard origin (CORS plus an `Origin` check) and the browser reconnects automatically, including after a cold start.
 - `PARACHUTE_BOOTSTRAP_SECRET` must be sent with the very first owner sign-up, so a stranger cannot claim a fresh deployment.
-- Judge Mode accounts are sandbox-only: they can act on `judge_*` releases and never see keys, settings or the audit log.
+- Live demo accounts (created in one click on `/demo`) are sandbox-only: they can act on `judge_*` releases and never see keys, settings or the audit log.
+
+## Region
+
+Put everything in **Singapore**, the closest free region to India: Neon "AWS Asia Pacific (Singapore)", Render "Singapore" (pinned in `render.yaml`), Vercel functions `sin1` (pinned in `apps/dashboard/vercel.json`). The dashboard proxies every API call to the core, and the core queries the database on every request, so keeping the three together matters more than anything else for speed.
 
 ## 1. Neon (state)
 
@@ -42,11 +46,11 @@ Parity between the JSON file and Postgres is covered by `apps/nightwatch-core/sr
 
 1. Import the repo, set **Root Directory** to `apps/dashboard` (it contains `vercel.json`).
 2. Environment variables: `NIGHTWATCH_CORE_URL` (the core's Render URL), `PARACHUTE_PUBLIC_URL` (this site's URL), `NEXT_PUBLIC_PARACHUTE_HOSTED=true` (turns on the wake screen).
-3. Deploy. Visit `/judge`. If the page says Judge Mode is not enabled, set `JUDGE_MODE=true` on the core.
+3. Deploy. Visit `/demo`. If the page says the live demo is not switched on, set `JUDGE_MODE=true` on the core (the blueprint already does).
 
 ## 5. GitHub: Pages and OAuth app
 
-- Landing to dashboard: after the dashboard is live, add the repository variable `PARACHUTE_DASHBOARD_URL` (for example `https://<your-app>.vercel.app`, https only) and re-run the Pages workflow. The landing page then shows "Sign in", "Open the dashboard" and "Try the live sandbox" (Judge Mode). Without it those buttons stay hidden on Pages; viewed from localhost they point at `http://localhost:3001`.
+- Landing to dashboard: after the dashboard is live, add the repository variable `PARACHUTE_DASHBOARD_URL` (for example `https://<your-app>.vercel.app`, https only) and re-run the Pages workflow. The landing page then shows "Sign in", "Open the dashboard" and "Try the live demo" (`/demo`). Without it those buttons stay hidden on Pages; viewed from localhost they point at `http://localhost:3001`.
 - Pages: Settings, Pages, Source = GitHub Actions. `.github/workflows/pages.yml` publishes `site/` (landing) and `site/replay/` (the recorded replay, rebuilt from the committed `replay.json`). Re-record with `python scripts/record_judge_replay.py` (after building core and dashboard), then `node apps/dashboard/replay/build.mjs`.
 - GitHub OAuth app: not needed and not implemented. The code has no OAuth callback route (an earlier draft of this doc listed a placeholder `/api/auth/callback/github`; it never existed). Sign-in is by passkey only. The only GitHub integration is the token below.
 - `GITHUB_TOKEN` (a fine-grained token with Issues and Pull requests read/write on one repo) is used by Jumpmaster for PR reviews; never commit it.

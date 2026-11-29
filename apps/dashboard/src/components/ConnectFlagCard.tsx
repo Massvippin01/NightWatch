@@ -128,7 +128,7 @@ result = parachute.release(
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-3 w-full">
           <div>
-            <CardTitle>2-Minute Flag Connect &amp; Snippet Generator</CardTitle>
+            <CardTitle>Connect a flag in 2 minutes</CardTitle>
             <p className="text-xs text-zinc-600 mt-0.5">
               Three steps: name the flag, wrap your code, and watch the first live event arrive.
             </p>

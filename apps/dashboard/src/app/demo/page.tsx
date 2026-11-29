@@ -11,7 +11,7 @@ import { fetchParachuteSession, notifySessionChanged, parachuteFetch } from "@/l
 const FLAG = "judge_checkout";
 const AUTO_MS = 5000;
 
-export default function JudgePage() {
+export default function LiveDemoPage() {
   const [view, setView] = useState<StoryViewSnapshot | null>(null);
   const [disabled, setDisabled] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -145,13 +145,13 @@ export default function JudgePage() {
   };
 
   if (disabled) {
-    return <p className="p-6 text-sm text-[var(--sky-muted)]">Judge Mode is not enabled on this deployment (set JUDGE_MODE=true on the core).</p>;
+    return <p className="p-6 text-sm text-[var(--sky-muted)]">The live demo is not switched on for this deployment (set JUDGE_MODE=true on the core).</p>;
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-6" data-testid="judge-page">
+    <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-6" data-testid="demo-page">
       <header className="space-y-2">
-        <h1 className="sky-title text-[28px] sm:text-[34px] text-zinc-950">Judge Mode</h1>
+        <h1 className="sky-title text-[28px] sm:text-[34px] text-zinc-950">Live demo</h1>
         <p className="text-sm text-[var(--sky-muted)]">
           A shared sandbox on the real Parachute stack. Traffic is scripted; the verdicts, the passkey-signed budget and the rescues are the real code. It resets every hour
           {view?.resetsAt ? ` (next reset ${new Date(view.resetsAt).toLocaleTimeString()})` : ""}.
@@ -203,7 +203,7 @@ export default function JudgePage() {
         </p>
       ) : null}
       {error ? (
-        <p className="text-sm text-red-700" role="alert" data-testid="judge-error">
+        <p className="text-sm text-red-700" role="alert" data-testid="demo-error">
           {error}
         </p>
       ) : null}

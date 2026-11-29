@@ -61,7 +61,7 @@ Parachute lets teams, and their AI coding agents, ship risky code without riskin
 
 ## Track 2 answer: AI Agents and Feature Flags
 
-**The agent:** Jumpmaster, with the same rules behind a CLI (`parachute agent plan|apply|status|explain|lower-risk|request-exposure`), an HTTP API, and an MCP server (`parachute mcp`; tools `plan_release`, `apply_shadow`, `release_status`, `explain`, `lower_risk`, `raise_risk`).
+**The agent:** Jumpmaster, with the same rules behind a CLI (`parachute agent plan|apply|status|explain|lower-risk|request-exposure`), an HTTP API, and an MCP server (`parachute mcp`; tools `plan_release`, `request_budget`, `release_status`, `explain`, `explain_user`, `lower_exposure`).
 
 **The job:** take a PR or diff, find the risky functions, propose the `release()` wrapper with `sideEffects` and the `ctx.commit()` point, set up the companion flag and shadow mode, watch telemetry, explain failures, open a fix PR linked to its replay test, and lower risk on its own when something breaks. It also opens stale-flag cleanup PRs and answers "which flags does this user see".
 

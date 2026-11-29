@@ -315,9 +315,9 @@ fs.track_event("checkout", identifier=user_id)  # events URL: ${eventsRoot}`;
                 <ShieldCheck className="h-5 w-5 text-emerald-600" />
               </div>
               <div>
-                <h1 className="text-lg font-bold text-zinc-950">Flagsmith &amp; GitHub Connected</h1>
+                <h1 className="text-lg font-bold text-zinc-950">Flagsmith and GitHub are connected</h1>
                 <p className="text-xs text-zinc-600">
-                  Credentials stored safely in Parachute volume. Manage keys, roles, and environments in Project Settings.
+                  Credentials are stored in Parachute's own volume. Manage keys, roles and environments in Settings.
                 </p>
               </div>
             </div>

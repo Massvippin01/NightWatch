@@ -53,7 +53,6 @@ export function CommandPalette({
       { id: "settings", label: "Go to Settings", hint: "g s", run: go("/settings") },
       { id: "setup", label: "Connect a flag", hint: "g c", run: go("/setup") },
       { id: "audit", label: "Open audit log", hint: "g a", run: go("/audit") },
-      { id: "design", label: "Open design system", hint: "", run: go("/design") },
       { id: "chat", label: "Ask Jumpmaster", hint: "Ctrl J", run: onAskJumpmaster },
       { id: "keys", label: "Keyboard shortcuts", hint: "?", run: onShortcuts },
     ];

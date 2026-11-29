@@ -129,7 +129,7 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
 
             # 1) Overview page + Demo mode banner + NO role switcher dropdown
             page.goto(f"{DASH_URL}/", wait_until="networkidle")
-            expect(page.get_by_test_id("demo-mode-banner")).to_be_visible()
+            expect(page.get_by_test_id("demo-mode-banner")).to_have_count(0)
             expect(page.locator("#session-member-select")).to_have_count(0)
             expect(page.get_by_test_id("zero-harm-hero")).to_contain_text("Zero-harm releases")
             expect(page.get_by_role("link", name="Pricing V2").first).to_be_visible()
@@ -191,7 +191,7 @@ def test_full_dashboard_e2e_and_capture_media(tmp_path: Path) -> None:
             # 4) Connect Wizard (/setup): Flag snippets + Live first-event check
             page.get_by_role("link", name="Connect", exact=True).click()
             page.wait_for_url(f"{DASH_URL}/setup")
-            expect(page.get_by_text("2-Minute Flag Connect & Snippet Generator")).to_be_visible()
+            expect(page.get_by_text("Connect a flag in 2 minutes")).to_be_visible()
             page.get_by_label("Flagsmith feature flag name").fill("checkout_wizard_flag")
             page.get_by_role("tab", name="Python SDK").click()
             page.get_by_test_id("connect-next").click()

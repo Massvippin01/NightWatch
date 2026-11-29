@@ -5,6 +5,7 @@ services:
     name: parachute-core
     runtime: docker
     plan: free
+    region: singapore # same region as the Neon database (AWS ap-southeast-1)
     dockerfilePath: ./apps/nightwatch-core/Dockerfile
     dockerContext: .
     healthCheckPath: /api/parachute/health
@@ -47,6 +48,7 @@ services:
     name: parachute-demo-shop
     runtime: docker
     plan: free
+    region: singapore # same region as the Neon database (AWS ap-southeast-1)
     dockerfilePath: ./apps/demo-shop/Dockerfile
     dockerContext: .
     envVars:

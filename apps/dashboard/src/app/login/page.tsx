@@ -34,7 +34,7 @@ export default function LoginPage() {
     load();
   }, [load]);
 
-  // The sandbox link only makes sense where Judge Mode is on (the core answers 404 otherwise).
+  // The sandbox link only makes sense where the live demo is on (the core answers 404 otherwise).
   const [sandboxOn, setSandboxOn] = useState(false);
   useEffect(() => {
     parachuteFetch("/api/parachute/judge/state", { cache: "no-store" })
@@ -440,8 +440,8 @@ export default function LoginPage() {
 
             {sandboxOn && <p className="pt-1 text-center text-xs text-zinc-600">
               No account yet?{" "}
-              <Link href="/judge" data-testid="login-sandbox-link" className="font-semibold text-sky-700 underline-offset-2 hover:underline">
-                Try the sandbox
+              <Link href="/demo" data-testid="login-sandbox-link" className="font-semibold text-sky-700 underline-offset-2 hover:underline">
+                Try the live demo
               </Link>{" "}
               with a one-click demo account.
             </p>}

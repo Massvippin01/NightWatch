@@ -15,7 +15,7 @@ Everything below needs an account, a credential or a payment decision that the b
 
 - [ ] Order: Neon, Flagsmith, core (Render), set `PARACHUTE_CORE_PUBLIC_URL` and `PARACHUTE_PUBLIC_URL`, dashboard (Vercel), demo shop (Render).
 - [ ] Create the first owner using `PARACHUTE_BOOTSTRAP_SECRET` (shown in Render's environment tab).
-- [ ] Open `<dashboard>/judge` and play the story once; sign the budget with a real passkey.
+- [ ] Open `<dashboard>/demo` and play the story once; sign the budget with a real passkey.
 - [ ] Optional: set `KEEP_WARM_ENABLED=true`, `PARACHUTE_CORE_URL`, `PARACHUTE_SHOP_URL` repository variables while judging, then remove them.
 
 ## 3. Flagsmith Cloud spike (no `FLAGSMITH_CLOUD_*` credentials were in `.env`, so none of this was run)

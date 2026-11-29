@@ -42,7 +42,7 @@ function isLocalBrowserRequest(req: Request): boolean {
 async function forward(req: Request, pathSegments: string[]) {
   if (!isLocalBrowserRequest(req)) {
     return NextResponse.json(
-      { error: "Setup wizard is only reachable from localhost." },
+      { error: "The setup wizard runs only on localhost. On a hosted deploy, Flagsmith and GitHub are connected through the server's environment variables (see docs/deploy.md)." },
       { status: 403 }
     );
   }
