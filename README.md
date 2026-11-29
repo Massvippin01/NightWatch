@@ -14,9 +14,10 @@
 <p align="center"><img src="docs/parachute-opening.gif" alt="The user river: each dot is a recent user; red means the new code failed, the parachute opens and they land safely on the current version" width="760" /></p>
 
 <p align="center">
-  Live demo: <em>placeholder, added at submission</em> ·
+  <a href="https://massvippin01.github.io/NightWatch/"><strong>Website</strong></a> ·
+  <a href="https://massvippin01.github.io/NightWatch/replay/">Recorded replay (no setup)</a> ·
+  Live dashboard: <em>placeholder, added at submission</em> ·
   Video: <em>placeholder, added at submission</em> ·
-  Recorded replay: <code>https://massvippin01.github.io/NightWatch/replay/</code> (live once GitHub Pages is enabled) ·
   <a href="https://codespaces.new/Massvippin01/NightWatch">Open in Codespaces</a> ·
   <a href="#quickstart">One-command self-host</a>
 </p>

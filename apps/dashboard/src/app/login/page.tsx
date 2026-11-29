@@ -34,6 +34,14 @@ export default function LoginPage() {
     load();
   }, [load]);
 
+  // The sandbox link only makes sense where Judge Mode is on (the core answers 404 otherwise).
+  const [sandboxOn, setSandboxOn] = useState(false);
+  useEffect(() => {
+    parachuteFetch("/api/parachute/judge/state", { cache: "no-store" })
+      .then((r) => setSandboxOn(r.ok))
+      .catch(() => {});
+  }, []);
+
   const handleBootstrap = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -186,7 +194,7 @@ export default function LoginPage() {
       <div className="space-y-1">
         <div className="inline-flex items-center gap-2 text-xs font-medium text-sky-700">
           <ShieldCheck className="h-3.5 w-3.5" />
-          Signed in with a passkey
+          Secured with passkeys
         </div>
         <h1 className="sky-title text-[28px] text-zinc-950 sm:text-[34px]">
           {session.needsBootstrap
@@ -430,13 +438,13 @@ export default function LoginPage() {
               Sign in with Passkey
             </button>
 
-            <p className="pt-1 text-center text-xs text-zinc-600">
+            {sandboxOn && <p className="pt-1 text-center text-xs text-zinc-600">
               No account yet?{" "}
               <Link href="/judge" data-testid="login-sandbox-link" className="font-semibold text-sky-700 underline-offset-2 hover:underline">
                 Try the sandbox
               </Link>{" "}
               with a one-click demo account.
-            </p>
+            </p>}
           </CardContent>
         </Card>
       )}

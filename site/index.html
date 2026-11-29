@@ -629,6 +629,7 @@
           <div class="code-tabs" role="tablist" aria-label="Language">
             <button role="tab" aria-selected="true" aria-controls="c-ts" id="ct-ts">TypeScript</button>
             <button role="tab" aria-selected="false" aria-controls="c-py" id="ct-py" tabindex="-1">Python</button>
+            <button role="tab" aria-selected="false" aria-controls="c-mcp" id="ct-mcp" tabindex="-1">Coding agent (MCP)</button>
           </div>
 <pre id="c-ts" role="tabpanel" aria-labelledby="ct-ts"><code><span class="k">export async function</span> <span class="f">priceCart</span>(user, cart) {
   <span class="k">return</span> parachute.<span class="f">release</span>(<span class="s">"checkout_v2"</span>, {
@@ -650,6 +651,17 @@ quote = parachute.<span class="f">release</span>(
     identity=user[<span class="s">"id"</span>],
     traits={<span class="s">"user_type"</span>: user[<span class="s">"plan"</span>]},
 )</code></pre>
+<pre id="c-mcp" role="tabpanel" aria-labelledby="ct-mcp" hidden><code><span class="cm">// .mcp.json: give your coding agent Jumpmaster's tools.</span>
+<span class="cm">// It can plan, explain and lower risk. Raising exposure</span>
+<span class="cm">// past the signed budget returns a passkey link for a human.</span>
+{
+  <span class="s">"mcpServers"</span>: {
+    <span class="s">"parachute"</span>: {
+      <span class="s">"command"</span>: <span class="s">"node"</span>,
+      <span class="s">"args"</span>: [<span class="s">"apps/nightwatch-core/dist/cli.js"</span>, <span class="s">"mcp"</span>]
+    }
+  }
+}</code></pre>
         </div>
       </div>
     </section>
@@ -686,7 +698,7 @@ quote = parachute.<span class="f">release</span>(
           <p>Watch a real release play out in the recorded replay, or run the whole stack on your laptop in one command.</p>
           <div class="cta-row">
             <a class="btn primary" href="./replay/">Watch the replay <span class="arrow"><svg aria-hidden="true" style="width:12px;height:12px"><use href="#i-arrow"/></svg></span></a>
-            <a class="btn" href="#" data-dash="/judge" hidden>Try the live sandbox</a>
+            <a class="btn" href="#" data-dash="/judge" data-hosted hidden>Try the live sandbox</a>
             <a class="btn" href="https://github.com/Massvippin01/NightWatch#quickstart"><svg aria-hidden="true"><use href="#i-gh"/></svg>Read the quickstart</a>
           </div>
         </div>
@@ -706,14 +718,20 @@ quote = parachute.<span class="f">release</span>(
   (function () {
     // Point the dashboard buttons at the configured dashboard; a local preview falls back to the dev dashboard.
     var dash = (document.querySelector('meta[name="parachute-dashboard"]').content || '').trim().replace(/\/+$/, '');
-    if (!dash && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) dash = 'http://localhost:3001';
-    if (/^https?:\/\//.test(dash)) {
-      [].forEach.call(document.querySelectorAll('[data-dash]'), function (a) { a.href = dash + a.getAttribute('data-dash'); a.hidden = false; });
+    var local = !dash && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+    if (local) dash = 'http://localhost:3001';
+    if (!/^https?:\/\//.test(dash) || !window.fetch) return;
+    // Show the buttons only if the dashboard answers, so a stopped dashboard never gives a dead link.
+    var ctl = window.AbortController ? new AbortController() : null;
+    if (ctl) setTimeout(function () { ctl.abort(); }, 4000);
+    fetch(dash + '/icon.svg', { mode: 'no-cors', cache: 'no-store', signal: ctl && ctl.signal }).then(function () {
+      // The sandbox (Judge Mode) is on only for the hosted deploy, so the local fallback skips that button.
+      [].forEach.call(document.querySelectorAll('[data-dash]'), function (a) { if (local && a.hasAttribute('data-hosted')) return; a.href = dash + a.getAttribute('data-dash'); a.hidden = false; });
       [].forEach.call(document.querySelectorAll('[data-nodash]'), function (a) { a.hidden = true; });
-    }
+    }, function () {});
   })();
   (function () {
-    var reduce =window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     function onView(el, cb, th) { new IntersectionObserver(function (es, o) { if (es[0].isIntersecting) { o.disconnect(); cb(); } }, { threshold: th || .3 }).observe(el); }
 
     var nav = document.getElementById('nav'), shot = document.getElementById('shot'), clouds = [].slice.call(document.querySelectorAll('#clouds .cloud')), ticking = false;
@@ -892,10 +910,10 @@ quote = parachute.<span class="f">release</span>(
     onView(document.querySelector('.tour-frame'), function () { tourShow(0); }, .3);
 
     // Code tabs
-    var ct = [document.getElementById('ct-ts'), document.getElementById('ct-py')];
+    var ct = [document.getElementById('ct-ts'), document.getElementById('ct-py'), document.getElementById('ct-mcp')];
     ct.forEach(function (b, k) {
       b.addEventListener('click', function () { ct.forEach(function (o, m) { o.setAttribute('aria-selected', String(m === k)); o.tabIndex = m === k ? 0 : -1; document.getElementById(o.getAttribute('aria-controls')).hidden = m !== k; }); });
-      b.addEventListener('keydown', function (e) { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); var n = ct[1 - k]; n.click(); n.focus(); } });
+      b.addEventListener('keydown', function (e) { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); var n = ct[(k + (e.key === 'ArrowRight' ? 1 : ct.length - 1)) % ct.length]; n.click(); n.focus(); } });
     });
   })();
   </script>
